@@ -2,6 +2,7 @@
 from hashlib import sha256
 
 import streamlit as st
+from dissolution_graphs_ui import render as render_graphs
 from dissolution_planning import NA, SOURCE, estimate, next_check
 
 COPY = {
@@ -62,6 +63,8 @@ def render(lang):
     st.markdown(t("**다음 확인**", "**Next check**"))
     st.write(t(*COPY[action]))
     st.link_button(t("일본 생동성 지침 원문", "Japanese BE guideline (original)"), SOURCE)
+    with st.expander(t("용출 그래프 및 밸리데이션", "Dissolution graphics and validation"), expanded=True):
+        render_graphs(lang, scenario_scope)
     st.markdown(t("**비용·일정 전망**", "**Cost and timeline scenarios**"))
     st.caption(t("확인한 견적·과거 기록으로 입력한 범위만 표시합니다. 예상값은 시험 결과나 허가 판단과 별개입니다.",
                  "Only ranges entered from documented quotes or records are displayed. These are separate from test results and filing decisions."))
