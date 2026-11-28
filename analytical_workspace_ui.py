@@ -8,6 +8,7 @@ from typing import Any
 
 import pandas as pd
 import streamlit as st
+from dissolution_planning_ui import render as render_dissolution_planning
 from analytical_visuals import UI_BUILD, STYLE, flow_html, missing_preparation, section_html, status_html
 
 from analytical_workspace import (
@@ -409,7 +410,7 @@ def render(lang: str) -> None:
         st.warning(label("example", lang))
     else:
         st.caption("원문 확인 · 실험 근거 · 계산 검토는 각각 기록합니다. 미확인 값은 비워두세요." if lang == "ko" else "Source verification, experiments and calculation review are separate. Leave unknown values blank.")
-    tabs = st.tabs(["01 제품·시험", "02 시험법·근거", "03 검액·표준액", "04 한도·보고서"] if lang == "ko" else ["01 Product & tests", "02 Methods & evidence", "03 Concentrations", "04 Limits & reports"])
+    tabs = st.tabs(["01 제품·시험", "02 시험법·근거", "03 검액·표준액", "04 한도·보고서", "05 비교용출·다음 단계"] if lang == "ko" else ["01 Product & tests", "02 Methods & evidence", "03 Concentrations", "04 Limits & reports", "05 Dissolution planning"])
     with tabs[0]:
         _product(lang)
     if s["selected"]:
@@ -440,6 +441,8 @@ def render(lang: str) -> None:
             st.download_button("입력·검토 JSON" if lang == "ko" else "Inputs / reviews · JSON", json.dumps(s, ensure_ascii=False, indent=2, allow_nan=False).encode(), file_name=f"VCC_Analytical_Method_{lang}.json", mime="application/json", key="am_json_download")
         with st.expander("보고서 미리보기" if lang == "ko" else "Report preview"):
             st.markdown(report)
+    with tabs[4]:
+        render_dissolution_planning(lang)
     with st.expander("예시와 작업공간 정보" if lang == "ko" else "Demo and workspace details"):
         st.caption(UI_BUILD + " · " + BUILD)
         st.button("가상 정제 예시 불러오기 (이 작업공간 대체)" if lang == "ko" else "Load fictional tablet demo (replace this workspace)", key="am_demo", on_click=_demo)
