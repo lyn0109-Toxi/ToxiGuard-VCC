@@ -621,7 +621,7 @@ def render(lang: str) -> None:
     _case_study_record(lang)
     _guided_method_start(lang)
     _test_cards(lang)
-    titles = [*TAB_NAMES[lang], "05 비교용출·다음 단계" if lang == "ko" else "05 Dissolution planning"]
+    titles = [*TAB_NAMES[lang], "05 비교용출·다음 단계" if lang == "ko" else "05 Dissolution planning", "06 안정성·유연물질" if lang == "ko" else "06 Stability & impurities"]
     st.session_state.am_workspace_tabs = titles[st.session_state.get("am_tab_index", 0)]
     tabs = st.tabs(titles, key="am_workspace_tabs", on_change=_remember_workspace_tab, args=(titles,))
     with tabs[0]:
@@ -668,6 +668,10 @@ def render(lang: str) -> None:
             st.markdown(report)
     with tabs[4]:
         render_dissolution_planning(lang)
+    if getattr(tabs[5], "open", True) is not False:
+        with tabs[5]:
+            from stability_trend_ui import render_stability
+            render_stability(lang)
     with st.expander("예시와 작업공간 정보" if lang == "ko" else "Demo and workspace details"):
         st.caption(UI_BUILD + " · " + BUILD)
         st.button("가상 정제 예시 불러오기 (이 작업공간 대체)" if lang == "ko" else "Load fictional tablet demo (replace this workspace)", key="am_demo", on_click=_demo)
