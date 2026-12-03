@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 import numpy as np
 from scipy.stats import t
 from stability_trend import DEMO,compare,parse,study
@@ -43,5 +44,26 @@ class TrendReview(unittest.TestCase):
         self.assertEqual(h,18)
         self.assertIsNone(cross)
         self.assertEqual(oos,(24,"DEMO-B"))
+
+    def test_recent_holdouts_train_only_on_all_previous_points(self):
+        for count in (6, 16, 17, 18):
+            x=np.arange(count, dtype=float)
+            y=x*x
+            calls=[]
+            def fake_model(name, train_x, train_y):
+                calls.append((name, train_x.copy(), train_y.copy()))
+                return lambda z: np.zeros(len(z))
+            with patch("stability_trend.model", side_effect=fake_model):
+                results=compare(x,y,["OLS","Random Forest"])
+            start=max(4,count-12)
+            self.assertEqual([r["n"] for r in results],[count-start]*2)
+            self.assertAlmostEqual(results[0]["MAE"],float(np.mean(y[start:])))
+            self.assertAlmostEqual(results[0]["RMSE"],float(np.sqrt(np.mean(y[start:]**2))))
+            for name_index, name in enumerate(("OLS","Random Forest")):
+                for offset, i in enumerate(range(start,count)):
+                    called_name, train_x, train_y=calls[name_index*(count-start)+offset]
+                    self.assertEqual(called_name,name)
+                    np.testing.assert_array_equal(train_x,x[:i])
+                    np.testing.assert_array_equal(train_y,y[:i])
 
 if __name__=="__main__":unittest.main()

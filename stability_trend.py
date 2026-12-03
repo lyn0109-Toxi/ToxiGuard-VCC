@@ -87,12 +87,13 @@ def model(name,x,y):
     return lambda z:reg.predict(np.asarray(z).reshape(-1,1))
 
 def compare(x,y,names):
-    """One-step rolling origin; each prediction sees only earlier timepoints."""
+    """Score up to the last 12 timepoints, training on all earlier observations."""
     if len(x)<6:
         return []
     out=[]
+    start=max(4,len(x)-12)
     for name in names:
-        p=np.array([model(name,x[:i],y[:i])([x[i]])[0] for i in range(4,len(x))])
-        err=p-y[4:]
+        p=np.array([model(name,x[:i],y[:i])([x[i]])[0] for i in range(start,len(x))])
+        err=p-y[start:]
         out.append({"Model":name,"MAE":float(np.abs(err).mean()),"RMSE":float(np.sqrt(np.mean(err**2))),"n":len(err)})
     return out

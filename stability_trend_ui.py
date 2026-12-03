@@ -11,6 +11,20 @@ from stability_trend import DEMO, PB, SOURCE, compare, model, parse, study
 
 EXTRA = {"Ridge (quadratic)":"#9154a2","Random Forest":"#1a8567"}
 
+def observation_table(groups, batch, limit, direction, horizon, lang):
+    """Preserve every observed value; comparisons mirror study's strict OOS rule."""
+    ko = lang == "ko"
+    columns = (["배치", "시점 (개월)", "실측값", "입력 기준 비교", "공통 관측 구간"] if ko else
+               ["Batch", "Time (months)", "Observed value", "Entered criterion comparison", "Common observation window"])
+    x, y = groups[batch]
+    rows = []
+    for month, value in zip(x, y):
+        outside = direction * (value - limit) > 0
+        comparison = ("기준 밖" if outside else "기준 이내") if ko else ("Outside criterion" if outside else "Within criterion")
+        window = ("구간 이내" if month <= horizon else "구간 이후") if ko else ("Within window" if month <= horizon else "After window")
+        rows.append([batch, float(month), float(value), comparison, window])
+    return pd.DataFrame(rows, columns=columns)
+
 def graph(groups, fits, batch, limit, selected, h, lang, unit, direction):
     x,y=groups[batch]
     f=fits[batch]
@@ -44,6 +58,12 @@ def graph(groups, fits, batch, limit, selected, h, lang, unit, direction):
     legend=(["관측값","선형 회귀","단측 95% 평균 신뢰한계","안정성 기준"] if lang=="ko" else ["Observed","Linear fit","One-sided 95% mean confidence limit","Stability criterion"])
     swatches=[("#0d507d",legend[0]),("#1373b8",legend[1]),("#6194b6",legend[2]),("#b62b39",legend[3])]+[(c,n) for a,c,n in curves]
     leg="".join(f'<span><i style="background:{c}"></i>{escape(n)}</span>' for c,n in swatches)
+    chart_label = (f"배치 {batch} 안정성 그래프. 실측값, 선형 회귀, 단측 95% 평균 신뢰한계 및 기준을 표시합니다. "
+                   f"단위 {unit}. 관측값 표가 그래프 아래에 있습니다." if lang == "ko" else
+                   f"Stability chart for batch {batch}. Shows observations, linear fit, one-sided 95% mean confidence limit and criterion. "
+                   f"Unit: {unit}. An observation table follows the chart.")
+    if selected:
+        chart_label += (" 탐색용 모델: " if lang == "ko" else " Exploratory models: ") + ", ".join(selected) + "."
     components.html(f"""<!doctype html><html lang="{lang}"><meta charset="utf-8"><style>
     *{{box-sizing:border-box}}body{{font:14px system-ui;color:#17344b;margin:0}} main{{border:1px solid #cddde9;border-radius:14px;padding:12px 12px 8px;background:#f7fbff}}
     svg{{display:block;width:100%;height:clamp(245px,48vw,360px);background:white;border-radius:10px}} svg text{{font:13px system-ui}} .legend,.ctrl{{display:flex;gap:9px 17px;align-items:center;flex-wrap:wrap;margin-top:8px}}.legend span{{display:inline-flex;align-items:center;gap:5px}}i{{width:10px;height:10px;border-radius:100%;display:inline-block}}button{{color:white;background:#185676;border:0;border-radius:7px;padding:7px 10px;font:inherit;cursor:pointer}}button:focus-visible,input:focus-visible{{outline:3px solid #a03869}}input{{flex:1;min-width:90px}}output{{display:block;min-height:24px;font-weight:650;margin-top:7px}} @media(max-width:520px){{.legend{{font-size:12px;gap:5px 10px}}}}
@@ -51,7 +71,7 @@ def graph(groups, fits, batch, limit, selected, h, lang, unit, direction):
     #crossing.crossing-flash{{animation:crossingFlash 680ms ease-out 1}}
     @keyframes crossingFlash{{0%,100%{{stroke:white;stroke-width:2}}50%{{stroke:#f1b367;stroke-width:12}}}}
     @media(prefers-reduced-motion:reduce){{#crossing.crossing-flash{{animation:none}}}}
-    </style><main><svg viewBox="0 0 900 348" role="img" aria-label="{escape(legend[1])}">
+    </style><main><svg viewBox="0 0 900 348" role="img" aria-label="{escape(chart_label, quote=True)}">
     <g fill="#455f73">{grid}{ticks}<text x="10" y="15">{escape(unit)}</text><text x="885" y="328" text-anchor="end">mo</text></g>
     {shade}<line x1="{L}" x2="{R}" y1="{y0}" y2="{y0}" stroke="#b62b39" stroke-width="2.5"/>
     <polyline points="{seg(z,bound)}" fill="none" stroke="#6194b6" stroke-width="2" stroke-dasharray="6 4"/>
@@ -137,6 +157,14 @@ def render_stability(lang):
     if len(x)<6:
         names=[]
     graph(groups,fits,batch,limit,names,horizon,lang,unit,direction)
+    st.markdown(L("**선택 배치 관측값**", "**Selected batch observations**"))
+    st.caption(L(
+        f"입력 기준: {'상한 ≤' if direction == 1 else '하한 ≥'} {limit:g} {unit} · 공통 관측 구간: 0–{horizon:g}개월. 등호는 기준 이내입니다.",
+        f"Entered criterion: {'upper ≤' if direction == 1 else 'lower ≥'} {limit:g} {unit} · Common observation window: 0–{horizon:g} months. Equality is within the criterion."
+    ))
+    st.caption(L("실측값과 입력 기준의 비교입니다. 신뢰한계 교차, OOS 조사 또는 유효기간·밸리데이션 판정과는 별개입니다. 공통 구간 이후의 실측값도 보존합니다.",
+                 "Comparison of observations with the entered criterion only. This is separate from confidence-limit crossing, OOS investigation, shelf-life and validation decisions. Observations after the common window are retained."))
+    st.dataframe(observation_table(groups,batch,limit,direction,horizon,lang),hide_index=True,width="stretch")
     st.markdown(L(f"[ICH Q1 Step 4 · 안정성 자료의 통계적 평가]({SOURCE}) · 현지 채택 및 적용 요건 별도 확인.",f"[ICH Q1 Step 4 · statistical evaluation]({SOURCE}) · Verify local adoption and applicability separately."))
     summaries=[]
     for b,f in fits.items():
