@@ -38,7 +38,7 @@ def editor_base(key, current):
     return st.session_state[base_key]
 
 
-def render(lang):
+def render(lang, section_header=None):
     t = lambda ko,en: _text(ko,en,lang)
     case = load_case()
     strategies = {s['id']: s for s in case['strategies']}
@@ -46,8 +46,16 @@ def render(lang):
     if default not in strategies:
         default = 'dual'
     st.session_state.setdefault('tel_vcc_strategy', default)
-    st.subheader(t('Telmisartan · NORA → VCC 사례 검토', 'Telmisartan · NORA → VCC case review'))
-    st.caption(t('한국 개발전략 · 실제 시험 결과와 허가자료는 아직 입력되지 않은 검토용 사례입니다.', 'Korean development strategy · A teaching case without actual test results or a submission dossier.'))
+    title = t('Telmisartan · NORA → VCC 사례 검토', 'Telmisartan · NORA → VCC case review')
+    description = t('한국 개발전략 · 실제 시험 결과와 허가자료는 아직 입력되지 않은 검토용 사례입니다.', 'Korean development strategy · A teaching case without actual test results or a submission dossier.')
+    if section_header:
+        section_header(title, description, "bridge", "teal", details=(
+            t("선택한 개발전략과 매출 추정에 사용된 가정을 먼저 확인하세요.", "Review the selected strategy and the assumptions behind the sales estimate."),
+            t("전략을 선택하거나 NORA에서 내보낸 가정 파일을 적용해 비교하세요.", "Compare strategies by selecting one or importing its assumptions from NORA."),
+        ))
+    else:
+        st.subheader(title)
+        st.caption(description)
     with st.expander(t('NORA에서 수정한 가정 불러오기', 'Import assumptions edited in NORA')):
         uploaded = st.file_uploader(t('NORA 전달 JSON', 'NORA handoff JSON'), type=['json'], key='tel_vcc_upload')
         if st.button(t('패킷 검증 후 적용', 'Validate and apply packet'), key='tel_vcc_apply', disabled=uploaded is None):

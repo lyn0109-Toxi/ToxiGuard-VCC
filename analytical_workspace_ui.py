@@ -4,12 +4,14 @@ from __future__ import annotations
 from copy import deepcopy
 from html import escape
 import json
+from pathlib import Path
 from typing import Any
 
 import pandas as pd
 import streamlit as st
 from dissolution_planning_ui import render as render_dissolution_planning
 from analytical_visuals import UI_BUILD, STYLE, flow_html, missing_preparation, section_html, status_html
+from analytical_intake import CASE_LINKS, Q6A_URL, TEST_CRITERIA, build_plan, case_preview, existing_conflicts
 
 from analytical_workspace import (
     BUILD, CATALOG, LABELS, MASS_MG, VOLUME_ML, add_custom_test, calculate_preparation,
@@ -103,8 +105,23 @@ def _origin_save(record: dict[str, Any], stored_field: str, selected: str, field
     row[field] = st.session_state[widget_key]
     refresh_reviews(state())
 
+METHOD_SECTION_DETAILS = {
+    "Product / material identity": ("product", "Confirm that the sample and reference represent the product, batch and market being reviewed.", "검액과 표준액의 기준이 검토 중인 제품·배치·시장을 반영하는지 확인하세요."),
+    "Dose and whole-product basis": ("dose", "If the two daily amount calculations disagree, resolve the basis before calculating an exposure limit.", "일일량이 서로 맞지 않으면 노출 한도 계산 전에 먼저 기준을 확인하세요."),
+    "Select test families": ("selection", "Use the cards to inspect one test, or the controls below to plan multiple tests.", "위쪽 카드에서 시험 하나의 세부정보를 보거나, 아래에서 여러 시험을 선택할 수 있습니다."),
+    "Source and method record": ("method", "Keep the source version and section with any specification or procedure you enter.", "규격이나 시험법을 입력할 때 해당 원문의 버전과 위치도 함께 기록하세요."),
+    "Impurity exposure allowance conversion": ("limit", "The calculated concentration is not a confirmation that the selected limit applies.", "계산된 농도는 입력한 한도가 해당 제품에 적용된다는 뜻이 아닙니다."),
+    "Export the review record": ("export", "Choose Excel for checking formulas, Markdown for the memo, or JSON to retain structured inputs.", "수식은 Excel, 메모는 Markdown, 구조화된 입력과 검토 기록은 JSON으로 확인하세요."),
+}
+
 def _section(number: str, en: str, ko: str, lang: str, detail_en: str = "", detail_ko: str = "") -> None:
-    st.markdown(section_html(number, ko if lang == "ko" else en, detail_ko if lang == "ko" else detail_en), unsafe_allow_html=True)
+    fallback = ("sample", "Inspect the weighed amount, stock volume, and dilution chain.", "채취량, 원액 부피와 단계별 희석을 확인하세요.") if number == "S" else (
+        ("reference", "Check the standard basis and any purity or water correction.", "표준품 기준과 순도·수분 보정 여부를 확인하세요.") if number == "R" else
+        ("method", "Review the applicable source, the method as used and its supporting evidence separately.", "적용 근거, 실제 사용 시험법과 뒷받침 자료를 각각 확인하세요."))
+    icon, next_en, next_ko = METHOD_SECTION_DETAILS.get(en, fallback)
+    st.markdown(section_html(number, ko if lang == "ko" else en, detail_ko if lang == "ko" else detail_en,
+                             icon=icon, action="세부 안내" if lang == "ko" else "Show details",
+                             expanded=next_ko if lang == "ko" else next_en), unsafe_allow_html=True)
 
 def _gap(text: str) -> None:
     st.markdown('<div class="am-missing">' + escape(text) + '</div>', unsafe_allow_html=True)
@@ -117,6 +134,195 @@ FAMILIES = [
     ("micro", "Microbiological quality", "미생물학적 품질", ["microbiology", "sterility", "endotoxin"]),
     ("other", "Other & custom tests", "기타·사용자 시험", ["other"]),
 ]
+
+
+TEST_ICONS = {
+    "identity": "fingerprint", "assay": "speed", "appearance": "visibility",
+    "related_substances": "hub", "residual_solvents": "air", "elemental_impurities": "grain",
+    "mutagenic_impurities": "science", "nitrosamines": "warning", "dissolution": "water",
+    "disintegration": "broken_image", "uniformity": "equalizer", "water": "water_drop",
+    "particle_size": "scatter_plot", "solid_form": "diamond", "microbiology": "biotech",
+    "sterility": "verified_user", "endotoxin": "shield", "other": "tune",
+}
+FAMILY_COLORS = {
+    "core": ("#174b85", "#e8f1ff"), "impurities": ("#85420d", "#fff1d9"),
+    "performance": ("#006b67", "#e1f5f2"), "physical": ("#57438c", "#f1ebff"),
+    "micro": ("#21603e", "#e6f5eb"), "other": ("#4e5a69", "#edf0f5"),
+}
+TAB_NAMES = {
+    "ko": ("01 제품·시험", "02 시험법·근거", "03 검액·표준액", "04 한도·보고서"),
+    "en": ("01 Product & tests", "02 Methods & evidence", "03 Concentrations", "04 Limits & reports"),
+}
+
+def _remember_workspace_tab(titles: tuple[str, ...]) -> None:
+    shown = st.session_state.get("am_workspace_tabs")
+    if shown in titles:
+        st.session_state.am_tab_index = titles.index(shown)
+
+def _open_test_record(key: str, lang: str, tab_index: int) -> None:
+    s = state()
+    if key not in s["selected"]:
+        select_tests(s, [*s["selected"], key])
+    field = "active_method_test" if tab_index == 1 else "active_calculation_test"
+    s[field] = key
+    st.session_state.am_tab_index = tab_index
+    st.session_state.am_workspace_tabs = TAB_NAMES[lang][tab_index]
+    st.session_state.am_cards_visible = False
+    st.rerun()
+
+def _show_test_details(key: str, lang: str) -> None:
+    s = state()
+    title = test_label(key, s, lang)
+    ko = lang == "ko"
+    purpose = CATALOG.get(key, ("", "", "Review this product-specific test.", "이 제품별 시험의 필요성을 검토합니다."))[3 if ko else 2]
+    @st.dialog(title, width="large")
+    def show() -> None:
+        record = state()["tests"].get(key, {})
+        selected = key in state()["selected"]
+        st.write(purpose)
+        st.caption(("검토 목록에 있음" if selected else "아직 검토 목록에 없음") if ko else ("In review list" if selected else "Not yet in review list"))
+        st.markdown("**입력 현황**" if ko else "**Recorded details**")
+        labels = (("source", "출처", "Source"), ("specification", "규격", "Specification"), ("procedure", "시험법", "Procedure"))
+        for field, kr, en in labels:
+            value = record.get(field)
+            display = (str(value).strip() if value else "") or ("미입력" if ko else "Not entered")
+            st.text(f"{kr if ko else en}: {display}")
+        st.caption("검토 목록에 추가해도 적용성이나 적합성이 확인된 것은 아닙니다." if ko else "Adding a test does not establish applicability or compliance.")
+        methods, calculations = st.columns(2)
+        if methods.button(("시험법·근거 열기" if selected else "시험 추가 및 시험법 열기") if ko else ("Open methods & evidence" if selected else "Add test and open methods"), type="primary", width="stretch", key="am_modal_method"):
+            _open_test_record(key, lang, 1)
+        if calculations.button(("검액·표준액 열기" if selected else "시험 추가 및 조제 계산 열기") if ko else ("Open sample & reference" if selected else "Add test and open calculations"), width="stretch", key="am_modal_calculation"):
+            _open_test_record(key, lang, 2)
+    show()
+
+
+FORM_LABELS = {
+    "unknown": ("Not confirmed", "미확인"),
+    "oral_solid": ("Immediate-release oral solid", "속방 경구 고형제"),
+    "modified_release": ("Modified-release oral solid", "방출조절 경구 고형제"),
+    "sterile": ("Sterile product", "무균 제제"),
+    "other": ("Other dosage form", "기타 제형"),
+}
+
+def _case_study_record(lang: str) -> None:
+    ko = lang == "ko"
+    record = Path(__file__).resolve().parent / "docs" / "VCC-KR-001-Telmisartan-Twynsta.md"
+    with st.expander("검토 사례 VCC-KR-001 · 텔미사르탄 원료 / 트윈스타 40/5 완제" if ko else "Case record VCC-KR-001 · Telmisartan API / Twynsta 40/5 tablets"):
+        if not record.is_file():
+            st.warning("사례 기록을 불러오지 못했습니다." if ko else "The case record is unavailable.")
+            return
+        text = record.read_text(encoding="utf-8")
+        st.markdown(text)
+        st.download_button("사례 기록 내려받기 (.md)" if ko else "Download case record (.md)",
+                           text.encode("utf-8"), file_name=record.name,
+                           mime="text/markdown", key="am_case_kr_001", on_click="ignore")
+
+
+def _guided_method_start(lang: str) -> None:
+    ko = lang == "ko"
+    pick = lambda en, kr: kr if ko else en
+    s = state()
+    with st.container(border=True, key="am_guided_method_start"):
+        st.markdown("### " + pick("Start with the material or product", "1. 분석 대상 선택"))
+        st.caption(pick("Identify the subject first. The next step shows which tests and acceptance criteria to review.", "분석 대상을 먼저 입력하면 검토할 시험 종류와 기준 확인 항목이 나옵니다."))
+        initial = 1 if s["product"]["material_type"] == "finished_product" else 0
+        is_finished = st.radio(pick("Analysis target", "분석 대상"), (0, 1), index=initial, horizontal=True, key="am_guide_type",
+                               format_func=lambda i: pick("Finished drug product", "완제의약품") if i else pick("Raw material", "원료"))
+        with st.form("am_guide_form", border=False, enter_to_submit=False):
+            chemical_name = product_name = manufacturer = ""
+            form = "unknown"
+            p = s["product"]
+            if is_finished:
+                kind = "finished_product"
+                name_col, maker_col = st.columns(2)
+                product_name = name_col.text_input(pick("Drug product name", "완제의약품 제품명"), value=p["name"] if p["material_type"] == kind else "", key="am_guide_product")
+                manufacturer = maker_col.text_input(pick("Manufacturer", "제조사"), value=p["manufacturer"] if p["material_type"] == kind else "", key="am_guide_maker")
+                form = st.selectbox(pick("Dosage form (optional)", "제형 (선택)"), list(FORM_LABELS), format_func=lambda v: FORM_LABELS[v][int(ko)], key="am_guide_form_type")
+                st.caption(pick("A product name or manufacturer is enough to start. Manufacturer only will not identify a product.", "제품명이나 제조사 중 하나만 입력해도 시작할 수 있습니다. 제조사만으로는 개별 제품을 특정하지 않습니다."))
+            else:
+                kinds = ["api", "excipient", "starting_material"]
+                initial_material = kinds.index(p["material_type"]) if p["material_type"] in kinds else 0
+                c1, c2 = st.columns([1, 2])
+                kind = c1.selectbox(pick("Material type", "원료 구분"), kinds, index=initial_material, format_func=lambda v: label(v, lang), key="am_guide_material")
+                chemical_name = c2.text_input(pick("Substance name (chemical name)", "물질명 (화학명)"), value=(p["name"] or p["api_name"]) if p["material_type"] != "finished_product" else "", key="am_guide_chemical")
+            market = st.text_input(pick("Target market (optional)", "대상 시장 (선택)"), value=p["market"], key="am_guide_market")
+            submitted = st.form_submit_button(pick("See tests and criteria to review", "시험 종류·기준 검토로"), type="primary")
+        if submitted:
+            try:
+                plan = build_plan(kind, chemical_name, product_name, manufacturer, form, market)
+            except ValueError:
+                st.session_state.pop("am_guided_plan", None)
+                st.warning(pick("Enter the product name or manufacturer." if is_finished else "Enter the substance name.", "제품명 또는 제조사를 입력하세요." if is_finished else "물질명(화학명)을 입력하세요."))
+            else:
+                st.session_state.am_guided_plan = plan
+        plan = st.session_state.get("am_guided_plan")
+        if not plan or (plan.kind == "finished_product") != bool(is_finished):
+            return
+        st.markdown("### " + pick("Test type & acceptance criteria", "2. 시험 종류 및 기준 검토"))
+        caption = " · ".join(v for v in (plan.chemical_name or plan.product_name, plan.manufacturer,
+                                         FORM_LABELS[plan.form][int(ko)] if plan.kind == "finished_product" else label(plan.kind, lang), plan.market) if v)
+        st.text(caption)
+        if not plan.identified:
+            st.info(pick("Product not identified. Complete the product name before opening its test record.", "제조사만 입력되어 제품은 미확인입니다. 아래는 일반 검토 후보이며, 제품명을 입력하면 해당 시험 기록을 열 수 있습니다."))
+        elif plan.kind == "finished_product" and plan.form == "unknown":
+            st.info(pick("Dosage form not confirmed. No dosage-form-specific tests are suggested.", "제형이 미확인이라 용출·무균 등 제형별 시험 후보는 아직 제시하지 않습니다."))
+        st.caption(pick("Planning candidates only. Verify the applicable source, version and scope before recording any method or limit.", "검토 후보이며 적용이 확정된 시험은 아닙니다. 시험법·수치 기준은 적용 원문, 버전과 범위를 확인해 기록하세요."))
+        rows = [{pick("Test candidate", "시험 후보"): test_label(key, s, lang), pick("What to check in the source", "원문에서 확인할 기준"): TEST_CRITERIA[key][int(ko)], pick("Criterion status", "기준 상태"): pick("Source check required", "원문 확인 필요")} for key in plan.candidates]
+        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+        example = case_preview(plan)
+        if example == "twynsta_strength_needed":
+            st.info(pick("Enter the exact strength to open a Korean Twynsta example, e.g., Twynsta 40/5 mg.", "트윈스타는 함량을 구분해야 합니다. 한국 40/5 사례는 ‘트윈스타정 40/5 mg’으로 입력하세요."))
+        elif example:
+            raw = example == "telmisartan"
+            title = pick("Korea example · Telmisartan drug substance", "한국 원료 사례 · 텔미사르탄") if raw else pick("Korea example · Twynsta 40/5 mg tablets", "한국 완제 사례 · 트윈스타정 40/5 mg")
+            st.markdown("#### " + title)
+            with st.expander(pick("Sources and items to check", "출처와 시험별 확인 항목"), expanded=True):
+                if raw:
+                    st.write(pick("C₃₃H₃₀N₄O₂. Review identity, assay on the applicable basis, related substances and loss on drying. Check process-dependent residual solvents separately. Do not reuse any tablet dissolution method.", "C₃₃H₃₀N₄O₂. 확인·함량(보고 기준 포함)·유연물질·건조감량을 검토하고, 잔류용매는 제조공정에 따라 별도 확인합니다. 정제 용출법을 원료에 가져오지 않습니다."))
+                    keys = ("kp", "kp26_api", "usp_api")
+                else:
+                    st.write(pick("Telmisartan 40 mg + amlodipine 5 mg (as besylate). Review identification, separate assays and impurity control for both actives, dosage-unit uniformity, and dissolution by active ingredient. Keep QC release dissolution separate from comparative dissolution.", "텔미사르탄 40 mg + 암로디핀 5 mg(베실산염으로서). 두 성분의 확인·함량·유연물질을 구분하고 제제균일성·성분별 용출을 검토합니다. 출하용 용출과 동등성 평가용 비교용출은 별도로 기록합니다."))
+                    keys = ("tw_mfds", "tw_review", "kp", "be", "usp_combo")
+                for key in (*keys, "q6a", "q14", "q2"):
+                    label_text, url = CASE_LINKS[key]
+                    st.markdown(f"- [{label_text}]({url})")
+                st.caption(pick("References only; no specification or method has been accepted or copied into the record.", "출처 안내용입니다. 적용 판본·시행일과 품목별 허가 규격을 대조하기 전에는 시험조건·수치 기준을 자동 입력하지 않습니다."))
+        if plan.kind in {"api", "finished_product"} and not example:
+            st.link_button(pick("ICH Q6A · chemical new drugs; check scope", "ICH Q6A · 화학물질 신약, 적용 범위 확인"), Q6A_URL)
+        if not plan.identified or example == "twynsta_strength_needed":
+            return
+        if existing_conflicts(plan, s):
+            st.warning(pick("Existing records belong to a different or unconfirmed subject. They were not changed. Open a separate app session to start this review.", "기존 기록이 다른 대상이거나 대상을 확인할 수 없어 변경하지 않았습니다. 이 검토를 시작하려면 별도 앱 세션을 여세요."))
+            return
+        target = st.selectbox(pick("Test to review", "검토할 시험"), plan.candidates, format_func=lambda v: test_label(v, s, lang), key="am_guide_candidate")
+        if st.button(pick("Open the test and specification record", "시험법·기준 기록 열기"), key="am_guide_open", type="primary"):
+            # The identity check above prevents attaching a new subject to existing test data.
+            s["product"].update({key: value for key, value in plan.context.items() if value})
+            _open_test_record(target, lang, 1)
+
+def _test_cards(lang: str) -> None:
+    s = state()
+    ko = lang == "ko"
+    if not st.toggle("시험 항목 아이콘 보기" if ko else "Show analytical test cards", key="am_cards_visible", value=True):
+        return
+    st.markdown("### 시험 항목 바로가기" if ko else "### Analytical test shortcuts")
+    st.caption("카드를 눌러 목적과 입력 현황을 확인하세요. 시험은 직접 추가할 때만 검토 목록에 들어갑니다." if ko else "Open a card to see its purpose and recorded details. Tests join the review list only when you add them.")
+    entries = [key for _, _, _, keys in FAMILIES for key in keys]
+    entries += [key for key in s["tests"] if key not in CATALOG]
+    families = {key: family for family, _, _, keys in FAMILIES for key in keys}
+    with st.container(key="am_test_catalog"):
+        with st.container(horizontal=True, gap="small"):
+            for index, item in enumerate(entries):
+                # Stable list index avoids inserting a custom name into the CSS selector.
+                if st.button(test_label(item, s, lang), icon=f":material/{TEST_ICONS.get(item, 'tune')}:",
+                             key=f"am_card_{index}", width=112,
+                             type="primary" if item in s["selected"] else "secondary"):
+                    _show_test_details(item, lang)
+        rules = []
+        for i, key in enumerate(entries):
+            ink, tint = FAMILY_COLORS[families.get(key, "other")]
+            rules.append(f".st-key-am_card_{i}{{--am-card-ink:{ink};--am-card-tint:{tint};}}")
+        st.html("<style>" + "".join(rules) + "</style>")
 
 def _select_family(keys: list[str], widget_key: str) -> None:
     chosen = st.session_state[widget_key]
@@ -380,7 +586,7 @@ def _preparation(key: str, kind: str, lang: str) -> None:
             _review(key, kind, lang)
 
 def _limit(lang: str) -> None:
-    st.subheader("불순물 허용 노출량 환산" if lang == "ko" else "Impurity exposure allowance conversion")
+    _section("01", "Impurity exposure allowance conversion", "불순물 허용 노출량 환산", lang, "Check the source, route, denominator and calculation basis.", "출처, 투여 경로, 분모와 계산 기준을 확인합니다.")
     st.caption("확인한 물질별 AI / 경로별 PDE 등과 출처를 직접 입력하세요. 니트로사민에 일반 TTC를 자동 적용하지 않습니다. API와 완제 일일 질량 분모를 바꾸어 쓰지 않습니다." if lang == "ko" else "Enter the verified compound-specific AI / route-specific PDE and source. No general TTC is applied to nitrosamines. API and whole-product daily-mass denominators are distinct.")
     for field in ("limit_kind", "source", "version", "location", "scope"):
         _input(("limit",), field, lang)
@@ -405,12 +611,19 @@ def render(lang: str) -> None:
     st.markdown(STYLE, unsafe_allow_html=True)
     title = "분석법 작업공간" if lang == "ko" else "Analytical method workspace"
     description = "원료와 완제의 기준을 구분하고, 시험법 근거와 조제 계산을 독립적으로 검토하세요." if lang == "ko" else "Separate material and product bases, then review method evidence and preparation calculations independently."
-    st.markdown(f'<section class="am-heading"><div class="am-kicker">METHOD DEVELOPMENT / REVIEW</div><h2>{title}</h2><p>{description}</p><div class="am-legend"><span class="am-tag">{label("entered", lang)}</span><span class="am-tag source">{label("source_derived", lang)}</span><span class="am-tag calc">{label("calculated", lang)}</span></div></section>', unsafe_allow_html=True)
+    heading = section_html("VCC", title, description, icon="workspace", action="세부 안내" if lang == "ko" else "Show details",
+                           expanded="아래 카드에서 시험의 목적과 입력 현황을 보고, 해당 시험법이나 조제 계산으로 이동하세요." if lang == "ko" else "Choose a card below to see the test purpose and inputs, then open the matching method or preparation.")
+    st.markdown(f'<section class="am-heading"><div class="am-kicker">METHOD DEVELOPMENT / REVIEW</div>{heading}<div class="am-legend"><span class="am-tag">{label("entered", lang)}</span><span class="am-tag source">{label("source_derived", lang)}</span><span class="am-tag calc">{label("calculated", lang)}</span></div></section>', unsafe_allow_html=True)
     if s["example"]:
         st.warning(label("example", lang))
     else:
         st.caption("원문 확인 · 실험 근거 · 계산 검토는 각각 기록합니다. 미확인 값은 비워두세요." if lang == "ko" else "Source verification, experiments and calculation review are separate. Leave unknown values blank.")
-    tabs = st.tabs(["01 제품·시험", "02 시험법·근거", "03 검액·표준액", "04 한도·보고서", "05 비교용출·다음 단계"] if lang == "ko" else ["01 Product & tests", "02 Methods & evidence", "03 Concentrations", "04 Limits & reports", "05 Dissolution planning"])
+    _case_study_record(lang)
+    _guided_method_start(lang)
+    _test_cards(lang)
+    titles = [*TAB_NAMES[lang], "05 비교용출·다음 단계" if lang == "ko" else "05 Dissolution planning"]
+    st.session_state.am_workspace_tabs = titles[st.session_state.get("am_tab_index", 0)]
+    tabs = st.tabs(titles, key="am_workspace_tabs", on_change=_remember_workspace_tab, args=(titles,))
     with tabs[0]:
         _product(lang)
     if s["selected"]:
@@ -437,7 +650,19 @@ def render(lang: str) -> None:
         report = report_markdown(s, lang)
         with st.container(horizontal=True):
             st.download_button("보고서 · Markdown" if lang == "ko" else "Report · Markdown", report.encode("utf-8"), file_name=f"VCC_Analytical_Method_{lang}.md", mime="text/markdown", key="am_report_download")
-            st.download_button("수식 포함 Excel" if lang == "ko" else "Excel with formulas", export_workbook(s, lang), file_name=f"VCC_Analytical_Method_{lang}.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key="am_excel_download")
+            # Streamlit renders inactive tab bodies too. Build the XLSX only
+            # when the export tab is selected, and isolate filesystem failures.
+            if getattr(tabs[3], "open", True) is not False:
+                try:
+                    workbook_bytes = export_workbook(s, lang)
+                except OSError:
+                    st.warning(
+                        "Excel 파일을 만들 수 없습니다. 서버의 임시 저장 공간과 쓰기 권한을 확인해 주세요. Markdown과 JSON은 내려받을 수 있습니다."
+                        if lang == "ko" else
+                        "Excel could not be created. Check the server's temporary storage and write permissions. Markdown and JSON remain available."
+                    )
+                else:
+                    st.download_button("수식 포함 Excel" if lang == "ko" else "Excel with formulas", workbook_bytes, file_name=f"VCC_Analytical_Method_{lang}.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key="am_excel_download")
             st.download_button("입력·검토 JSON" if lang == "ko" else "Inputs / reviews · JSON", json.dumps(s, ensure_ascii=False, indent=2, allow_nan=False).encode(), file_name=f"VCC_Analytical_Method_{lang}.json", mime="application/json", key="am_json_download")
         with st.expander("보고서 미리보기" if lang == "ko" else "Report preview"):
             st.markdown(report)

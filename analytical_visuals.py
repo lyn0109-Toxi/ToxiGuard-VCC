@@ -67,11 +67,56 @@ STYLE = """
  [data-testid="stTabs"] [role="tablist"] {overflow-x:auto;}
  [data-testid="stTabs"] [role="tab"] {white-space:nowrap; flex:0 0 auto;}
 }
+
+.am-heading .am-section {margin:0 0 8px;}
+.am-section {display:block; margin:10px 0 12px; padding:0; border:1px solid #dbe6ed; border-radius:13px; background:#fff; overflow:hidden;}
+.am-section summary {list-style:none; cursor:pointer; display:flex; gap:12px; align-items:center; padding:11px 14px;}
+.am-section summary::-webkit-details-marker {display:none;}
+.am-section summary:hover {background:#f0f7fa;}
+.am-section summary:focus-visible {outline:2px solid #174b85;outline-offset:-3px;}
+.am-section summary::after {content:"›";font-size:1.45rem;line-height:1;color:#496779;margin-left:auto; flex:none;}
+.am-section[open] summary::after {transform:rotate(90deg);}
+.am-section b {width:37px;height:37px;flex:0 0 37px;background:#e8f1fb;color:#1e5483;}
+.am-section b svg {width:23px;height:23px;}
+.am-section .am-section-extra {margin:0;padding:9px 15px 12px 63px;border-top:1px solid #e3ebf1;background:#f7fafc;font-size:.85rem;line-height:1.5;}
+.am-section-title {font-weight:760;display:block;color:#203942;line-height:1.28;}
+.am-heading .am-section-title {font-size:clamp(1.25rem,2.25vw,1.8rem);}
+.am-section-summary-note {display:block;color:#61737b;font-size:.76rem;margin-top:4px;}
+.st-key-am_test_catalog .stButton button {
+ min-height:81px; padding:6px 5px; border:1px solid #dbe6ed; border-radius:12px; background:#fff; color:#203942; line-height:1.13; width:100%;
+}
+.st-key-am_test_catalog .stButton button > div,
+.st-key-am_test_catalog .stButton button [data-has-shortcut] {flex-direction:column;gap:4px;align-items:center;min-width:0;}
+.st-key-am_test_catalog button [data-testid="stIconMaterial"] {
+ display:grid;place-items:center;width:30px;height:30px;border-radius:8px;
+ background:var(--am-card-tint,#edf0f5);color:var(--am-card-ink,#4e5a69);font-size:21px;
+}
+.st-key-am_test_catalog button p {color:#203942;margin:0;font-size:.75rem;font-weight:650;line-height:1.15;overflow-wrap:anywhere;}
+.st-key-am_test_catalog .stButton button:hover {background:#f6fafc;border-color:var(--am-card-ink,#4e5a69);}
+.st-key-am_test_catalog .stButton button[data-testid="stBaseButton-primary"] {border-color:var(--am-card-ink,#4e5a69);background:var(--am-card-tint,#edf0f5);box-shadow:inset 0 -3px var(--am-card-ink,#4e5a69);}
+.st-key-am_test_catalog .stButton button:focus-visible {outline:2px solid #174b85;outline-offset:2px;}
 </style>
 """
 
-def section_html(number: str, title: str, detail: str = "") -> str:
-    return f'<div class="am-section"><b>{escape(number)}</b><div><h3>{escape(title)}</h3><p>{escape(detail)}</p></div></div>'
+SECTION_ART = {
+    "workspace": '<path d="M8 3h8m-6 0v7l-5 8a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-8V3M8 15h8"/>',
+    "product": '<path d="m3 8 9-5 9 5v9l-9 5-9-5zM3 8l9 5 9-5m-9 5v9"/>',
+    "dose": '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 7h8M8 11h2m4 0h2m-8 4h2m4 0h2"/>',
+    "selection": '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="m8 12 3 3 5-6"/>',
+    "method": '<path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6"/>',
+    "sample": '<path d="M10 3h4m-3 0v7l-5 9h12l-5-9V3M8 16h8"/>',
+    "reference": '<rect x="7" y="8" width="10" height="13" rx="2"/><path d="M9 3h6v5H9zm1 11h4m-4 3h4"/>',
+    "limit": '<path d="M12 3v18m-5 0h10M4 7h16M7 7l-4 8h8l-4-8zm10 0-4 8h8l-4-8z"/>',
+    "export": '<path d="M5 13v7h14v-7M12 3v12m-4-4 4 4 4-4"/>',
+}
+
+def section_html(number: str, title: str, detail: str = "", *, icon: str = "method", action: str = "Show details", expanded: str = "") -> str:
+    artwork = SECTION_ART.get(icon, SECTION_ART["method"])
+    svg = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round" stroke-linecap="round">' + artwork + '</svg>'
+    return (f'<details class="am-section"><summary><b aria-hidden="true">{svg}</b><span>'
+            f'<strong class="am-section-title">{escape(title)}</strong>'
+            f'<span class="am-section-summary-note">{escape(number)} · {escape(action)}</span></span></summary>'
+            f'<p class="am-section-extra">{escape(detail)}{" " if detail and expanded else ""}{escape(expanded)}</p></details>')
 
 def status_html(items: list[tuple[str, str, str]]) -> str:
     return '<div class="am-status-grid">' + ''.join(f'<article class="am-status"><small>{escape(title)}</small><strong>{escape(value)}</strong><span>{escape(detail)}</span></article>' for title, value, detail in items) + '</div>'

@@ -3289,6 +3289,53 @@ def render_header(lang: str) -> None:
             color: #4c5b70;
             line-height: 1.45;
           }}
+          details.tg-section-intro {{
+            display: block; padding: 0; overflow: hidden; border-radius: 14px;
+          }}
+          .tg-section-intro > summary {{
+            display: block; cursor: pointer; list-style: none;
+            border-radius: 10px; padding: 10px 16px;
+          }}
+          .tg-section-intro > summary::-webkit-details-marker {{ display: none; }}
+          .tg-section-intro > summary:focus-visible {{
+            outline: 3px solid #125077; outline-offset: -3px;
+          }}
+          .tg-section-intro > summary:hover {{ background: rgba(46,117,123,.05); }}
+          .tg-section-intro > summary h2 {{
+            display: flex; align-items: center; gap: 12px; margin: 0; padding: 0;
+            min-width: 0; color: #123747; font-size: 1.17rem; line-height: 1.35;
+          }}
+          .tg-section-intro .tg-section-icon {{
+            width: 52px; height: 52px; flex: 0 0 52px;
+            box-shadow: none; border-radius: 12px;
+          }}
+          .tg-section-intro .tg-section-icon img {{ width: 46px; height: 46px; object-fit: contain; }}
+          .tg-section-intro .tg-section-title {{ min-width: 0; overflow-wrap: anywhere; }}
+          .tg-section-intro .tg-section-cue {{
+            margin-left: auto; display: inline-flex; align-items: center; gap: .55rem;
+            color: #34596b; font-size: .78rem; font-weight: 650; white-space: nowrap;
+          }}
+          .tg-section-intro .tg-section-cue::after {{
+            content: ""; width: .48rem; height: .48rem; border: solid currentColor;
+            border-width: 0 1.7px 1.7px 0; transform: rotate(45deg); margin: -.2rem .2rem 0 0;
+          }}
+          .tg-section-intro[open] .tg-section-cue::after {{ transform: rotate(225deg); margin-top: .23rem; }}
+          .tg-section-detail {{
+            border-top: 1px solid #cfdde4; padding: 12px 16px; background: #fff;
+            color: #294652; font-size: .93rem; line-height: 1.5;
+          }}
+          .tg-section-detail p {{ margin: 0 0 7px; color: #405a66; }}
+          .tg-section-detail dl {{ margin: 0; }}
+          .tg-section-detail dl > div {{ display: grid; grid-template-columns: 78px 1fr; gap: 10px; padding: 4px 0; }}
+          .tg-section-detail dt {{ font-weight: 700; color: #1a4859; }}
+          .tg-section-detail dd {{ margin: 0; }}
+          @media(max-width: 480px) {{
+            .tg-section-intro > summary {{ padding: 8px 10px; }}
+            .tg-section-intro > summary h2 {{ gap: 8px; font-size: 1.02rem; }}
+            .tg-section-intro .tg-section-icon {{ width: 44px; height: 44px; flex-basis: 44px; }}
+            .tg-section-intro .tg-section-icon img {{ width: 39px; height: 39px; }}
+            .tg-section-detail dl > div {{ grid-template-columns: 1fr; gap: 2px; }}
+          }}
           .tg-mini-heading {{
             display: inline-flex;
             align-items: center;
@@ -3567,18 +3614,39 @@ def render_sidebar(lang: str) -> dict[str, Any]:
     return profile
 
 
-def section_header(title: str, help_text: str, icon: str, tone: str) -> None:
-    st.markdown(
-        f"""
-        <section class="tg-section-intro tg-tone-{escape(tone)}">
-          <span class="tg-section-icon">{svg_icon(icon)}</span>
-          <div class="tg-section-copy">
-            <h2>{escape(title)}</h2>
-            <p>{escape(help_text)}</p>
-          </div>
-        </section>
-        """,
-        unsafe_allow_html=True,
+def section_header(title: str, help_text: str, icon: str, tone: str, *,
+                   details: tuple[str, str] | None = None) -> None:
+    """Show a native disclosure; opening it never reloads the page or resets edits."""
+    from vcc_experience import GUIDANCE
+    lang = str(st.session_state.get("lang", "ko"))
+    page = str(st.session_state.get("active_page", ""))
+    ko = lang == "ko"
+    if details is None and page in GUIDANCE:
+        details = GUIDANCE[page][0 if ko else 1]
+    elif details is None and page == "launcher":
+        details = (("필요한 자료에 따라 연결할 도구를 선택하세요.", "임상시험, 매출, 의약품 라벨 등 각 도구의 자료 범위를 확인하세요.") if ko
+                   else ("Choose a tool for the evidence you need.", "Check its scope: trials, revenue, drug labels, or another evidence type."))
+    art = svg_icon(icon)
+    # Subsections retain unique pictograms rather than duplicating the overview icon.
+    asset_key = {"method": "method", "intake": "intake", "documents": "intake",
+                 "validation": "validation", "dashboard": "dashboard", "response": "response"}.get(page)
+    if asset_key:
+        asset = ASSET_DIR / "workflow" / f"{asset_key}.png"
+        if asset.is_file():
+            data = base64.b64encode(asset.read_bytes()).decode("ascii")
+            art = f'<img alt="" width="46" height="46" src="data:image/png;base64,{data}">'
+    cue = "상세" if ko else "Details"
+    rows = ""
+    if details:
+        labels = ("확인할 점", "다음 단계") if ko else ("Check", "Next step")
+        rows = "<dl>" + "".join(f"<div><dt>{label}</dt><dd>{escape(item)}</dd></div>"
+                                for label, item in zip(labels, details)) + "</dl>"
+    st.html(
+        f'<details class="tg-section-intro tg-tone-{escape(tone)}">'
+        f'<summary><h2><span class="tg-section-icon" aria-hidden="true">{art}</span>'
+        f'<span class="tg-section-title">{escape(title)}</span>'
+        f'<span class="tg-section-cue">{cue}</span></h2></summary>'
+        f'<div class="tg-section-detail"><p>{escape(help_text)}</p>{rows}</div></details>'
     )
 
 
@@ -3614,8 +3682,94 @@ def update_subset_frame(state_key: str, edited_subset: pd.DataFrame, filter_colu
     st.session_state[state_key] = pd.concat([remaining, edited_subset], ignore_index=True)
 
 
+WORKFLOW_ICON_STYLE = """
+<style>
+  .st-key-vcc_workflow [data-testid="stHorizontalBlock"] {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 116px), 1fr));
+    gap: 12px;
+    align-items: stretch;
+  }
+  .st-key-vcc_workflow [data-testid="stColumn"] {
+    width: 100% !important;
+    min-width: 0 !important;
+  }
+  .st-key-workflow_method     { --nav-ink: #174b85; --nav-tint: #edf5ff; }
+  .st-key-workflow_intake     { --nav-ink: #006b67; --nav-tint: #e8f7f4; }
+  .st-key-workflow_validation { --nav-ink: #85420d; --nav-tint: #fff5e7; }
+  .st-key-workflow_dashboard  { --nav-ink: #57438c; --nav-tint: #f5efff; }
+  .st-key-workflow_response   { --nav-ink: #21603e; --nav-tint: #edf7e9; }
+  .st-key-vcc_workflow .stButton button {
+    width: 100%;
+    min-height: 132px;
+    position: relative;
+    display: grid;
+    justify-items: center;
+    grid-template-rows: 68px auto;
+    align-content: center;
+    align-items: center;
+    gap: 7px;
+    padding: 11px 8px;
+    border: 1px solid #d5dfe7;
+    border-radius: 16px;
+    background: linear-gradient(150deg, #fff, #f8fbfc);
+    color: #173542;
+    box-shadow: 0 3px 9px #1735420a;
+    white-space: normal;
+    text-align: center;
+    transition: box-shadow 150ms ease, border-color 150ms ease, transform 150ms ease;
+  }
+  .st-key-vcc_workflow .stButton button::before {
+    content: "";
+    display: block;
+    width: 68px;
+    height: 68px;
+    background: var(--nav-art, none) center / contain no-repeat;
+  }
+  .st-key-vcc_workflow .stButton button p {
+    color: #173542;
+    font-size: .82rem;
+    font-weight: 660;
+    line-height: 1.22;
+    margin: 0;
+    overflow-wrap: anywhere;
+    word-break: keep-all;
+  }
+  .st-key-vcc_workflow .stButton button:hover {
+    border-color: var(--nav-ink, #174b85);
+    color: #173542;
+    box-shadow: 0 5px 15px #17354218;
+    transform: translateY(-2px);
+  }
+  .st-key-vcc_workflow button[data-testid="stBaseButton-primary"] {
+    border-color: var(--nav-ink, #174b85);
+    box-shadow: inset 0 0 0 1px var(--nav-ink, #174b85), 0 4px 12px #17354212;
+    background: linear-gradient(155deg, var(--nav-tint, #edf5ff), #fff);
+  }
+  .st-key-vcc_workflow button[data-testid="stBaseButton-primary"]::after {
+    content: "";
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--nav-ink, #174b85);
+  }
+  .st-key-vcc_workflow .stButton button:focus-visible {
+    outline: 2px solid #153f64;
+    outline-offset: 2px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .st-key-vcc_workflow .stButton button { transition: none; }
+    .st-key-vcc_workflow .stButton button:hover { transform: none; }
+  }
+</style>
+"""
+
+
 def render_icon_nav(lang: str, current_page: str) -> None:
-    # Native callbacks rerun the app without opening a new Streamlit session.
+    # Styled native buttons preserve keyboard navigation and the current session.
     steps = [
         ("method", "분석법 작업공간", "Analytical methods", {"method"}),
         ("intake", "자료 입력", "Document input", {"intake", "documents"}),
@@ -3623,6 +3777,13 @@ def render_icon_nav(lang: str, current_page: str) -> None:
         ("dashboard", "문서·근거 검토", "Document / evidence review", {"dashboard", "evidence", "spec", "dmf"}),
         ("response", "검토 메모", "Review memo", {"response"}),
     ]
+    images_css = []
+    for page, *_ in steps:
+        asset = ASSET_DIR / "workflow" / f"{page}.png"
+        if asset.is_file():
+            encoded = base64.b64encode(asset.read_bytes()).decode("ascii")
+            images_css.append(f'.st-key-workflow_{page}{{--nav-art:url("data:image/png;base64,{encoded}")}}')
+    st.html(WORKFLOW_ICON_STYLE + "<style>" + "".join(images_css) + "</style>")
     with st.container(key="vcc_workflow"):
         for column, (page, ko, en, members) in zip(st.columns(len(steps)), steps):
             column.button(ko if lang == "ko" else en, key="workflow_"+page,
@@ -3946,6 +4107,8 @@ def render_selected_page(page_key: str, lang: str, profile: dict[str, Any]) -> N
 
 
 def render_dashboard(lang: str, profile: dict[str, Any]) -> None:
+    from vcc_experience import COPY
+    section_header(tr(lang, "dashboard"), COPY[lang]["score_note"], "gauge", "blue")
     intake_readiness = score_intake(st.session_state.intake_df)
     readiness = score_evidence(st.session_state.evidence_df)
     ctd_document_readiness = score_document_inputs(st.session_state.ctd_document_df)
@@ -4951,7 +5114,7 @@ def render_launcher(lang: str) -> None:
 
 
 def main() -> None:
-    from vcc_experience import COPY, STYLE, render_guidance
+    from vcc_experience import COPY, STYLE
     from analytical_visuals import STYLE as WORKSPACE_STYLE
     st.set_page_config(page_title="ToxiGuard VCC · Validation & CMC Review", page_icon="📋",
                        layout="wide", initial_sidebar_state="auto")
@@ -4976,7 +5139,7 @@ def main() -> None:
     if page_key == "case":
         render_detail_nav(lang, page_key)
         from vcc_telmisartan import render as render_case
-        render_case(lang)
+        render_case(lang, section_header=section_header)
         st.caption(COPY[lang]["session"])
         return
     render_icon_nav(lang, page_key)
@@ -4986,7 +5149,6 @@ def main() -> None:
                    if lang == "ko" else "Product context and existing review tables start from examples. Customer file receipt shows only your registered documents.")
     elif page_key != "method":
         st.caption(COPY[lang]["sample_banner"])
-    render_guidance(page_key, lang)
     render_selected_page(page_key, lang, profile)
     if page_key != "response":
         st.divider()
