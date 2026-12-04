@@ -35,6 +35,9 @@ def _object(path: tuple[str, ...]) -> dict[str, Any]:
     return result
 
 def _save(path: tuple[str, ...], field: str, key: str) -> None:
+    # A demo reset can clear a widget before an already queued callback runs.
+    if key not in st.session_state:
+        return
     _object(path)[field] = st.session_state[key]
     refresh_reviews(state())
 
