@@ -8,6 +8,7 @@ VCC connects reference concentrations with actual sample preparation values and 
 
 ## Start with the review you need
 
+- **기시법·기준 비교 / Compare methods and criteria** — search by ingredient or product on the landing page, then compare up to two public references by test. The starter collection covers the documented telmisartan and Twynsta examples and related US product identities. An optional [Drugs@FDA data file](https://www.fda.gov/drugs/drug-approvals-and-databases/drugsfda-data-files) expands product identity search for the session. Each method and criterion is shown with its own source and scope.
 - **문서 검토 / Document review** — received documents, source excerpts, confirmed values, CTD evidence, P.5.6 rationale, and DMF linkage.
 - **계산·밸리데이션 / Calculation and validation** — preparation values, reference concentrations, editable rules and limits, Q14, Q3D, and related-substance PDE/TDI checks.
 - **검토 메모 / Review memo** — current inputs, calculations, guideline checks, client questions, and CTD actions in a downloadable memo.

@@ -151,6 +151,54 @@ def assert_landing_and_entry() -> AppTest:
     return landing
 
 
+def assert_public_reference_search() -> None:
+    page = AppTest.from_file(str(APP))
+    page.query_params["lang"] = "ko"
+    page.run(timeout=30)
+    page.text_input(key="landing_reference_query").set_value(" 텔미사르탄 ")
+    next(button for button in page.button if button.label == "기시법·기준 비교").click().run(timeout=30)
+    assert_current_page(page, "reference")
+    assert page.session_state["reference_query"] == "텔미사르탄"
+    texts = collect_visible_text(page)
+    assert "98.0–101.0%" in texts and "98.0–102.0%" in texts
+    assert "비수 전위차적정" in texts and "이 출처에서 미확인" in texts
+
+    page.multiselect(key="reference_comparison").set_value(["kr-telmisartan-api"]).run(timeout=30)
+    page.text_input(key="reference_query_input").set_value("Twynsta")
+    page.button(key="reference_search").click().run(timeout=30)
+    assert_current_page(page, "reference")
+    assert page.multiselect(key="reference_comparison").value == ["kr-telmisartan-api"]
+    page.multiselect(key="reference_comparison").set_value(["kr-telmisartan-api", "us-twynsta-022401"]).run(timeout=30)
+    assert "관할 또는 원료·완제 범위가 다릅니다" in collect_visible_text(page)
+
+    # These synthetic rows exercise the upload workflow without requiring network access.
+    product_data = (
+        b"ApplNo\tProductNo\tForm\tStrength\tDrugName\tActiveIngredient\n"
+        b"999999\t001\tTABLET;ORAL\tEQ 5MG BASE;40MG\tTESTBRAND\tTESTINGREDIENT;ANOTHER INGREDIENT\n"
+        b"999999\t002\tTABLET;ORAL\tEQ 5MG BASE;80MG\tTESTBRAND\tTESTINGREDIENT;ANOTHER INGREDIENT\n"
+    )
+    page.file_uploader(key="reference_fda_upload").set_value(("Products.txt", product_data, "text/plain"))
+    page.run(timeout=30)
+    assert "reference_imported" not in page.session_state
+    page.button(key="reference_fda_load").click().run(timeout=30)
+    page.multiselect(key="reference_comparison").set_value([]).run(timeout=30)
+    page.radio(key="language_choice").set_value("en").run(timeout=30)
+    page.text_input(key="reference_query_input").set_value("TESTBRAND 40/5")
+    page.button(key="reference_search").click().run(timeout=30)
+    assert_current_page(page, "reference")
+    texts = collect_visible_text(page)
+    assert "TESTBRAND" in texts and "Unconfirmed in this source" in texts
+    assert "TESTINGREDIENT" in texts and "Product no. 001" in texts and "Product no. 002" not in texts
+    page.button(key="reference_fda_remove").click().run(timeout=30)
+    assert_current_page(page, "reference")
+    assert "No matches." in collect_visible_text(page)
+    assert "reference_imported" not in page.session_state
+
+    page.button(key="reference_home").click().run(timeout=30)
+    assert_no_exception(page)
+    assert page.text_input(key="landing_reference_query").value == "TESTBRAND 40/5"
+
+
 def assert_navigation_and_session_persistence(page: AppTest) -> None:
     import app as app_module
 
@@ -185,7 +233,7 @@ def assert_navigation_and_session_persistence(page: AppTest) -> None:
         assert_no_exception(page)
         if page.session_state["profile_values"]["product"] != product:
             raise AssertionError("Navigation or language change reset the product profile")
-        if page.session_state["active_page"] != "case" and page.text_input(key="profile_product").value != product:
+        if page.session_state["active_page"] not in {"case", "reference"} and page.text_input(key="profile_product").value != product:
             raise AssertionError("Visible workbench profile diverged from saved project")
         pd.testing.assert_frame_equal(page.session_state["intake_df"], intake, obj="Saved intake table")
 
@@ -462,6 +510,7 @@ def assert_body_translation() -> None:
 def main() -> None:
     assert_localization_schema_and_extension_idempotency()
     test = assert_landing_and_entry()
+    assert_public_reference_search()
     assert_navigation_and_session_persistence(test)
     assert_calculation_inputs_survive_navigation()
     assert_edited_validation_criteria_and_q14_survive_navigation()

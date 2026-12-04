@@ -20,6 +20,7 @@ TEXT: dict[str, dict[str, str]] = {
     "ko": {
         "page_title": "ToxiGuard VCC · Validation & CMC Review",
         "telmisartan_case": "Telmisartan · NORA 사례",
+        "reference_compare": "기시법·기준 비교",
         "subtitle": "농도 계산 · 밸리데이션 · CMC 문서 검토",
         "positioning": "기준농도와 실제 제조값을 확인하고, 검토 기준을 조정하며 문서 근거와 CTD 보완사항을 함께 정리하세요.",
         "language": "Language / 언어",
@@ -123,6 +124,7 @@ TEXT: dict[str, dict[str, str]] = {
     "en": {
         "page_title": "ToxiGuard VCC · Validation & CMC Review",
         "telmisartan_case": "Telmisartan · NORA case",
+        "reference_compare": "Compare methods and criteria",
         "subtitle": "Concentration · Validation · CMC document review",
         "positioning": "Check reference concentrations and actual preparations, adjust review criteria, and connect document evidence to CTD actions.",
         "language": "Language",
@@ -632,6 +634,7 @@ MODULES = [
 
 
 NAV_ITEMS = [
+    {"key": "reference", "label_key": "reference_compare", "description": "Public method and criterion references", "description_ko": "공개 기시법·기준 자료", "icon": "target", "tone": "teal"},
     {"key": "case", "label_key": "telmisartan_case", "description": "NORA linked case", "description_ko": "NORA 연계 사례", "icon": "clipboard_check", "tone": "teal"},
     {
         "key": "intake",
@@ -2765,6 +2768,12 @@ def go_to_page(page_key: str) -> None:
     st.query_params["enter"] = "1"
     st.query_params["page"] = page
     st.query_params["lang"] = st.session_state.get("lang", requested_language_key())
+
+
+def go_to_landing() -> None:
+    st.session_state.entered_app = False
+    st.query_params.pop("enter", None)
+    st.query_params.pop("page", None)
 
 
 def change_language() -> None:
@@ -5305,6 +5314,12 @@ def main() -> None:
             render_feedback(lang)
     page_key = current_page_key()
     st.session_state.active_page = page_key
+    if page_key == "reference":
+        from fda_reference_ui import render as render_reference
+        st.html(STYLE)
+        render_detail_nav(lang, page_key)
+        render_reference(lang, go_to_page, go_to_landing)
+        return
     render_header(lang)
     st.markdown(STYLE, unsafe_allow_html=True)
     st.markdown(WORKSPACE_STYLE, unsafe_allow_html=True)
@@ -5321,6 +5336,9 @@ def main() -> None:
                    if lang == "ko" else "Product context and existing review tables start from examples. Customer file receipt shows only your registered documents.")
     elif page_key != "method":
         st.caption(COPY[lang]["sample_banner"])
+    if page_key == "method":
+        st.button(tr(lang, "reference_compare"), key="reference_from_method", icon=":material/search:",
+                  on_click=go_to_page, args=("reference",))
     render_selected_page(page_key, lang, profile)
     if page_key != "response":
         st.divider()

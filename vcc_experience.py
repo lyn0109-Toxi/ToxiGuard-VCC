@@ -11,6 +11,9 @@ COPY = {
     "ko": {
         "title": "CMC 검토를 한눈에",
         "description": "DMF·CTD 문서와 시험 결과를 검토하고, 보완할 항목을 메모로 정리하세요.",
+        "reference_label": "성분명 또는 제품명",
+        "reference_example": "예: 텔미사르탄, Twynsta 40/5 mg",
+        "reference_action": "기시법·기준 비교",
         "flow": ("자료 입력", "근거 검토", "검토 메모"),
         "start": "문서 검토 시작",
         "validation_start": "계산·밸리데이션",
@@ -33,6 +36,9 @@ COPY = {
     "en": {
         "title": "CMC review at a glance",
         "description": "Review DMF / CTD documents and test results, then capture follow-up in a memo.",
+        "reference_label": "Active ingredient or product name",
+        "reference_example": "Example: telmisartan, Twynsta 40/5 mg",
+        "reference_action": "Compare methods and criteria",
         "flow": ("Add inputs", "Review evidence", "Build a memo"),
         "start": "Start document review",
         "validation_start": "Calculation and validation",
@@ -136,6 +142,27 @@ LANDING_STYLE = """
   animation:vcc-scene-in 850ms ease-out both;
 }
 .vcc-hero-visual img.vcc-hero-fallback {width:42%; height:auto; aspect-ratio:1;}
+.st-key-vcc_reference_lookup {
+  margin-top:12px;
+  padding:14px 16px 16px;
+  border:1px solid #c5e0da;
+  border-radius:14px;
+  background:linear-gradient(130deg, #eff9f6, #f9fcfb);
+}
+.st-key-vcc_reference_lookup [data-testid="stHorizontalBlock"] {
+  display:grid;
+  grid-template-columns:minmax(0, 1fr) auto;
+  align-items:end;
+  gap:12px;
+}
+.st-key-vcc_reference_lookup [data-testid="stColumn"] {
+  width:100% !important;
+  min-width:0 !important;
+}
+.st-key-vcc_reference_lookup [data-testid="stWidgetLabel"] p {
+  color:#1b4350;
+  font-weight:700;
+}
 .vcc-flow {
   --vcc-flow-gap:40px;
   display:grid;
@@ -323,6 +350,7 @@ LANDING_STYLE = """
 @media(max-width:600px) {
   .vcc-hero {grid-template-columns:1fr; gap:12px;}
   .vcc-hero-visual {max-width:360px;}
+  .st-key-vcc_reference_lookup [data-testid="stHorizontalBlock"] {grid-template-columns:1fr; gap:8px;}
   .vcc-flow {--vcc-flow-gap:18px;}
   .vcc-flow li {flex-direction:column; gap:3px; padding:6px 2px; font-size:.78rem;}
   .vcc-flow img {width:35px; height:35px;}
@@ -362,6 +390,11 @@ def landing_hero_image() -> str:
 
 def render_landing(lang: str, go_to_page: Callable, language_selector: Callable) -> None:
     c = COPY[lang]
+
+    def open_reference() -> None:
+        st.session_state.reference_query = st.session_state.landing_reference_query.strip()
+        go_to_page("reference")
+
     cards = "".join(
         f'.st-key-{key}{{--vcc-tile:{color};--vcc-art:url("{workflow_image(art)}")}}'
         for _, key, _, art, color in LANDING_ACTIONS
@@ -388,6 +421,12 @@ def render_landing(lang: str, go_to_page: Callable, language_selector: Callable)
         f'<div class="vcc-hero-visual" aria-hidden="true">{landing_hero_image()}</div></section>',
         unsafe_allow_html=True,
     )
+    with st.container(key="vcc_reference_lookup"), st.form("vcc_reference_lookup_form", border=False):
+        query, compare = st.columns([3, 1], vertical_alignment="bottom")
+        query.text_input(c["reference_label"], value=st.session_state.get("reference_query", ""),
+                         placeholder=c["reference_example"], max_chars=150, key="landing_reference_query")
+        compare.form_submit_button(c["reference_action"], type="primary", width="stretch",
+                                   icon=":material/compare_arrows:", on_click=open_reference)
     st.markdown(f'<ol class="vcc-flow" role="list">{steps}</ol>', unsafe_allow_html=True)
     st.caption(c["sample_note"])
     with st.container(key="vcc_landing_actions"):
