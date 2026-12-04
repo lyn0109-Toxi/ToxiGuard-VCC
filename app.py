@@ -434,6 +434,8 @@ CONTENT_KO: dict[str, str] = {
     "Does container closure evidence support compatibility, protection, and use?": "용기마개 근거가 적합성, 보호성, 사용성을 지지하는가?",
     "Do stability data support proposed storage condition and shelf-life?": "안정성 자료가 제안 보관조건과 사용기간을 지지하는가?",
     "Complete P.5.6 rationale and validation gate review.": "P.5.6 설정 근거와 밸리데이션 gate 검토를 완료하세요.",
+    "Map formulation variables, PLGA grade, CQA, and release profile to specification.": "제형 변수, PLGA 등급, CQA, 방출 양상을 규격에 연결하세요.",
+    "Capture process parameters, IPCs, hold times, scale-up assumptions, and batch genealogy.": "공정 변수, 공정 중 관리, 대기 시간, 규모 확대 가정, 배치 이력을 기록하세요.",
     "Add trend table, shelf-life justification, and commitment.": "Trend table, 사용기간 설정 근거, commitment를 추가하세요.",
     "Is assay basis aligned with API potency and water correction?": "함량 기준이 API 역가 및 수분 보정과 일치하는가?",
     "Are degradation products qualified and controlled through shelf-life?": "분해산물이 사용기간 동안 qualification 및 관리되는가?",
@@ -2832,6 +2834,7 @@ def render_header(lang: str) -> None:
           }}
           .tg-app-hero h1 {{
             margin: 0 0 10px 0;
+            padding: 0;
             font-size: 1.6rem;
             line-height: 1.08;
             letter-spacing: 0;
@@ -3021,78 +3024,103 @@ def render_header(lang: str) -> None:
             color: var(--tg-accent-strong, #006068);
             background: var(--tg-accent-soft, #e2f4f2);
           }}
-          .tg-kpi-grid {{
+          .tg-review-grid, .tg-review-actions {{
             display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(188px, 1fr));
+            grid-template-columns: repeat(auto-fit, minmax(min(100%, 165px), 1fr));
             gap: 12px;
-            margin: 16px 0 26px;
+            padding: 0;
+            margin: 0;
           }}
-          .tg-kpi-card,
+          .tg-review-stat, .tg-review-action, .tg-review-scores {{
+            background: #fff;
+            border: 1px solid #d7e5e5;
+            border-radius: 15px;
+            padding: 14px 16px;
+            color: #183642;
+            overflow-wrap: anywhere;
+          }}
+          .tg-review-stat {{
+            border-top: 2px solid var(--tg-accent, #267a73);
+            background: linear-gradient(145deg, var(--tg-accent-soft, #eef4f3), #fff 75%);
+            box-shadow: 0 5px 16px #17354207;
+          }}
+          .tg-review-stat-head {{ display: flex; align-items: center; gap: 9px; min-width: 0; }}
+          .tg-review-stat-head > span:last-child {{ font-size: .8rem; font-weight: 700; line-height: 1.35; }}
+          .tg-review-emblem {{
+            display: grid;
+            place-items: center;
+            flex: 0 0 auto;
+            inline-size: 34px;
+            block-size: 34px;
+            border-radius: 10px;
+            border: 1px solid color-mix(in srgb, var(--tg-accent, #267a73) 20%, transparent);
+            color: var(--tg-accent-strong, #006068);
+            background: color-mix(in srgb, var(--tg-accent-soft, #eef4f3) 70%, #fff);
+          }}
+          .tg-review-emblem .tg-icon {{ width: 19px; height: 19px; }}
+          .tg-review-stat > strong, .tg-review-action > strong {{ display: block; }}
+          .tg-review-stat > strong {{
+            font-size: 1.8rem; line-height: 1.17; margin-top: 10px; font-variant-numeric: tabular-nums;
+          }}
+          [data-testid="stMarkdownContainer"] .tg-review-stat p,
+          [data-testid="stMarkdownContainer"] .tg-review-action p {{
+            font-size: .86rem; line-height: 1.5; margin: 4px 0 0; color: #425c68;
+          }}
+          [data-testid="stMarkdownContainer"] ul.tg-review-actions {{ list-style: none; padding: 0; margin: 0; }}
+          [data-testid="stMarkdownContainer"] ul.tg-review-actions .tg-review-action {{ margin: 0; padding: 14px 16px; }}
+          .tg-review-action .tg-review-chip {{
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            margin-bottom: 8px;
+            padding: 3px 9px;
+            border-radius: 999px;
+            color: var(--tg-accent-strong, #006068);
+            background: var(--tg-accent-soft, #e2f4f2);
+            font-size: .75rem;
+            font-weight: 700;
+          }}
+          .tg-review-chip .tg-icon {{ width: 14px; height: 14px; }}
+          .tg-review-scores {{ display: grid; gap: 0; }}
+          .tg-review-score {{
+            display: grid;
+            grid-template-columns: minmax(9rem, 1fr) minmax(0, 2fr) minmax(4rem, auto);
+            align-items: center;
+            gap: 14px;
+            font-size: .88rem;
+            padding: 8px 0;
+          }}
+          .tg-review-score + .tg-review-score {{ border-top: 1px solid #e8efef; }}
+          .tg-review-score-label {{ display: flex; align-items: center; gap: 8px; line-height: 1.35; }}
+          .tg-review-score-label .tg-review-emblem {{ inline-size: 28px; block-size: 28px; border-radius: 8px; }}
+          .tg-review-score-label .tg-icon {{ width: 16px; height: 16px; }}
+          .tg-review-score strong {{ text-align: right; font-variant-numeric: tabular-nums; }}
+          .tg-review-track {{ background: #e7efed; height: 9px; border-radius: 9px; overflow: hidden; }}
+          .tg-review-track > span {{
+            display: block; height: 100%; border-radius: inherit;
+            background: linear-gradient(90deg, var(--tg-accent-strong), var(--tg-accent));
+            transform-origin: left center;
+          }}
+          @media (prefers-reduced-motion: no-preference) {{
+            @keyframes tg-review-fill {{ from {{ transform: scaleX(0); }} to {{ transform: scaleX(1); }} }}
+            .tg-review-track > span {{ animation: tg-review-fill 550ms cubic-bezier(.18,.7,.25,1) both; }}
+            .tg-review-score:nth-child(2) .tg-review-track > span {{ animation-delay: 50ms; }}
+            .tg-review-score:nth-child(3) .tg-review-track > span {{ animation-delay: 100ms; }}
+            .tg-review-score:nth-child(4) .tg-review-track > span {{ animation-delay: 150ms; }}
+          }}
+          @media (max-width: 540px) {{
+            .tg-review-actions {{ grid-template-columns: 1fr; }}
+            .tg-review-score {{ grid-template-columns: 1fr auto; gap: 5px 12px; }}
+            .tg-review-track {{ grid-column: 1 / -1; grid-row: 2; }}
+            .tg-review-stat-head {{ gap: 6px; }}
+            .tg-review-stat-head .tg-review-emblem {{ inline-size: 28px; block-size: 28px; border-radius: 8px; }}
+            .tg-review-stat-head .tg-icon {{ width: 16px; height: 16px; }}
+          }}
           .tg-module-card {{
             border: 1px solid #d9e3ef;
             border-radius: 8px;
             background: #ffffff;
             box-shadow: 0 12px 30px rgba(7, 27, 61, 0.08);
-          }}
-          .tg-kpi-card {{
-            padding: 16px 18px;
-            position: relative;
-            overflow: hidden;
-            border-left: 5px solid var(--tg-accent, #087f86);
-          }}
-          .tg-kpi-card::after {{
-            content: "";
-            position: absolute;
-            width: 96px;
-            height: 96px;
-            right: -32px;
-            top: -42px;
-            border-radius: 999px;
-            background: var(--tg-accent-soft, #e2f4f2);
-          }}
-          .tg-kpi-head {{
-            display: flex;
-            align-items: center;
-            gap: 10px;
-            position: relative;
-            z-index: 1;
-          }}
-          .tg-kpi-icon {{
-            display: inline-grid;
-            place-items: center;
-            width: 42px;
-            height: 42px;
-            flex: 0 0 42px;
-            border-radius: 8px;
-            color: var(--tg-accent-strong, #006068);
-            background: var(--tg-accent-soft, #e2f4f2);
-            border: 1px solid color-mix(in srgb, var(--tg-accent, #087f86) 28%, white);
-          }}
-          .tg-kpi-icon .tg-icon {{
-            width: 23px;
-            height: 23px;
-          }}
-          .tg-kpi-label {{
-            color: #68758a;
-            font-size: 0.8rem;
-            font-weight: 800;
-            text-transform: uppercase;
-          }}
-          .tg-kpi-value {{
-            margin-top: 4px;
-            color: #071b3d;
-            font-size: 1.85rem;
-            font-weight: 900;
-            line-height: 1.1;
-            position: relative;
-            z-index: 1;
-          }}
-          .tg-kpi-note {{
-            margin-top: 6px;
-            color: #5d6a7f;
-            font-size: 0.88rem;
-            position: relative;
-            z-index: 1;
           }}
           .tg-section-title {{
             margin: 18px 0 10px;
@@ -3320,6 +3348,9 @@ def render_header(lang: str) -> None:
             border-width: 0 1.7px 1.7px 0; transform: rotate(45deg); margin: -.2rem .2rem 0 0;
           }}
           .tg-section-intro[open] .tg-section-cue::after {{ transform: rotate(225deg); margin-top: .23rem; }}
+          @media (prefers-reduced-motion: no-preference) {{
+            .tg-section-intro .tg-section-cue::after {{ transition: transform 180ms ease-out; }}
+          }}
           .tg-section-detail {{
             border-top: 1px solid #cfdde4; padding: 12px 16px; background: #fff;
             color: #294652; font-size: .93rem; line-height: 1.5;
@@ -3480,9 +3511,6 @@ def render_header(lang: str) -> None:
             }}
             .tg-validation-grid {{
               grid-template-columns: repeat(2, minmax(0, 1fr));
-            }}
-            .tg-kpi-grid {{
-              grid-template-columns: 1fr;
             }}
             .tg-launcher-grid {{
               grid-template-columns: 1fr;
@@ -3701,11 +3729,11 @@ WORKFLOW_ICON_STYLE = """
   .st-key-workflow_response   { --nav-ink: #21603e; --nav-tint: #edf7e9; }
   .st-key-vcc_workflow .stButton button {
     width: 100%;
-    min-height: 132px;
+    min-height: 94px;
     position: relative;
     display: grid;
     justify-items: center;
-    grid-template-rows: 68px auto;
+    grid-template-rows: 46px auto;
     align-content: center;
     align-items: center;
     gap: 7px;
@@ -3717,13 +3745,12 @@ WORKFLOW_ICON_STYLE = """
     box-shadow: 0 3px 9px #1735420a;
     white-space: normal;
     text-align: center;
-    transition: box-shadow 150ms ease, border-color 150ms ease, transform 150ms ease;
   }
   .st-key-vcc_workflow .stButton button::before {
     content: "";
     display: block;
-    width: 68px;
-    height: 68px;
+    width: 46px;
+    height: 46px;
     background: var(--nav-art, none) center / contain no-repeat;
   }
   .st-key-vcc_workflow .stButton button p {
@@ -3739,7 +3766,6 @@ WORKFLOW_ICON_STYLE = """
     border-color: var(--nav-ink, #174b85);
     color: #173542;
     box-shadow: 0 5px 15px #17354218;
-    transform: translateY(-2px);
   }
   .st-key-vcc_workflow button[data-testid="stBaseButton-primary"] {
     border-color: var(--nav-ink, #174b85);
@@ -3749,20 +3775,42 @@ WORKFLOW_ICON_STYLE = """
   .st-key-vcc_workflow button[data-testid="stBaseButton-primary"]::after {
     content: "";
     position: absolute;
-    top: 12px;
+    top: 10px;
     right: 12px;
-    width: 7px;
-    height: 7px;
+    width: 15px;
+    height: 4px;
     border-radius: 50%;
     background: var(--nav-ink, #174b85);
+    transform-origin: right center;
   }
   .st-key-vcc_workflow .stButton button:focus-visible {
     outline: 2px solid #153f64;
     outline-offset: 2px;
   }
-  @media (prefers-reduced-motion: reduce) {
-    .st-key-vcc_workflow .stButton button { transition: none; }
-    .st-key-vcc_workflow .stButton button:hover { transform: none; }
+  @media (max-width: 640px) {
+    .st-key-vcc_workflow [data-testid="stHorizontalBlock"] {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 8px;
+    }
+    .st-key-vcc_workflow .stButton button {
+      min-height: 78px;
+      grid-template-rows: 32px auto;
+      gap: 4px;
+      padding: 7px 4px;
+    }
+    .st-key-vcc_workflow .stButton button::before { width: 32px; height: 32px; }
+    .st-key-vcc_workflow .stButton button p { font-size: .74rem; }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    @keyframes tg-nav-active { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+    .st-key-vcc_workflow button[data-testid="stBaseButton-primary"]::after { animation: tg-nav-active 240ms ease-out both; }
+    .st-key-vcc_workflow .stButton button {
+      transition: box-shadow 150ms ease, border-color 150ms ease;
+    }
+  }
+  @media (hover: hover) and (prefers-reduced-motion: no-preference) {
+    .st-key-vcc_workflow .stButton button::before { transition: transform 180ms ease-out; }
+    .st-key-vcc_workflow .stButton button:hover::before { transform: translateY(-3px); }
   }
 </style>
 """
@@ -4129,62 +4177,75 @@ def render_dashboard(lang: str, profile: dict[str, Any]) -> None:
     if lang == "ko":
         gate_note = {
             "Evidence package is close to review-ready.": "근거 패키지가 검토 준비 상태에 가깝습니다.",
-            "Proceed with targeted gap closure before external use.": "외부 사용 전 주요 gap을 먼저 보완하세요.",
-            "Resolve high-risk evidence gaps before relying on the package.": "패키지에 의존하기 전 고위험 근거 gap을 해결해야 합니다.",
+            "Proceed with targeted gap closure before external use.": "외부 공유 전에 주요 근거를 보완하세요.",
+            "Resolve high-risk evidence gaps before relying on the package.": "고위험 항목의 근거를 먼저 보완하세요.",
         }.get(gate_message, gate_message)
-    kpi_markup = f"""
-    <div class="tg-kpi-grid">
-      <div class="tg-kpi-card tg-tone-teal">
-        <div class="tg-kpi-head">
-          <span class="tg-kpi-icon">{svg_icon("clipboard_check")}</span>
-          <div class="tg-kpi-label">{escape(tr(lang, "intake_readiness"))}</div>
-        </div>
-        <div class="tg-kpi-value">{intake_readiness}%</div>
-        <div class="tg-kpi-note">{escape(tr(lang, "client_document_usability"))}</div>
-      </div>
-      <div class="tg-kpi-card tg-tone-teal">
-        <div class="tg-kpi-head">
-          <span class="tg-kpi-icon">{svg_icon("gauge")}</span>
-          <div class="tg-kpi-label">{escape(tr(lang, "readiness"))}</div>
-        </div>
-        <div class="tg-kpi-value">{readiness}%</div>
-        <div class="tg-kpi-note">{escape(tr(lang, "source_readiness"))}</div>
-      </div>
-      <div class="tg-kpi-card tg-tone-blue">
-        <div class="tg-kpi-head">
-          <span class="tg-kpi-icon">{svg_icon("file_pen")}</span>
-          <div class="tg-kpi-label">{escape(tr(lang, "ctd_document_readiness"))}</div>
-        </div>
-        <div class="tg-kpi-value">{ctd_document_readiness}%</div>
-        <div class="tg-kpi-note">3.2.S / 3.2.P / Other CTD</div>
-      </div>
-      <div class="tg-kpi-card tg-tone-amber">
-        <div class="tg-kpi-head">
-          <span class="tg-kpi-icon">{svg_icon("bridge")}</span>
-          <div class="tg-kpi-label">{escape(tr(lang, "dmf_document_readiness"))}</div>
-        </div>
-        <div class="tg-kpi-value">{dmf_document_readiness}%</div>
-        <div class="tg-kpi-note">DMF source input</div>
-      </div>
-      <div class="tg-kpi-card tg-tone-orange">
-        <div class="tg-kpi-head">
-          <span class="tg-kpi-icon">{svg_icon("alert")}</span>
-          <div class="tg-kpi-label">{escape(tr(lang, "source_text_entries"))}</div>
-        </div>
-        <div class="tg-kpi-value">{source_entries}</div>
-        <div class="tg-kpi-note">{escape(tr(lang, "questions_to_ask"))}: {intake_gap_count(st.session_state.intake_df)}</div>
-      </div>
-      <div class="tg-kpi-card tg-tone-blue">
-        <div class="tg-kpi-head">
-          <span class="tg-kpi-icon">{svg_icon("shield")}</span>
-          <div class="tg-kpi-label">{escape(tr(lang, "decision"))}</div>
-        </div>
-        <div class="tg-kpi-value">{escape(gate_display)}</div>
-        <div class="tg-kpi-note">{escape(gate_note)}</div>
-      </div>
-    </div>
-    """
-    st.markdown(kpi_markup, unsafe_allow_html=True)
+    question_count = intake_gap_count(st.session_state.intake_df)
+    gate_tone = {"Go": "green", "Watch": "amber", "Hold": "orange"}[gate]
+    measures = (
+        ("고위험 검토 항목" if lang == "ko" else "High-risk review entries", high_risks, "orange", "alert"),
+        ("고객 확인 항목" if lang == "ko" else "Intake items to clarify", question_count, "blue", "clipboard_check"),
+        (tr(lang, "source_text_entries"), source_entries, "teal", "file_pen"),
+    )
+    st.markdown(
+        '<div class="tg-review-grid">'
+        f'<div class="tg-review-stat tg-tone-{gate_tone}"><div class="tg-review-stat-head">'
+        f'<span class="tg-review-emblem">{svg_icon("gauge")}</span>'
+        f'<span>{escape(tr(lang, "decision"))}</span></div>'
+        f'<strong>{escape(gate_display)}</strong><p>{escape(gate_note)}</p></div>'
+        + "".join(
+            f'<div class="tg-review-stat tg-tone-{tone}"><div class="tg-review-stat-head">'
+            f'<span class="tg-review-emblem">{svg_icon(icon)}</span><span>{escape(label)}</span></div>'
+            f'<strong>{count}</strong></div>'
+            for label, count, tone, icon in measures
+        )
+        + "</div>",
+        unsafe_allow_html=True,
+    )
+
+    decision_points = document_decision_points(profile)
+    action_columns = ["Source item", "Priority", "Suggested action"]
+    priority_rows = display_dataframe(decision_points.head(3), lang, action_columns)
+    priority_styles = {"Critical": ("orange", "alert"), "Watch": ("amber", "target"), "Info": ("blue", "clipboard_check")}
+    preview = "".join(
+        f'<li class="tg-review-action tg-tone-{tone}">'
+        f'<span class="tg-review-chip">{svg_icon(icon)}{escape(str(priority))}</span>'
+        f'<strong>{escape(str(item))}</strong><p>{escape(str(action))}</p></li>'
+        for (item, priority, action), (tone, icon) in zip(
+            priority_rows.itertuples(index=False, name=None),
+            decision_points["Priority"].head(3).map(priority_styles),
+        )
+    )
+    st.subheader(tr(lang, "key_decision_points"))
+    st.markdown(f'<ul class="tg-review-actions">{preview}</ul>', unsafe_allow_html=True)
+    with st.expander("판단 항목 전체 보기" if lang == "ko" else "View all decision points"):
+        st.dataframe(
+            display_dataframe(
+                decision_points,
+                lang,
+                ["Priority", "Source area", "Source item", "Key point", "Why it matters", "Suggested action", "User decision"],
+            ),
+            width="stretch",
+            hide_index=True,
+        )
+
+    score_title = "자료별 내부 준비도" if lang == "ko" else "Internal readiness by evidence area"
+    st.subheader(score_title)
+    score_items = [
+        (tr(lang, "intake_readiness"), intake_readiness, "teal", "clipboard_check"),
+        ("CTD 근거 준비도" if lang == "ko" else tr(lang, "readiness"), readiness, "teal", "network"),
+        (tr(lang, "ctd_document_readiness"), ctd_document_readiness, "blue", "file_pen"),
+        (tr(lang, "dmf_document_readiness"), dmf_document_readiness, "blue", "bridge"),
+    ]
+    bars = "".join(
+        f'<div class="tg-review-score tg-tone-{tone}"><span class="tg-review-score-label">'
+        f'<span class="tg-review-emblem">{svg_icon(icon)}</span>{escape(label)}</span>'
+        f'<span class="tg-review-track" aria-hidden="true"><span style="width:{score}%"></span></span>'
+        f'<strong>{score:.1f}%</strong></div>'
+        for label, score, tone, icon in score_items
+    )
+    st.markdown(f'<div class="tg-review-scores">{bars}</div>', unsafe_allow_html=True)
+    st.caption(COPY[lang]["score_note"])
 
     cards = []
     for module in MODULES:
@@ -4196,63 +4257,46 @@ def render_dashboard(lang: str, profile: dict[str, Any]) -> None:
             f'<div class="tg-module-top">'
             f'<div class="tg-module-identity">'
             f'<span class="tg-module-icon">{svg_icon(str(module["icon"]))}</span>'
-            f'<span class="tg-step">{escape(module["no"])}</span>'
             f'</div>'
-            f'<span class="tg-status-pill">{escape(tr(lang, "live"))}</span>'
             f'</div>'
             f'<h3>{escape(str(title))}</h3>'
             f'<p>{escape(str(output))}</p>'
             f'<div class="tg-risk"><strong>{escape(tr(lang, "risk_watch"))}</strong><br>{escape(str(risk))}</div>'
             f'</article>'
         )
-    st.markdown(
-        f'<div class="tg-section-title">{escape(tr(lang, "core_modules"))}</div>'
-        f'<div style="color:#4c5b70; margin-bottom: 14px;">{escape(tr(lang, "module_help"))}</div>'
-        f'<div class="tg-module-grid">{"".join(cards)}</div>',
-        unsafe_allow_html=True,
-    )
+    with st.expander(tr(lang, "core_modules")):
+        st.markdown(f'<div class="tg-module-grid">{"".join(cards)}</div>', unsafe_allow_html=True)
 
-    mini_heading(tr(lang, "decision_context"), "shield", "blue")
-    st.dataframe(
-        display_dataframe(
-            pd.DataFrame(
-            [
-                [tr(lang, "product"), profile["product"]],
-                [tr(lang, "dosage_form"), profile["dosage"]],
-                [tr(lang, "strength"), profile["strength"]],
-                [tr(lang, "route"), profile["route"]],
-                [tr(lang, "reference"), profile["reference"]],
-                [tr(lang, "lifecycle_stage"), localize_value(profile["stage"], lang)],
-                [tr(lang, "active_substance"), profile["active_substance"]],
-                [tr(lang, "api_supplier"), profile["api_supplier"]],
-                [tr(lang, "formulation_platform"), profile["formulation_platform"]],
-                [tr(lang, "clinical_material"), profile["clinical_material"]],
-                [tr(lang, "target_regions"), profile["target_regions"]],
-                [tr(lang, "intake_readiness"), f"{intake_readiness}%"],
-                [tr(lang, "ctd_document_readiness"), f"{ctd_document_readiness}%"],
-                [tr(lang, "dmf_document_readiness"), f"{dmf_document_readiness}%"],
-                [tr(lang, "readiness"), f"{readiness}%"],
-                [tr(lang, "client_questions"), str(intake_gap_count(st.session_state.intake_df))],
-                [tr(lang, "open_risk"), str(high_risks)],
-            ],
-            columns=["Field", "Value"],
-        ),
-            lang,
-        ),
-        width="stretch",
-        hide_index=True,
-    )
-
-    mini_heading(tr(lang, "key_decision_points"), "alert", "orange")
-    st.dataframe(
-        display_dataframe(
-            document_decision_points(profile).head(12),
-            lang,
-            ["Priority", "Source area", "Source item", "Key point", "Why it matters", "Suggested action", "User decision"],
-        ),
-        width="stretch",
-        hide_index=True,
-    )
+    with st.expander(tr(lang, "decision_context")):
+        st.dataframe(
+            display_dataframe(
+                pd.DataFrame(
+                    [
+                        [tr(lang, "product"), profile["product"]],
+                        [tr(lang, "dosage_form"), profile["dosage"]],
+                        [tr(lang, "strength"), profile["strength"]],
+                        [tr(lang, "route"), profile["route"]],
+                        [tr(lang, "reference"), profile["reference"]],
+                        [tr(lang, "lifecycle_stage"), localize_value(profile["stage"], lang)],
+                        [tr(lang, "active_substance"), profile["active_substance"]],
+                        [tr(lang, "api_supplier"), profile["api_supplier"]],
+                        [tr(lang, "formulation_platform"), profile["formulation_platform"]],
+                        [tr(lang, "clinical_material"), profile["clinical_material"]],
+                        [tr(lang, "target_regions"), profile["target_regions"]],
+                        [tr(lang, "intake_readiness"), f"{intake_readiness}%"],
+                        [tr(lang, "ctd_document_readiness"), f"{ctd_document_readiness}%"],
+                        [tr(lang, "dmf_document_readiness"), f"{dmf_document_readiness}%"],
+                        [tr(lang, "readiness"), f"{readiness}%"],
+                        [tr(lang, "client_questions"), str(question_count)],
+                        [tr(lang, "open_risk"), str(high_risks)],
+                    ],
+                    columns=["Field", "Value"],
+                ),
+                lang,
+            ),
+            width="stretch",
+            hide_index=True,
+        )
 
 
 def render_evidence_map(lang: str, profile: dict[str, Any]) -> None:
@@ -5023,27 +5067,155 @@ This packet is a decision-support draft. It does not replace CMC, analytical, re
 
 
 def render_response(lang: str, profile: dict[str, Any]) -> None:
+    from document_intake import request_rows
+    from document_intake_ui import (
+        bi, get_state as customer_documents, intake_report, render_requests,
+        section_label, source_request_frame,
+    )
+
+    def memo_icon(name: str) -> str:
+        # Streamlit retains image elements when sanitizing the summary markup.
+        svg = svg_icon(name).replace("<svg ", '<svg xmlns="http://www.w3.org/2000/svg" ', 1)
+        svg = svg.replace('stroke="currentColor"', 'stroke="#006068"', 1)
+        data = base64.b64encode(svg.encode("utf-8")).decode("ascii")
+        return f'<span class="tg-memo-icon" aria-hidden="true"><img src="data:image/svg+xml;base64,{data}" alt=""></span>'
+
     section_header(tr(lang, "response"), tr(lang, "response_help"), "file_pen", "green")
-    from document_intake_ui import get_state as customer_documents, intake_report, render_requests
-    render_requests(lang, profile.get("product", ""), editable=False)
-    st.divider()
+    state = customer_documents()
+    requests = request_rows(state, lang)
+    requests_without_information = sum(row["status"] == "정보없음" for row in requests)
+    requests_for_more_information = len(requests) - requests_without_information
     rows = response_rows()
-    st.dataframe(display_dataframe(rows, lang), width="stretch", hide_index=True)
+    questions = rows.loc[rows["Question"].ne("No high-risk response question is currently triggered.")]
+    counts = (
+        (bi(lang, "자료 요청 섹션", "Sections with requests"), len(requests), "clipboard_check", "teal"),
+        (bi(lang, "원문에 연결한 요청", "Source-linked requests"), len(source_request_frame(state, lang)), "network", "blue"),
+        (bi(lang, "검토 질문", "Review questions"), len(questions), "file_pen", "green"),
+    )
+    requests_breakdown = ""
+    if requests:
+        missing_percent = 100 * requests_without_information / len(requests)
+        requests_breakdown = f"""
+          <div class="tg-memo-breakdown" aria-hidden="true">
+            <span style="--tg-memo-missing:{missing_percent:.2f}%"></span>
+          </div>
+          <div class="tg-memo-legend">
+            <span>{bi(lang, "정보없음", "No information")} {requests_without_information}</span>
+            <span>{bi(lang, "추가자료요청", "More information requested")} {requests_for_more_information}</span>
+          </div>
+        """
+    cards = "".join(
+        f'<div class="tg-memo-card tg-tone-{tone}">'
+        f'<dt>{memo_icon(icon)}{escape(label)}</dt>'
+        f'<dd><div class="tg-memo-count">{value}</div>'
+        f'{requests_breakdown if index == 0 else ""}</dd></div>'
+        for index, (label, value, icon, tone) in enumerate(counts)
+    )
+    st.html(f"""
+      <style>
+        .tg-memo-metrics {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+                            gap: .65rem; margin: 0; }}
+        [data-testid="stHtml"] dl.tg-memo-metrics,
+        [data-testid="stHtml"] ul.tg-memo-actions {{ padding-inline-start: 0; }}
+        .tg-memo-card {{ padding: .9rem 1rem; border: 1px solid #d4e3df;
+                         border-top: 3px solid var(--tg-accent, #216e67); border-radius: 12px;
+                         background: linear-gradient(145deg, #fff 58%, #eff8f5);
+                         box-shadow: 0 5px 18px #18364209; color: #183642; }}
+        .tg-memo-card dt {{ display: flex; align-items: center; gap: .65rem;
+                            color: #364e56; font-size: .9rem; font-weight: 700; }}
+        .tg-memo-icon {{ display: inline-grid; place-items: center; width: 2.25rem; height: 2.25rem;
+                         flex: none; border: 1px solid #d4e3df; border-radius: 10px;
+                         background: var(--tg-accent-soft, #e2f4f2); }}
+        .tg-memo-icon img {{ width: 1.25rem; height: 1.25rem; }}
+        .tg-memo-metrics dd {{ margin-inline-start: 0; }}
+        .tg-memo-count {{ font-size: 1.85rem; font-weight: 800; line-height: 1.15;
+                          font-variant-numeric: tabular-nums; margin-top: .5rem; }}
+        .tg-memo-breakdown {{ height: .46rem; overflow: hidden; border-radius: 99px;
+                              background: #e3eeea; margin-top: .65rem; }}
+        .tg-memo-breakdown span {{ display: block; height: 100%; border-radius: inherit; transform-origin: left;
+                                   background: linear-gradient(90deg, #216e67 0 var(--tg-memo-missing),
+                                                               #ad601b var(--tg-memo-missing) 100%); }}
+        .tg-memo-legend {{ display: flex; flex-wrap: wrap; gap: .3rem .9rem; margin-top: .45rem;
+                           color: #445561; font-size: .8rem; }}
+        .tg-memo-legend span::before {{ content: ""; display: inline-block; width: .55rem; height: .55rem;
+                                        margin-inline-end: .35rem; border-radius: 50%; background: #216e67; }}
+        .tg-memo-legend span + span::before {{ background: #ad601b; }}
+        .tg-memo-actions {{ display: grid; gap: .45rem; padding: 0; margin: 0; list-style: none; }}
+        .tg-memo-actions li {{ display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start;
+                               gap: .7rem; border: 1px solid #d4e3df; border-radius: 10px;
+                               padding: .7rem .85rem; background: #fff; color: #183642; }}
+        .tg-memo-actions .tg-memo-icon {{ width: 1.8rem; height: 1.8rem; border-radius: 8px; }}
+        .tg-memo-actions .tg-memo-icon img {{ width: 1rem; height: 1rem; }}
+        .tg-memo-action-text {{ align-self: center; }}
+        .tg-memo-actions strong {{ overflow-wrap: anywhere; }}
+        .tg-memo-actions p {{ margin: .2rem 0 0; display: -webkit-box; -webkit-box-orient: vertical;
+                               -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }}
+        .tg-memo-priority-meta {{ display: flex; flex-wrap: wrap; gap: .2rem .65rem;
+                                   color: #68451c; font-size: .82rem; }}
+        @media (prefers-reduced-motion: no-preference) {{
+          .tg-memo-card, .tg-memo-actions li {{ animation: tg-memo-reveal .32s ease-out both; }}
+          .tg-memo-card:nth-child(2), .tg-memo-actions li:nth-child(2) {{ animation-delay: .045s; }}
+          .tg-memo-card:nth-child(3), .tg-memo-actions li:nth-child(3) {{ animation-delay: .09s; }}
+          .tg-memo-breakdown span {{ animation: tg-memo-fill .58s .12s ease-out both; }}
+          @keyframes tg-memo-reveal {{ from {{ opacity: .72; transform: translateY(5px); }} }}
+          @keyframes tg-memo-fill {{ from {{ transform: scaleX(0); }} to {{ transform: scaleX(1); }} }}
+        }}
+      </style>
+      <dl class="tg-memo-metrics">{cards}</dl>
+    """)
+
+    priority_requests = sorted(
+        (row for row in requests if row["priority"] == "높음" or row["due_date"]),
+        key=lambda row: (row["priority"] != "높음", row["due_date"] or "9999-12-31"),
+    )
+    if priority_requests:
+        st.subheader(bi(lang, "먼저 확인할 요청", "Requests to address first"))
+        priority_items = []
+        for row in priority_requests[:3]:
+            metadata = []
+            if row["priority"] == "높음":
+                metadata.append(f'<span>{bi(lang, "높은 우선순위", "High priority")}</span>')
+            if row["due_date"]:
+                due_date = escape(row["due_date"])
+                metadata.append(f'<span>{bi(lang, "기한", "Due")} <time datetime="{due_date}">{due_date}</time></span>')
+            priority_items.append(
+                f'<li>{memo_icon("target")}<div class="tg-memo-action-text">'
+                f'<div class="tg-memo-priority-meta">{"".join(metadata)}</div>'
+                f'<strong>{escape(section_label(row["section_id"], lang))}</strong>'
+                f'<p>{escape(row["request"])}</p></div></li>'
+            )
+        st.html(f'<ul class="tg-memo-actions" role="list">{"".join(priority_items)}</ul>')
+    elif not questions.empty:
+        st.subheader(bi(lang, "검토 질문 미리보기", "Review question preview"))
+        source_questions = questions[questions["Triggered by"].str.startswith(("DMF source input: ", "CTD document input: "), na=False)]
+        preview = questions if source_questions.empty else source_questions
+        items = "".join(
+            f'<li>{memo_icon("file_pen")}'
+            f'<strong class="tg-memo-action-text">{escape(localize_content_value(question) if lang == "ko" else question)}</strong></li>'
+            for question in preview["Question"].head(2)
+        )
+        st.html(f'<ul class="tg-memo-actions" role="list">{items}</ul>')
+
     # The receipt is already localized. Preserve customer filenames and request
     # text verbatim while translating the surrounding generated review memo.
-    customer_receipt = intake_report(customer_documents(), lang)
+    customer_receipt = intake_report(state, lang)
     packet = customer_receipt.join(
         localize_markdown_packet(part, lang)
         for part in build_decision_packet(profile).split(customer_receipt)
     )
-    mini_heading(tr(lang, "packet_preview"), "file_pen", "green")
     st.download_button(
         tr(lang, "download"),
         data=packet,
         file_name="ToxiGuard_VCC_CMC_RA_Decision_Packet.md",
         mime="text/markdown", type="primary",
     )
-    st.text_area(tr(lang, "markdown_preview"), value=packet, height=360)
+    with st.expander(bi(lang, "고객 요청 목록과 다운로드", "Customer requests and downloads")):
+        render_requests(lang, profile.get("product", ""), editable=False)
+    with st.expander(bi(lang, "전체 검토 질문", "All review questions")):
+        st.dataframe(display_dataframe(rows, lang), width="stretch", hide_index=True)
+    with st.expander(bi(lang, "보고서 전문", "Full report")):
+        mini_heading(tr(lang, "packet_preview"), "file_pen", "green")
+        st.text_area(tr(lang, "markdown_preview"), value=packet, height=360, label_visibility="collapsed")
 
 
 def render_launcher(lang: str) -> None:

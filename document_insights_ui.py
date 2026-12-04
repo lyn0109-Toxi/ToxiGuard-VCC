@@ -1,29 +1,197 @@
 """Session-only visual map of automatically extracted CTD evidence."""
+from base64 import b64encode
+from functools import lru_cache
+from html import escape
 import json
+from pathlib import Path
 
-import pandas as pd
 import streamlit as st
 
 from document_insights import extract_document
+from document_trace import source_label
 
 CACHE_KEY = "customer_document_insights"
+WORKFLOW_ART = Path(__file__).resolve().parent / "assets" / "workflow"
+
+INSIGHTS_STYLE = """
+<style>
+.vcc-insight-summary {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: .5rem;
+    margin: 0;
+}
+.vcc-insight-summary div {
+    display: grid;
+    grid-template-rows: auto 1fr;
+    gap: .3rem;
+    padding: .72rem .8rem;
+    background: linear-gradient(145deg, #fff 12%, #eaf6f3);
+    border: 1px solid #d3e5e3;
+    border-radius: .75rem;
+    color: #183642;
+}
+.vcc-insight-summary dt {
+    grid-row: 2;
+    font-size: .79rem;
+    line-height: 1.3;
+    overflow-wrap: anywhere;
+}
+.vcc-insight-summary dd {
+    grid-row: 1;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin: 0;
+    font-size: clamp(1.2rem, 2.5vw, 1.65rem);
+    font-weight: 750;
+    line-height: 1.2;
+    font-variant-numeric: tabular-nums;
+}
+.vcc-insight-summary img {width: 32px; height: 32px;}
+.vcc-insight-panel-heading {
+    display: flex;
+    gap: .5rem;
+    align-items: center;
+}
+.vcc-insight-panel-heading img {width: 29px; height: 29px; flex: 0 0 auto;}
+[data-testid="stHtml"] .vcc-insight-panel-heading h4 {
+    color: #183642;
+    margin: 0;
+    padding: 0;
+    font-size: 1rem;
+    line-height: 1.35;
+}
+[data-testid="stHtml"] ul.vcc-insight-topics {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: .55rem;
+}
+.vcc-insight-topics li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(38px, .65fr) 5ch;
+    align-items: center;
+    gap: .55rem;
+    padding: .35rem .5rem;
+    border-radius: .45rem;
+    font-size: .88rem;
+    line-height: 1.3;
+}
+.vcc-insight-topics li[aria-current='true'] {
+    background: #e6f3ef;
+    color: #10463f;
+    box-shadow: inset 3px 0 #2a8178;
+    font-weight: 700;
+}
+.vcc-insight-track {
+    height: .55rem;
+    background: #e2eeeb;
+    border-radius: 999px;
+}
+.vcc-insight-fill {
+    display: block;
+    height: 100%;
+    background: linear-gradient(90deg, #25796f, #3b978a);
+    border-radius: inherit;
+    transform-origin: left center;
+}
+.vcc-insight-count {text-align: right; font-variant-numeric: tabular-nums;}
+.vcc-insight-location {
+    display: inline-block;
+    padding: .25rem .5rem;
+    border-radius: .35rem;
+    background: #faf2e3;
+    color: #694b29;
+    overflow-wrap: anywhere;
+}
+@media (max-width: 540px) {
+    .vcc-insight-summary div {padding: .6rem;}
+    .vcc-insight-summary img {width: 25px; height: 25px;}
+}
+@media (prefers-reduced-motion: no-preference) {
+    .vcc-insight-summary div,
+    [class*="st-key-vcc_insight_preview_"] {
+        animation: vcc-insight-reveal 320ms ease-out both;
+    }
+    .vcc-insight-summary div:nth-child(2) {animation-delay: 45ms;}
+    .vcc-insight-summary div:nth-child(3) {animation-delay: 90ms;}
+    .vcc-insight-fill {
+        animation: vcc-insight-grow 480ms cubic-bezier(.2,.75,.3,1) both;
+        animation-delay: calc(var(--vcc-insight-order, 0) * 24ms);
+    }
+    .vcc-insight-topics li[aria-current='true'] {
+        animation: vcc-insight-select 300ms ease-out;
+    }
+}
+@keyframes vcc-insight-reveal {
+    from {opacity: .6; transform: translateY(4px);}
+    to {opacity: 1; transform: translateY(0);}
+}
+@keyframes vcc-insight-grow {
+    from {transform: scaleX(0);}
+    to {transform: scaleX(1);}
+}
+@keyframes vcc-insight-select {
+    from {background: #f5f9f8;}
+    to {background: #e6f3ef;}
+}
+</style>
+"""
+
+
+@lru_cache(maxsize=4)
+def insight_art(name: str) -> str:
+    asset = WORKFLOW_ART / f"{name}.png"
+    if not asset.is_file():
+        return ""
+    encoded = b64encode(asset.read_bytes()).decode("ascii")
+    return f'<img src="data:image/png;base64,{encoded}" alt="" width="32" height="32">'
+
+
+def render_panel_heading(title: str, art: str) -> None:
+    st.html(f'<div class="vcc-insight-panel-heading">{insight_art(art)}<h4>{escape(title)}</h4></div>')
+
+
+def render_topic_chart(topics: list[dict], selected: str, lang: str) -> None:
+    ranked_topics = sorted(topics, key=lambda topic: topic["matches"], reverse=True)
+    peak = max(ranked_topics[0]["matches"], 1)
+    rows = []
+    for order, topic in enumerate(ranked_topics):
+        count = topic["matches"]
+        current = ' aria-current="true"' if topic["key"] == selected else ""
+        rows.append(
+            f'<li{current}><span>{escape(topic[lang])}</span>'
+            '<span class="vcc-insight-track" aria-hidden="true">'
+            f'<span class="vcc-insight-fill" style="width:{100 * count / peak:g}%;--vcc-insight-order:{order}"></span></span>'
+            f'<span class="vcc-insight-count">{count:,}</span></li>'
+        )
+    st.html('<ul class="vcc-insight-topics">' + "".join(rows) + '</ul>')
+
+
+def render_excerpt(evidence: dict) -> None:
+    location = evidence["location"]
+    reference = source_label(evidence.get("source_ref"))
+    if reference and reference != location:
+        location += " · " + reference
+    st.html(f'<small class="vcc-insight-location">{escape(location)}</small>')
+    st.code(evidence["excerpt"], language=None, wrap_lines=True)
 
 
 def render_insights(state: dict, lang: str) -> None:
     def bi(ko, en):
         return ko if lang == "ko" else en
 
-    st.subheader(bi("문서에서 추출한 검토 지도", "Document review map"))
-    st.caption(bi("업로드한 원문에서 찾은 후보입니다. 항목을 선택해 근거를 확인하세요. 검토 완료나 적합 판정은 아닙니다.",
-                  "Candidates found in your uploaded source. Select a topic to inspect its evidence. These are not completed reviews or compliance findings."))
+    st.subheader(bi("문서 분석 요약", "Document insights"))
     # No shared cache: derived document content stays with the file's session.
     cache = st.session_state.setdefault(CACHE_KEY, {})
     for key in list(cache):
         if key not in state["files"]:
             del cache[key]
     if not state["files"]:
-        st.info(bi("‘섹션별 파일 접수’에서 CTD 파일을 등록하면 분석 결과가 표시됩니다.",
-                   "Register a CTD file in Files by section to see its analysis."))
+        st.info(bi("‘섹션별 파일 접수’에서 문서를 등록하면 분석 결과가 표시됩니다.",
+                   "Register a document in Files by section to see its analysis."))
         return
     file_id = st.selectbox(bi("분석할 문서", "Document to analyse"), list(state["files"]),
                           format_func=lambda key: state["files"][key]["name"], key="doc_insights_file")
@@ -46,51 +214,69 @@ def render_insights(state: dict, lang: str) -> None:
     if result["truncated"]:
         st.warning(bi("일부만 분석했습니다: 최대 PDF 120쪽, 텍스트 30만 자 또는 2,000개 텍스트 블록. 나머지는 별도로 확인하세요.",
                       "Partial analysis: at most 120 PDF pages, 300,000 characters or 2,000 text blocks. Inspect the remaining content separately."))
-    st.caption(bi("분석은 서버 내부에서 수행합니다. 문서를 외부 AI 서비스에 전송하지 않습니다. 등록한 섹션과 원문에서 탐지한 섹션은 별개입니다.",
-                  "Analysis runs locally on the server without sending documents to an external AI service. Registered sections and sections detected in the text are separate."))
-    if item["extension"] == "xlsx":
-        st.caption(bi("Excel은 저장된 셀 값을 읽으며 수식을 재계산하지 않습니다. 수식과 캐시 값의 최신성은 원본에서 확인하세요.",
-                      "Excel uses stored cell values without recalculating formulas. Check formulas and the freshness of cached values in the original workbook."))
-    columns = st.columns(3)
-    columns[0].metric(bi("약물명 후보", "Drug name candidates"), len(result["drugs"]))
-    columns[1].metric(bi("탐지된 CTD 섹션", "Detected CTD sections"), len(result["sections"]))
-    columns[2].metric(bi("근거가 있는 검토 주제", "Topics with evidence"), sum(topic["matches"] > 0 for topic in result["topics"]))
-    st.markdown("#### " + bi("약물명·제품명 후보", "Drug / product name candidates"))
-    if result["drugs"]:
-        for drug in result["drugs"]:
-            st.code(f"{drug['name']}\n{drug['location']} · {drug['excerpt']}", language=None)
-    else:
-        st.info(bi("약물명 후보를 찾지 못했습니다. 원문의 ‘제품명’, ‘주성분’, ‘Drug substance:’ 등 명칭 표기를 직접 확인하세요.",
-                   "No drug name candidate found. Check the original name fields such as Product name or Drug substance."))
-    if result["sections"]:
-        with st.expander(bi("원문에서 탐지한 CTD 섹션", "CTD sections detected in source")):
+    topics = {topic["key"]: topic for topic in result["topics"]}
+    summary = (
+        (bi("약물명 후보", "Drug name candidates"), len(result["drugs"]), "method"),
+        (bi("원문의 CTD 섹션", "CTD sections in source"), len(result["sections"]), "intake"),
+        (bi("키워드 일치 주제", "Topics with matches"),
+         sum(topic["matches"] > 0 for topic in topics.values()), "dashboard"),
+    )
+    st.html(INSIGHTS_STYLE + '<dl class="vcc-insight-summary">' + "".join(
+        f'<div><dt>{escape(label)}</dt><dd>{count}{insight_art(art)}</dd></div>'
+        for label, count, art in summary
+    ) + '</dl>')
+    chart, excerpts = st.columns(2, gap="medium")
+    with excerpts.container(border=True):
+        render_panel_heading(bi("원문 확인", "Inspect source"), "response")
+        topic_key = st.selectbox(bi("검토 주제", "Review topic"), list(topics),
+                                format_func=lambda key: topics[key][lang], key="doc_insights_topic")
+        topic = topics[topic_key]
+        evidence = topic["evidence"]
+        with st.container(key=f"vcc_insight_preview_{file_id}_{topic_key}", gap="small"):
+            st.caption(topic[f"review_{lang}"])
+            if evidence:
+                render_excerpt(evidence[0])
+            else:
+                st.info(bi("분석 범위에서 키워드를 찾지 못했습니다. 원문과 다른 자료도 확인하세요.",
+                           "No matching keywords in the analysed text. Check the source and related documents."))
+        if len(evidence) > 1:
+            additional = len(evidence) - 1
+            with st.expander(bi(f"발췌문 {additional}개 더 보기", f"More excerpts ({additional})")):
+                for entry in evidence[1:]:
+                    render_excerpt(entry)
+        from document_trace_ui import render_evidence_capture
+        render_evidence_capture(state, file_id, topic, lang)
+    with chart.container(border=True):
+        render_panel_heading(bi("주제별 키워드 일치", "Keyword matches by topic"), "dashboard")
+        st.caption(bi("숫자는 키워드가 나온 텍스트 블록 수입니다. 판정에는 원문 검토가 필요합니다.",
+                      "Counts show text blocks with keywords. Review the source before drawing conclusions."))
+        render_topic_chart(list(topics.values()), topic_key, lang)
+    with st.expander(bi("약물명 후보·CTD 섹션", "Drug name candidates and CTD sections")):
+        st.markdown("#### " + bi("약물명·제품명 후보", "Drug / product name candidates"))
+        if result["drugs"]:
+            for drug in result["drugs"]:
+                st.code(f"{drug['name']}\n{drug['location']} · {drug['excerpt']}", language=None, wrap_lines=True)
+        else:
+            st.caption(bi("명칭 후보를 찾지 못했습니다. 원문의 제품명·주성분 표기를 확인하세요.",
+                          "No name candidate found. Check product and active ingredient fields in the source."))
+        st.markdown("#### " + bi("원문에서 탐지한 CTD 섹션", "CTD sections detected in source"))
+        if result["sections"]:
             for section in result["sections"]:
-                st.code(f"{section['section']} · {section['location']}\n{section['excerpt']}", language=None)
-    label = "ko" if lang == "ko" else "en"
-    frame = pd.DataFrame({bi("검토 주제", "Review topic"): [t[label] for t in result["topics"]],
-                          bi("근거 블록 수", "Evidence blocks"): [t["matches"] for t in result["topics"]]})
-    st.bar_chart(frame.set_index(frame.columns[0]), horizontal=True)
-    st.caption(bi("막대는 키워드가 발견된 텍스트 블록 수이며, 자료의 충분성·품질·적합성을 뜻하지 않습니다. 0은 분석 범위에서 찾지 못했다는 뜻입니다.",
-                  "Bars count text blocks containing topic keywords, not evidence sufficiency, quality or compliance. Zero means not found within the analysed text."))
-    topic_key = st.selectbox(bi("원문 근거를 확인할 검토 주제", "Review topic to inspect"),
-                            [t["key"] for t in result["topics"]],
-                            format_func=lambda key: next(t[label] for t in result["topics"] if t["key"] == key),
-                            key="doc_insights_topic")
-    topic = next(t for t in result["topics"] if t["key"] == topic_key)
-    st.write(topic["review_ko" if lang == "ko" else "review_en"])
-    if not topic["evidence"]:
-        st.info(bi("이 주제의 키워드를 찾지 못했습니다. 누락으로 단정하지 말고 원문과 다른 문서를 확인하세요.",
-                   "No keywords found for this topic. Check the source and other documents before concluding it is missing."))
-    for evidence in topic["evidence"]:
-        st.caption(evidence["location"])
-        st.code(evidence["excerpt"], language=None)
-        if evidence.get("source_ref"):
-            from document_trace import source_label
-            st.caption(source_label(evidence["source_ref"]))
-    from document_trace_ui import render_evidence_capture
-    render_evidence_capture(state, file_id, topic, lang)
+                st.code(f"{section['section']} · {section['location']}\n{section['excerpt']}", language=None, wrap_lines=True)
+        else:
+            st.caption(bi("분석 범위에서 CTD 섹션 코드를 찾지 못했습니다.",
+                          "No CTD section codes found in the analysed text."))
+        st.caption(bi("탐지한 섹션 코드는 원문 표기이며, 파일을 연결한 섹션은 접수 현황에서 확인할 수 있습니다.",
+                      "Detected codes come from the source text. Find linked sections in the receipt inventory."))
     st.download_button(bi("추출 결과 내려받기 (JSON)", "Download extracted results (JSON)"),
                        json.dumps({"file_name": item["name"], **result}, ensure_ascii=False, indent=2),
-                       file_name="VCC_document_insights.json", mime="application/json", key="doc_insights_download")
+                       file_name="VCC_document_insights.json", mime="application/json", key="doc_insights_download",
+                       icon=":material/download:")
     with st.expander(bi("추출된 전체 텍스트 확인", "Inspect extracted text")):
         st.code("\n\n".join(f"[{u['location']}]\n{u['text']}" for u in result["units"]), language=None)
+    with st.expander(bi("추출 방식·범위", "Extraction method and scope")):
+        st.caption(bi("키워드 추출은 VCC 서버 내부에서 이루어집니다. 판정에는 출처, 근거의 충분성 및 품질 검토가 필요합니다.",
+                      "Keyword extraction stays on the VCC server. Review the source, evidence sufficiency and quality before deciding."))
+        if item["extension"] == "xlsx":
+            st.caption(bi("Excel에서는 저장된 셀 값을 읽습니다. 원본에서 수식과 저장값의 최신성을 확인하세요.",
+                          "Extraction reads stored Excel cell values. Check formulas and cached values in the original workbook."))

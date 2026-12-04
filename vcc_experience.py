@@ -1,5 +1,7 @@
 """Purpose, orientation, and task guidance for the existing VCC workbench."""
+from base64 import b64encode
 from html import escape
+from pathlib import Path
 from typing import Callable
 
 import streamlit as st
@@ -7,37 +9,45 @@ import streamlit as st
 
 COPY = {
     "ko": {
-        "audience": "CMC · RA 담당자와 컨설턴트를 위한 검토 도구",
-        "title": "기준농도부터 문서 근거까지,<br>밸리데이션 검토를 한곳에서",
-        "description": "기준농도와 실제 시료 제조값을 연결하고, 가이드라인에 맞춰 검토 기준을 조정하세요. 문서 근거와 CTD 보완사항도 함께 정리할 수 있습니다.",
-        "input": "입력하는 것", "input_detail": "시료 제조값 · 시험 결과 · 검토 기준 · DMF·CTD 문서 근거",
-        "output": "얻는 결과", "output_detail": "농도 계산 · 밸리데이션 점검 · 문서 보완사항 · 검토 메모",
-        "start": "문서 검토 시작", "validation_start": "계산·밸리데이션 검토 시작", "preview": "결과물 먼저 보기",
-        "sample_note": "예시 제품과 자료가 미리 채워져 있습니다. 직접 수정하며 흐름을 확인할 수 있습니다.",
-        "process": "검토 목적에 따라 시작하세요",
-        "steps": [("01", "농도·시료 제조 계산", "함량·유연물질·용출 등 시험항목별 기준농도와 실제 제조값을 연결하고 LOD·LOQ·직선성을 확인합니다."), ("02", "가이드라인·밸리데이션", "판정 규칙과 허용기준을 조정하며 검토합니다. Q14 체크리스트, Q3D 범위, PDE/TDI 근거를 확인합니다."), ("03", "문서·CTD 근거 검토", "문서 접수와 원문, CTD 근거 맵, P.5.6 규격 근거, DMF 연결성을 검토하고 메모로 내려받습니다.")],
-        "example": "결과물 예시", "example_title": "문서의 빈틈을 다음 행동으로",
-        "example_rows": [("발견한 빈틈", "DMF의 최신 버전과 참조 권한 확인이 필요합니다."), ("고객에게 물을 질문", "현재 LoA와 해당 제품에 적용한 DMF 버전 이력을 제공할 수 있나요?"), ("보완할 위치", "CTD 3.2.S 참조 근거 · 원료와 완제의 연결성")],
-        "scope": "어디까지 도와주나요?",
-        "scope_text": "입력한 제조값·시험 결과로 계산을 확인하고, 조정 가능한 판정 규칙과 허용기준으로 밸리데이션을 검토합니다. 문서 상태·원문·확인값은 고객 질문과 CTD 보완 초안으로 연결됩니다. 계산·가이드라인 점검과 문서 검토 결과를 하나의 메모로 내려받을 수 있습니다.",
+        "title": "CMC 검토를 한눈에",
+        "description": "DMF·CTD 문서와 시험 결과를 검토하고, 보완할 항목을 메모로 정리하세요.",
+        "flow": ("자료 입력", "근거 검토", "검토 메모"),
+        "start": "문서 검토 시작",
+        "validation_start": "계산·밸리데이션",
+        "method": "분석법 작업공간",
+        "preview": "검토 메모 보기",
+        "case": "Telmisartan · NORA 연계 사례",
+        "sample_note": "예시 자료로 시작합니다. 실제 검토에는 프로젝트 자료를 입력하세요.",
+        "example": "결과물 예시",
+        "example_rows": (
+            ("근거 공백", "최신 DMF 버전과 참조 권한 확인 필요"),
+            ("고객에게 물을 질문", "현재 LoA와 DMF 버전 이력을 제공할 수 있나요?"),
+            ("CTD 보완", "3.2.S에 DMF 참조 근거 추가"),
+        ),
+        "scope": "도구 사용 범위",
+        "scope_text": "시료 제조값으로 농도를 계산하고, 편집 가능한 판정 기준으로 시험 결과를 점검합니다. 원문·확인값, 고객 질문과 CTD 보완사항을 한 메모로 저장할 수 있습니다.",
         "session": "작업 내용은 현재 접속 세션에 유지됩니다. 새로고침이나 접속 종료 전에 검토 메모를 내려받으세요.",
         "sample_banner": "예시에서 시작한 검토 초안 · 기본 제품·문서 상태·시험 수치는 예시입니다. 실제 자료로 수정하고 출처를 확인하세요.",
         "score_note": "준비도와 검토 상태는 입력값을 요약한 내부 점검 지표입니다. 규제기관의 평가나 허가 가능성을 뜻하지 않습니다.",
     },
     "en": {
-        "audience": "A review tool for CMC / RA teams and consultants",
-        "title": "Connect concentrations, validation<br>and document evidence",
-        "description": "Connect reference concentrations to actual sample preparations, adjust review criteria for your guideline context, and bring document evidence and CTD actions into one review.",
-        "input": "What you provide", "input_detail": "Preparation values · test results · review criteria · DMF / CTD evidence",
-        "output": "What you take away", "output_detail": "Concentration calculations · validation checks · document actions · review memo",
-        "start": "Start document review", "validation_start": "Start calculation and validation", "preview": "Preview the output",
-        "sample_note": "A sample product and document set are prefilled. Edit them to explore the workflow.",
-        "process": "Start with the review you need",
-        "steps": [("01", "Concentration and preparation", "Connect reference concentrations to actual preparations for assay, related substances, dissolution and other tests. Check LOD, LOQ and linearity."), ("02", "Guidelines and validation", "Adjust review rules and acceptance limits. Check Q14 development evidence, Q3D scope and the PDE/TDI basis."), ("03", "Documents and CTD evidence", "Review document intake, source excerpts, CTD evidence, P.5.6 rationale and DMF linkage, then download the memo.")],
-        "example": "Example output", "example_title": "From a document gap to a next action",
-        "example_rows": [("Evidence gap", "The current DMF version and right of reference need confirmation."), ("Question for the client", "Can you provide the current LoA and the DMF version history used for this product?"), ("CTD action", "CTD 3.2.S reference evidence · API-to-drug-product linkage")],
-        "scope": "What does VCC help with?",
-        "scope_text": "Check calculations using preparation values and test results, and review validation with editable rules and acceptance limits. Document statuses, source excerpts and confirmed values feed client questions and CTD actions. Download calculation, guideline and document review results in one memo.",
+        "title": "CMC review at a glance",
+        "description": "Review DMF / CTD documents and test results, then capture follow-up in a memo.",
+        "flow": ("Add inputs", "Review evidence", "Build a memo"),
+        "start": "Start document review",
+        "validation_start": "Calculation and validation",
+        "method": "Analytical methods",
+        "preview": "View the review memo",
+        "case": "Telmisartan · NORA linked case",
+        "sample_note": "Example data is prefilled. Add your project evidence for an actual review.",
+        "example": "Example output",
+        "example_rows": (
+            ("Evidence gap", "Current DMF version and right of reference need confirmation"),
+            ("Question for the client", "Can you provide the current LoA and DMF version history?"),
+            ("CTD action", "Add the DMF reference evidence to 3.2.S"),
+        ),
+        "scope": "What VCC covers",
+        "scope_text": "Calculate concentrations from sample preparations and check results against editable criteria. Save sources, confirmed values, client questions, and CTD actions in one memo.",
         "session": "Work is kept in this browser session. Download your memo before refreshing or ending the session.",
         "sample_banner": "Review draft started from examples · Default product details, document statuses, and test values are examples. Replace them with your evidence and verify the sources.",
         "score_note": "Readiness and review states summarize your inputs for internal review. They are not regulatory assessments or approval probabilities.",
@@ -47,70 +57,352 @@ COPY = {
 STYLE = """
 <style>
 .block-container {max-width:1220px; padding-top:4.5rem; padding-bottom:3rem;}
-.vcc-brand {font-size:1.2rem; font-weight:800; letter-spacing:-.03em; color:#163945; padding:12px 0;}
-.vcc-brand small {font-size:.68rem; font-weight:600; letter-spacing:.12em; color:#53777b; margin-left:12px;}
-.vcc-hero {background:#143642; border-radius:20px; padding:44px 42px; color:#fff; margin:8px 0 18px;}
-.vcc-eyebrow {color:#ace2d9; font-size:.8rem; font-weight:600; letter-spacing:.03em;}
-.vcc-hero h1 {color:#fff; font-size:clamp(1.8rem,3.5vw,2.8rem); line-height:1.3; letter-spacing:-.045em; margin:15px 0; padding:0;}
-.vcc-hero>p {color:#e1edec; max-width:790px; font-size:1rem; line-height:1.8;}
-.vcc-io {display:grid; grid-template-columns:1fr 1fr; gap:28px; border-top:1px solid #466570; margin-top:26px; padding-top:20px;}
-.vcc-io strong {display:block; color:#a9dfd1; font-size:.8rem; margin-bottom:7px;}
-.vcc-io span {font-size:.92rem; color:#f2f7f6; line-height:1.6;}
-.vcc-steps {display:grid; grid-template-columns:repeat(3,1fr); gap:16px; margin:16px 0 28px;}
-.vcc-step {border:1px solid #d7e3e3; border-radius:14px; padding:22px; background:#fff; color:#173846;}
-.vcc-step b {color:#39877e; font-size:.77rem; letter-spacing:.1em;}
-.vcc-step h3 {font-size:1.1rem; color:#173846; margin:12px 0 9px; padding:0;}
-.vcc-step p {font-size:.9rem; color:#526973; margin:0; line-height:1.7;}
-.vcc-output {border:1px solid #d5e3e0; border-radius:16px; padding:24px 28px; background:#f1f7f5; color:#173846;}
-.vcc-output small {font-size:.73rem; color:#427e75; font-weight:700;}
-.vcc-output h3 {color:#173846; margin:8px 0 15px; padding:0; font-size:1.22rem;}
-.vcc-output-row {display:grid; grid-template-columns:145px 1fr; gap:16px; padding:13px 0; border-top:1px solid #d7e4df; font-size:.92rem; line-height:1.65;}
-.vcc-output-row strong {color:#356b63;}
 .vcc-guidance {border-left:3px solid #429387; padding:8px 16px; margin:4px 0 16px; color:inherit;}
 .vcc-guidance strong {display:block; margin-bottom:5px;}
 .vcc-guidance span {font-size:.9rem; line-height:1.65;}
 @media(max-width:640px) {
-.block-container {padding-top:4rem; padding-left:1rem; padding-right:1rem;}
-.vcc-hero {padding:27px 22px; border-radius:14px;}
-.vcc-hero h1 {font-size:1.75rem;}
-.vcc-io,.vcc-steps {grid-template-columns:1fr; gap:15px;}
-.vcc-output {padding:22px;}
-.vcc-output-row {grid-template-columns:1fr; gap:4px;}
-.vcc-brand small {display:block; margin:4px 0 0;}
+  .block-container {padding-top:4rem; padding-left:1rem; padding-right:1rem;}
 }
 </style>
 """
 
+LANDING_STYLE = """
+<style>
+.vcc-brand {
+  display:flex;
+  align-items:center;
+  gap:10px;
+  font-size:1.14rem;
+  font-weight:800;
+  letter-spacing:-.025em;
+  padding:6px 0;
+}
+.vcc-brand-mark {
+  display:grid;
+  place-items:center;
+  width:34px;
+  height:34px;
+  border-radius:10px;
+  background:linear-gradient(135deg, #174c56, #207970);
+}
+.vcc-brand-mark::after {
+  content:"";
+  width:14px;
+  height:8px;
+  border-left:2px solid #dbf9f2;
+  border-bottom:2px solid #dbf9f2;
+  transform:rotate(-45deg) translate(1px, -1px);
+}
+.vcc-hero {
+  display:grid;
+  grid-template-columns:minmax(0, 1fr) minmax(0, 1.14fr);
+  align-items:center;
+  gap:clamp(16px, 3vw, 44px);
+  isolation:isolate;
+  overflow:hidden;
+  background:
+    radial-gradient(ellipse at 82% 48%, #215b61 0%, transparent 62%),
+    linear-gradient(117deg, #0e2937, #143b46);
+  border:1px solid #2b5960;
+  border-radius:22px;
+  padding:clamp(22px, 4vw, 48px);
+}
+.vcc-hero h1 {
+  color:#fff;
+  font-size:clamp(1.85rem, 3.65vw, 3.3rem);
+  line-height:1.13;
+  letter-spacing:-.055em;
+  word-break:keep-all;
+  margin:0 0 14px;
+  padding:0;
+}
+.vcc-hero p {max-width:40ch; color:#e0eeed; margin:0; line-height:1.65; word-break:keep-all;}
+.vcc-hero-visual {
+  display:grid;
+  place-items:center;
+  aspect-ratio:2 / 1;
+  width:100%;
+  max-width:600px;
+  margin-inline:auto;
+  isolation:isolate;
+}
+.vcc-hero-visual img {
+  display:block;
+  width:100%;
+  height:100%;
+  min-height:0;
+  object-fit:contain;
+  filter:drop-shadow(0 12px 22px #0e223f40);
+  animation:vcc-scene-in 850ms ease-out both;
+}
+.vcc-hero-visual img.vcc-hero-fallback {width:42%; height:auto; aspect-ratio:1;}
+.vcc-flow {
+  --vcc-flow-gap:40px;
+  display:grid;
+  grid-template-columns:repeat(3, minmax(0, 1fr));
+  gap:var(--vcc-flow-gap);
+  padding:0;
+  margin:0;
+  list-style:none;
+}
+.stMarkdown ol.vcc-flow {padding-inline-start:0; margin:12px 0 4px;}
+.vcc-flow li {
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:10px;
+  min-width:0;
+  min-height:58px;
+  position:relative;
+  margin:0;
+  padding:6px 8px;
+  border:1px solid #d4e3e6;
+  border-radius:13px;
+  background:linear-gradient(130deg, #f1f8f7, #fff);
+  text-align:center;
+  font-size:.9rem;
+  line-height:1.3;
+  font-weight:680;
+  color:#1b4350;
+  overflow-wrap:anywhere;
+}
+.vcc-flow li:nth-child(2) {--vcc-step-delay:320ms;}
+.vcc-flow li:nth-child(3) {--vcc-step-delay:640ms;}
+.vcc-flow li:not(:last-child)::before,
+.vcc-flow li:not(:last-child)::after {
+  content:"";
+  position:absolute;
+  top:50%;
+  pointer-events:none;
+}
+.vcc-flow li:not(:last-child)::before {
+  left:calc(100% + 4px);
+  width:calc(var(--vcc-flow-gap) - 10px);
+  height:2px;
+  background:#96b8b9;
+  transform:translateY(-50%);
+}
+.vcc-flow li:not(:last-child)::after {
+  right:calc(5px - var(--vcc-flow-gap));
+  width:6px;
+  height:6px;
+  border-top:2px solid #638b91;
+  border-right:2px solid #638b91;
+  transform:translateY(-50%) rotate(45deg);
+}
+.vcc-flow img {
+  display:block;
+  flex:none;
+  width:44px;
+  height:44px;
+  animation:vcc-node-in 550ms var(--vcc-step-delay, 0ms) ease-out both;
+}
+.vcc-flow-signal {
+  position:absolute;
+  top:50%;
+  left:calc(100% + 3px);
+  z-index:1;
+  width:6px;
+  height:6px;
+  border:1px solid #fff;
+  border-radius:50%;
+  background:#158478;
+  opacity:0;
+  animation:vcc-link-signal 430ms calc(140ms + var(--vcc-step-delay, 0ms)) ease-in-out both;
+}
+@keyframes vcc-scene-in {
+  from {opacity:.6; transform:translateX(12px);}
+  to {opacity:1; transform:translateX(0);}
+}
+@keyframes vcc-node-in {
+  0% {transform:translateY(3px) scale(.9);}
+  64% {transform:translateY(-3px) scale(1.04);}
+  100% {transform:translateY(0) scale(1);}
+}
+@keyframes vcc-link-signal {
+  0% {opacity:0; transform:translate(0, -50%);}
+  20%, 78% {opacity:1;}
+  100% {opacity:0; transform:translate(calc(var(--vcc-flow-gap) - 12px), -50%);}
+}
+.st-key-vcc_landing_actions [data-testid="stHorizontalBlock"] {
+  display:grid;
+  grid-template-columns:repeat(4, minmax(0, 1fr));
+  gap:12px;
+  align-items:stretch;
+}
+.st-key-vcc_landing_actions [data-testid="stColumn"] {width:100% !important; min-width:0 !important;}
+.st-key-vcc_landing_actions .stButton button {
+  width:100%;
+  min-height:120px;
+  display:grid;
+  grid-template-rows:54px minmax(2.4em, auto);
+  justify-items:center;
+  align-items:center;
+  align-content:center;
+  gap:6px;
+  padding:10px;
+  color:#173642;
+  background:linear-gradient(145deg, var(--vcc-tile, #f7fafb), #fff 92%);
+  border:1px solid #d3e0e4;
+  border-radius:15px;
+  box-shadow:0 2px 4px #1736420c;
+  text-align:center;
+  transition:border-color 180ms ease, box-shadow 180ms ease, transform 180ms ease;
+}
+.st-key-vcc_landing_actions .stButton button[data-testid="stBaseButton-primary"] {
+  border-color:#76aaa4;
+  background:linear-gradient(145deg, #dcf0ec, #fbfefd 90%);
+}
+.st-key-vcc_landing_actions .stButton button::before {
+  content:"";
+  display:block;
+  width:54px;
+  height:54px;
+  background:var(--vcc-art, none) center / contain no-repeat;
+  transition:transform 180ms ease;
+}
+.st-key-vcc_landing_actions .stButton button:is(:hover, :focus-visible) {
+  border-color:#2c7774;
+  color:#173642;
+  box-shadow:0 7px 17px #17364224;
+  transform:translateY(-3px);
+}
+.st-key-vcc_landing_actions .stButton button:is(:hover, :focus-visible)::before {
+  transform:translateY(-2px) scale(1.07);
+}
+.st-key-vcc_landing_actions .stButton button:active {
+  transform:translateY(0);
+}
+.st-key-vcc_landing_actions .stButton button:focus-visible {
+  outline:2px solid #143b53;
+  outline-offset:2px;
+}
+.st-key-vcc_landing_actions .stButton button [data-testid="stMarkdownContainer"] {
+  white-space:normal;
+}
+.st-key-vcc_landing_actions .stButton button p {
+  color:inherit;
+  overflow-wrap:anywhere;
+  white-space:normal;
+  word-break:keep-all;
+  font-size:.9rem;
+  font-weight:680;
+  line-height:1.25;
+  margin:0;
+}
+.vcc-example {display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:12px; margin:0;}
+[data-testid="stHtml"] dl.vcc-example {padding-inline-start:0;}
+.vcc-example > div {
+  padding:14px 16px;
+  border:1px solid #d7e1e1;
+  border-radius:13px;
+  background:#fff;
+  color:#233e48;
+}
+.vcc-example > div:nth-child(1) {--vcc-example-ink:#8a531c; --vcc-example-tint:#fff1d9;}
+.vcc-example > div:nth-child(2) {--vcc-example-ink:#604791; --vcc-example-tint:#f3ecfd;}
+.vcc-example dt {display:flex; align-items:center; gap:8px; font-weight:750; font-size:.88rem;}
+.vcc-example-icon {
+  display:grid;
+  flex:none;
+  place-items:center;
+  width:26px;
+  height:26px;
+  border-radius:8px;
+  color:var(--vcc-example-ink, #1d6154);
+  background:var(--vcc-example-tint, #def4e9);
+  font-size:.97rem;
+  font-weight:800;
+}
+.vcc-example dd {margin:6px 0 0 34px; font-size:.9rem; line-height:1.5; word-break:keep-all;}
+@media(max-width:820px) {
+  .st-key-vcc_landing_actions [data-testid="stHorizontalBlock"] {
+    grid-template-columns:repeat(2, minmax(0, 1fr));
+  }
+}
+@media(max-width:600px) {
+  .vcc-hero {grid-template-columns:1fr; gap:12px;}
+  .vcc-hero-visual {max-width:360px;}
+  .vcc-flow {--vcc-flow-gap:18px;}
+  .vcc-flow li {flex-direction:column; gap:3px; padding:6px 2px; font-size:.78rem;}
+  .vcc-flow img {width:35px; height:35px;}
+  .vcc-example {grid-template-columns:1fr; gap:8px;}
+}
+@media(prefers-reduced-motion:reduce) {
+  .vcc-hero-visual img, .vcc-flow img, .vcc-flow-signal {animation:none;}
+  .st-key-vcc_landing_actions .stButton button,
+  .st-key-vcc_landing_actions .stButton button::before {transition:none;}
+  .st-key-vcc_landing_actions .stButton button:is(:hover, :focus-visible),
+  .st-key-vcc_landing_actions .stButton button:is(:hover, :focus-visible)::before {transform:none;}
+}
+</style>
+"""
+
+WORKFLOW_ART = Path(__file__).resolve().parent / "assets" / "workflow"
+LANDING_ACTIONS = (
+    ("start", "landing_enter_button", "intake", "intake", "#eff8f5"),
+    ("validation_start", "landing_validation_button", "validation", "validation", "#fdf6eb"),
+    ("method", "landing_method_button", "method", "method", "#eff5fd"),
+    ("preview", "landing_preview_button", "response", "response", "#f0f7ec"),
+)
+
+
+def workflow_image(name: str) -> str:
+    artwork = (WORKFLOW_ART / f"{name}.png").read_bytes()
+    return "data:image/png;base64," + b64encode(artwork).decode("ascii")
+
+
+def landing_hero_image() -> str:
+    artwork = WORKFLOW_ART / "review-scene.webp"
+    if artwork.is_file():
+        source = "data:image/webp;base64," + b64encode(artwork.read_bytes()).decode("ascii")
+        return f'<img src="{source}" alt="" decoding="async">'
+    return f'<img class="vcc-hero-fallback" src="{workflow_image("dashboard")}" alt="">'
+
 
 def render_landing(lang: str, go_to_page: Callable, language_selector: Callable) -> None:
     c = COPY[lang]
-    st.markdown(STYLE, unsafe_allow_html=True)
-    brand, language = st.columns([2, 1])
+    cards = "".join(
+        f'.st-key-{key}{{--vcc-tile:{color};--vcc-art:url("{workflow_image(art)}")}}'
+        for _, key, _, art, color in LANDING_ACTIONS
+    )
+    st.html(STYLE + LANDING_STYLE + "<style>" + cards + "</style>")
+    brand, language = st.columns([2, 1], vertical_alignment="center")
     with brand:
-        st.markdown('<div class="vcc-brand">ToxiGuard VCC <small>VALIDATION & CMC REVIEW</small></div>', unsafe_allow_html=True)
+        st.markdown(
+            '<div class="vcc-brand"><span class="vcc-brand-mark" aria-hidden="true"></span>ToxiGuard VCC</div>',
+            unsafe_allow_html=True,
+        )
     with language:
         language_selector(lang)
+
+    steps = "".join(
+        f'<li><img src="{workflow_image(art)}" width="44" height="44" alt=""><span>{escape(label)}</span>'
+        + ('<span class="vcc-flow-signal" aria-hidden="true"></span>' if art != "response" else "")
+        + "</li>"
+        for art, label in zip(("intake", "dashboard", "response"), c["flow"])
+    )
     st.markdown(
-        f'<section class="vcc-hero"><div class="vcc-eyebrow">{c["audience"]}</div>'
-        f'<h1>{c["title"]}</h1><p>{c["description"]}</p><div class="vcc-io">'
-        f'<div><strong>{c["input"]}</strong><span>{c["input_detail"]}</span></div>'
-        f'<div><strong>{c["output"]}</strong><span>{c["output_detail"]}</span></div></div></section>',
+        f'<section class="vcc-hero"><div><h1>{escape(c["title"])}</h1>'
+        f'<p>{escape(c["description"])}</p></div>'
+        f'<div class="vcc-hero-visual" aria-hidden="true">{landing_hero_image()}</div></section>',
         unsafe_allow_html=True,
     )
-    start, validation, preview = st.columns([1, 1.3, 1])
-    start.button(c["start"], key="landing_enter_button", type="primary", width="stretch", on_click=go_to_page, args=("intake",))
-    validation.button(c["validation_start"], key="landing_validation_button", type="primary", width="stretch", on_click=go_to_page, args=("validation",))
-    preview.button(c["preview"], key="landing_preview_button", width="stretch", on_click=go_to_page, args=("response",))
+    st.markdown(f'<ol class="vcc-flow" role="list">{steps}</ol>', unsafe_allow_html=True)
     st.caption(c["sample_note"])
-    st.button("분석법 작업공간 시작 · 원료 / 완제" if lang == "ko" else "Start analytical methods · materials / drug products", key="landing_method_button", type="primary", width="stretch", on_click=go_to_page, args=("method",))
-    st.button("Telmisartan · NORA 연계 사례" if lang == "ko" else "Telmisartan · NORA linked case", key="landing_case_button", width="stretch", on_click=go_to_page, args=("case",))
-    st.subheader(c["process"])
-    st.markdown('<div class="vcc-steps">'+''.join(
-        f'<article class="vcc-step"><b>{number}</b><h3>{title}</h3><p>{note}</p></article>'
-        for number, title, note in c["steps"])+"</div>", unsafe_allow_html=True)
-    st.markdown(f'<section class="vcc-output"><small>{c["example"]}</small><h3>{c["example_title"]}</h3>'+''.join(
-        f'<div class="vcc-output-row"><strong>{label}</strong><span>{text}</span></div>'
-        for label, text in c["example_rows"])+"</section>", unsafe_allow_html=True)
+    with st.container(key="vcc_landing_actions"):
+        for column, (label, key, target, _, _) in zip(st.columns(len(LANDING_ACTIONS)), LANDING_ACTIONS):
+            column.button(c[label], key=key, width="stretch", type="primary" if target == "intake" else "secondary",
+                          on_click=go_to_page, args=(target,))
+
+    st.subheader(c["example"])
+    example = "".join(
+        f'<div><dt><span class="vcc-example-icon" aria-hidden="true">{symbol}</span>{escape(label)}</dt>'
+        f'<dd>{escape(note)}</dd></div>'
+        for symbol, (label, note) in zip(("!", "?", "↗"), c["example_rows"])
+    )
+    st.html(f'<dl class="vcc-example">{example}</dl>')
+    st.button(c["case"], key="landing_case_button", on_click=go_to_page, args=("case",))
     with st.expander(c["scope"]):
         st.write(c["scope_text"])
         st.caption(c["session"])

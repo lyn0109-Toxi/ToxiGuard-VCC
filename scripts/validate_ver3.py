@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from html.parser import HTMLParser
 from pathlib import Path
 import re
 import sys
@@ -10,6 +11,29 @@ from streamlit.testing.v1 import AppTest
 
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "streamlit_app.py"
+
+
+class RenderedHTMLText(HTMLParser):
+    """Collect text nodes while ignoring stylesheet and script bodies."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.parts: list[str] = []
+        self.hidden_depth = 0
+
+    def handle_starttag(self, tag: str, attrs) -> None:
+        if tag in {"script", "style", "template"}:
+            self.hidden_depth += 1
+        elif tag == "br" and not self.hidden_depth:
+            self.parts.append("\n")
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in {"script", "style", "template"} and self.hidden_depth:
+            self.hidden_depth -= 1
+
+    def handle_data(self, data: str) -> None:
+        if not self.hidden_depth:
+            self.parts.append(data)
 
 
 def collect_visible_text(page: AppTest) -> str:
@@ -35,6 +59,12 @@ def collect_visible_text(page: AppTest) -> str:
         collection = getattr(page, collection_name, [])
         blocks += [getattr(item, "value", "") for item in collection]
         blocks += [getattr(item, "label", "") for item in collection]
+    for element in page.get("html"):
+        parser = RenderedHTMLText()
+        parser.feed(element.value)
+        parser.close()
+        blocks.append("".join(parser.parts))
+    blocks += [expander.label for expander in page.get("expander")]
     return "\n".join(str(block) for block in blocks if block is not None and str(block))
 
 
