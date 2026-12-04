@@ -112,6 +112,8 @@ def validate_ui_and_memo() -> None:
     assert page.number_input(key=f"{prefix}_moisture").disabled
     assert page.session_state["last_calc"]["evidence_status"] == "Unconfirmed"
     assert "[ug/mL]" in page.session_state["last_calc"]["formula"]
+    comparison = next(block.value for block in page.markdown if 'class="vc-comparison"' in block.value)
+    assert "2.495 ug/mL" in comparison and "vc-fill-actual" in comparison and "vc-fill-target" in comparison
     page.selectbox(key=f"{prefix}_correction_mode").set_value("dry_purity_and_moisture")
     run(page)
     page.number_input(key=f"{prefix}_moisture").set_value(2.0)
@@ -206,6 +208,9 @@ def validate_ui_and_memo() -> None:
     assert page.session_state["last_calc"]["gate"] == "Info"
     assert page.session_state["last_calc"]["diff_pct"] is None
     assert page.session_state["last_calc"]["output_unit"] == "ug/mL"
+    comparison = next(block.value for block in page.markdown if 'class="vc-comparison"' in block.value)
+    assert "단위 확인 필요" in comparison and "0.3 ug/g or ppm" in comparison
+    assert "vc-fill-actual" not in comparison and "vc-fill-target" not in comparison
     page.button(key="vcc_ext_nitrosamines").click()
     run(page)
     assert page.session_state["last_calc"]["gate"] == "Hold"

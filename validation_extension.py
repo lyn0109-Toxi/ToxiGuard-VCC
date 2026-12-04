@@ -9,6 +9,8 @@ from typing import Any
 import pandas as pd
 import streamlit as st
 
+from validation_visuals import STYLE as VALIDATION_STYLE, render_preparation, render_result_counts
+
 
 APP_BUILD = "q14-method-risk-check-2026-07-01"
 
@@ -636,10 +638,6 @@ def _element_gate(row: pd.Series) -> str:
     return "Pass"
 
 
-def _svg(body: str) -> str:
-    return f'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">{body}</svg>'
-
-
 def apply_validation_extension(app: Any) -> None:
     # Streamlit reruns the entrypoint in the same imported app module.
     if getattr(app, "_vcc_validation_extension_applied", False):
@@ -814,39 +812,36 @@ def apply_validation_extension(app: Any) -> None:
         lang = str(st.session_state.get("lang", "ko"))
         ref, unit_default, level, weighed, purity, stock_volume, aliquot, final_volume, dilution = profile["prep"]
         prefix = f"ext_prep_{profile['key']}"
-        st.caption(app.profile_copy(profile, "focus", lang))
-        st.caption(
-            "Inputs start from examples. Numerical agreement does not confirm a source, method version, or product/batch applicability."
-            if lang == "en" else "입력값은 예시로 시작합니다. 농도가 수치상 일치해도 출처·시험법 버전·제품/배치 적용 근거가 확인된 것은 아닙니다."
-        )
-        correction_mode = st.selectbox(
-            "Purity / potency correction basis" if lang == "en" else "순도 / 역가 보정 방식",
-            CORRECTION_MODES,
-            format_func=lambda value: (
-                {"combined": "Single as-is purity / potency factor (water already included)", "dry_purity_and_moisture": "Dry-basis purity × (1 − moisture fraction)"}
-                if lang == "en" else
-                {"combined": "수분을 이미 반영한 단일 순도 / 역가 보정값", "dry_purity_and_moisture": "건조 기준 순도 × (1 − 수분 비율)"}
-            )[value],
-            key=f"{prefix}_correction_mode",
-        )
-        c1, c2, c3 = st.columns(3)
-        with c1:
-            reference_conc = st.number_input("Reference concentration at 100%" if lang == "en" else "100% 기준농도", min_value=0.000001, value=float(ref), step=0.1, format="%.6f", key=f"{prefix}_ref")
-            unit = st.text_input("Concentration unit" if lang == "en" else "농도 단위", value=str(unit_default), key=f"{prefix}_unit")
-            level_pct = st.number_input("Validation level %" if lang == "en" else "밸리데이션 level %", min_value=0.0, value=float(level), step=5.0, key=f"{prefix}_level")
-        with c2:
-            weighed_mg = st.number_input("Actual weighed amount (mg)" if lang == "en" else "실제 칭량량 (mg)", min_value=0.0, value=float(weighed), step=0.1, format="%.4f", key=f"{prefix}_weighed")
-            purity_pct = st.number_input("Purity / potency correction %" if lang == "en" else "순도 / 역가 보정 %", min_value=0.0, value=float(purity), step=0.1, format="%.4f", key=f"{prefix}_purity")
-            moisture_pct = st.number_input(
-                "Moisture / water % (dry-basis mode only)" if lang == "en" else "수분 % (건조 기준 방식에만 적용)",
-                min_value=0.0, max_value=100.0, value=0.0, step=0.1, format="%.4f",
-                disabled=correction_mode == "combined", key=f"{prefix}_moisture",
+        comparison = st.container()
+        with st.expander("시료 제조값 입력·수정" if lang == "ko" else "Edit preparation inputs", icon=":material/tune:"):
+            correction_mode = st.selectbox(
+                "Purity / potency correction basis" if lang == "en" else "순도 / 역가 보정 방식",
+                CORRECTION_MODES,
+                format_func=lambda value: (
+                    {"combined": "Single as-is purity / potency factor (water already included)", "dry_purity_and_moisture": "Dry-basis purity × (1 − moisture fraction)"}
+                    if lang == "en" else
+                    {"combined": "수분을 이미 반영한 단일 순도 / 역가 보정값", "dry_purity_and_moisture": "건조 기준 순도 × (1 − 수분 비율)"}
+                )[value],
+                key=f"{prefix}_correction_mode",
             )
-            stock_volume_ml = st.number_input("Stock final volume (mL)" if lang == "en" else "Stock 최종부피 (mL)", min_value=0.000001, value=float(stock_volume), step=10.0, format="%.4f", key=f"{prefix}_stock")
-        with c3:
-            aliquot_ml = st.number_input("Aliquot taken from stock (mL)" if lang == "en" else "Stock에서 취한량 (mL)", min_value=0.0, value=float(aliquot), step=0.1, format="%.4f", key=f"{prefix}_aliquot")
-            final_volume_ml = st.number_input("Final volume after aliquot (mL)" if lang == "en" else "희석 후 최종부피 (mL)", min_value=0.000001, value=float(final_volume), step=10.0, format="%.4f", key=f"{prefix}_final")
-            dilution_factor = st.number_input("Additional dilution factor" if lang == "en" else "추가 희석배수", min_value=0.000001, value=float(dilution), step=0.5, format="%.4f", key=f"{prefix}_dilution")
+            c1, c2, c3 = st.columns(3)
+            with c1:
+                reference_conc = st.number_input("Reference concentration at 100%" if lang == "en" else "100% 기준농도", min_value=0.000001, value=float(ref), step=0.1, format="%.6f", key=f"{prefix}_ref")
+                unit = st.text_input("Concentration unit" if lang == "en" else "농도 단위", value=str(unit_default), key=f"{prefix}_unit")
+                level_pct = st.number_input("Validation level %" if lang == "en" else "밸리데이션 level %", min_value=0.0, value=float(level), step=5.0, key=f"{prefix}_level")
+            with c2:
+                weighed_mg = st.number_input("Actual weighed amount (mg)" if lang == "en" else "실제 칭량량 (mg)", min_value=0.0, value=float(weighed), step=0.1, format="%.4f", key=f"{prefix}_weighed")
+                purity_pct = st.number_input("Purity / potency correction %" if lang == "en" else "순도 / 역가 보정 %", min_value=0.0, value=float(purity), step=0.1, format="%.4f", key=f"{prefix}_purity")
+                moisture_pct = st.number_input(
+                    "Moisture / water % (dry-basis mode only)" if lang == "en" else "수분 % (건조 기준 방식에만 적용)",
+                    min_value=0.0, max_value=100.0, value=0.0, step=0.1, format="%.4f",
+                    disabled=correction_mode == "combined", key=f"{prefix}_moisture",
+                )
+                stock_volume_ml = st.number_input("Stock final volume (mL)" if lang == "en" else "Stock 최종부피 (mL)", min_value=0.000001, value=float(stock_volume), step=10.0, format="%.4f", key=f"{prefix}_stock")
+            with c3:
+                aliquot_ml = st.number_input("Aliquot taken from stock (mL)" if lang == "en" else "Stock에서 취한량 (mL)", min_value=0.0, value=float(aliquot), step=0.1, format="%.4f", key=f"{prefix}_aliquot")
+                final_volume_ml = st.number_input("Final volume after aliquot (mL)" if lang == "en" else "희석 후 최종부피 (mL)", min_value=0.000001, value=float(final_volume), step=10.0, format="%.4f", key=f"{prefix}_final")
+                dilution_factor = st.number_input("Additional dilution factor" if lang == "en" else "추가 희석배수", min_value=0.000001, value=float(dilution), step=0.5, format="%.4f", key=f"{prefix}_dilution")
 
         try:
             calc = calculate_preparation_basis(
@@ -856,7 +851,6 @@ def apply_validation_extension(app: Any) -> None:
         except ValueError as exc:
             # A dry-basis purity above 100% cannot support a concentration.
             # Keep the rest of the review page usable while correcting it.
-            st.error(str(exc))
             calc = {
                 "reference_conc": reference_conc, "unit": unit, "output_unit": "ug/mL",
                 "stock_conc": None, "final_conc": None, "target_conc": reference_conc * level_pct / 100.0,
@@ -865,28 +859,16 @@ def apply_validation_extension(app: Any) -> None:
                 "formula": "Calculation unavailable: invalid preparation input", "dilution_steps": "Unconfirmed",
                 "correction_mode": correction_mode, "effective_correction_pct": None,
             }
-        st.code(calc["formula"], language=None)
-        st.caption(calc["dilution_steps"])
-        st.caption(
-            "D_additional is the product of later dilution ratios; do not include the aliquot/final-volume step twice. The target uses reference concentration × validation level / 100."
-            if lang == "en" else "추가 희석배수는 이후 단계의 희석비를 곱한 값입니다. 취한량/최종부피 단계를 다시 포함하지 마세요. 목표농도 = 기준농도 × 밸리데이션 level / 100입니다."
-        )
-        if not calc["unit_comparable"]:
-            st.warning(calc["unit_note"] if lang == "en" else "현재 단위로 목표농도와 비교할 수 없습니다. 계산된 용액 농도는 ug/mL입니다. ug/g·ppm과 비교하려면 제품 질량·추출/분해 부피·희석 근거가 필요합니다.")
-        metrics = st.columns(4)
-        metrics[0].metric("Stock concentration" if lang == "en" else "Stock 농도", "N/A" if calc["stock_conc"] is None else f"{float(calc['stock_conc']):.4f} {calc['output_unit']}")
-        metrics[1].metric("Calculated final concentration" if lang == "en" else "계산된 최종농도", "N/A" if calc["final_conc"] is None else f"{float(calc['final_conc']):.4f} {calc['output_unit']}")
-        metrics[2].metric("Target concentration" if lang == "en" else "목표 농도", f"{float(calc['target_conc']):.4f} {unit}")
-        metrics[3].metric("Actual vs target" if lang == "en" else "목표 대비 차이", "N/A" if calc["diff_pct"] is None else f"{float(calc['diff_pct']):+.2f}%")
-        if calc["gate"] == "Pass":
-            st.success(app.localize_note(str(calc["message"]), lang))
-        elif calc["gate"] == "Review":
-            st.warning(app.localize_note(str(calc["message"]), lang))
-        elif calc["gate"] == "Hold":
-            st.error(app.localize_note(str(calc["message"]), lang))
-        else:
-            st.info(calc["message"] if lang == "en" else "목표농도 비교 상태: 미확인. 용액 단위 또는 제품 질량 기준 변환 근거를 확인하세요.")
-        with st.expander("Calculation evidence and applicability" if lang == "en" else "계산 근거 및 적용 범위", expanded=False):
+        with st.expander("계산식과 제조 기준" if lang == "ko" else "Formula and preparation basis", icon=":material/functions:"):
+            st.caption(app.profile_copy(profile, "focus", lang))
+            st.code(calc["formula"], language=None)
+            st.caption(calc["dilution_steps"])
+            st.caption(
+                "D_additional is the product of later dilution ratios; do not include the aliquot/final-volume step twice. The target uses reference concentration × validation level / 100."
+                if lang == "en" else "추가 희석배수는 이후 단계의 희석비를 곱한 값입니다. 취한량/최종부피 단계를 다시 포함하지 마세요. 목표농도 = 기준농도 × 밸리데이션 level / 100입니다."
+            )
+        evidence_panel = st.expander("계산 근거 및 적용 범위" if lang == "ko" else "Calculation evidence and applicability", icon=":material/description:")
+        with evidence_panel:
             evidence: dict[str, Any] = {}
             labels = {
                 "source_document": ("Source document / CoA / method", "출처 문서 / CoA / 시험법"),
@@ -946,17 +928,30 @@ def apply_validation_extension(app: Any) -> None:
                 if not saved_snapshot or saved_snapshot.get("profile_context") != context:
                     missing.append("reviewer_reconfirmation_after_profile_change")
         calc.update({"evidence_status": status, "missing_evidence": missing})
-        if status == "Unconfirmed":
-            st.warning(
-                "Source status: Unconfirmed. Examples and numerical gates do not establish reviewed evidence."
-                if lang == "en" else "근거 상태: 미확인. 예시값과 수치 gate가 검토된 근거를 뜻하지 않습니다."
-            )
-            if evidence["confirmation_requested"] == "Reviewer confirmed" and missing:
-                st.caption(("Missing evidence: " if lang == "en" else "확인에 필요한 근거: ") + calculation_missing_evidence_text(missing, lang))
-                if any(item.startswith("reviewer_reconfirmation") for item in missing):
-                    st.caption("After reviewing the changes, select Unconfirmed, then Reviewer confirmed to record a fresh confirmation." if lang == "en" else "변경 근거를 검토한 뒤 상태를 ‘미확인’으로 바꾸고 ‘검토자가 근거 확인’을 다시 선택하세요.")
-        else:
-            st.info("Reviewer confirmation recorded; verify the cited document for the applicable product, batch, and method." if lang == "en" else "검토자의 근거 확인 기록입니다. 인용 문서가 해당 제품·배치·시험법에 적용되는지 확인하세요.")
+        with evidence_panel:
+            if status == "Unconfirmed":
+                st.warning(
+                    "Source status: Unconfirmed. Examples and numerical gates do not establish reviewed evidence."
+                    if lang == "en" else "근거 상태: 미확인. 예시값과 수치 gate가 검토된 근거를 뜻하지 않습니다."
+                )
+                if evidence["confirmation_requested"] == "Reviewer confirmed" and missing:
+                    st.caption(("Missing evidence: " if lang == "en" else "확인에 필요한 근거: ") + calculation_missing_evidence_text(missing, lang))
+                    if any(item.startswith("reviewer_reconfirmation") for item in missing):
+                        st.caption("After reviewing the changes, select Unconfirmed, then Reviewer confirmed to record a fresh confirmation." if lang == "en" else "변경 근거를 검토한 뒤 상태를 ‘미확인’으로 바꾸고 ‘검토자가 근거 확인’을 다시 선택하세요.")
+            else:
+                st.info("Reviewer confirmation recorded; verify the cited document for the applicable product, batch, and method." if lang == "en" else "검토자의 근거 확인 기록입니다. 인용 문서가 해당 제품·배치·시험법에 적용되는지 확인하세요.")
+        with comparison:
+            gate_label = str(app.localize_value(calc["gate"], lang))
+            if calc["gate"] == "Info":
+                gate_label = "단위 확인 필요" if lang == "ko" else "Check units"
+            render_preparation(calc, lang == "ko", app.svg_icon, gate_label)
+            if calc["gate"] in {"Review", "Hold"}:
+                st.caption(app.localize_note(str(calc["message"]), lang))
+            if calc["gate"] == "Info":
+                st.caption(
+                    "용액 농도와 질량 기준 농도를 비교하려면 제품 질량·부피·희석 근거를 확인하세요."
+                    if lang == "ko" else "To compare solution and product-mass units, verify mass, volume and dilution."
+                )
         return calc
 
     def lod_review(reference_conc: float, unit: str, profile: dict[str, Any]) -> list[str]:
@@ -1179,69 +1174,95 @@ def apply_validation_extension(app: Any) -> None:
             return st.session_state.related_pde_frame.copy()
         return q3b_threshold_frame(50.0, 200.0, 0.5)
 
-    def render_validation(lang: str) -> None:
-        app.section_header(app.tr(lang, "validation"), app.tr(lang, "calc_help"), "calculator", "orange")
-        st.markdown(
-            """
-            <style>
-              .vcc-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin:10px 0}
-              .vcc-card{min-height:154px;border:1px solid #d9e3ef;border-top:4px solid var(--tone);border-radius:8px;padding:12px;background:white;box-shadow:0 10px 24px rgba(7,27,61,.06)}
-              .vcc-card strong{display:block;margin:8px 0 4px;color:#071b3d}.vcc-card p{font-size:.73rem;line-height:1.35;color:#5d6a7f;margin:0}
-              .vcc-icon{display:grid;place-items:center;width:42px;height:42px;border-radius:8px;color:var(--tone);background:#f4fafb;border:1px solid #d9e3ef}.vcc-icon svg{width:25px;height:25px}
-              .vcc-selected{background:linear-gradient(180deg,#fff2cf,#fff 74%);box-shadow:0 18px 34px rgba(7,27,61,.12)}
-              .vcc-basis{margin:12px 0 14px;padding:15px 16px;border:1px solid #d9e3ef;border-left:5px solid var(--tone);border-radius:8px;background:#fff;color:#071b3d}
-              @media(max-width:900px){.vcc-grid{grid-template-columns:1fr 1fr}}@media(max-width:640px){.vcc-grid{grid-template-columns:1fr}}
-            </style>
-            """,
-            unsafe_allow_html=True,
-        )
-        app.mini_heading(app.tr(lang, "validation_select"), "shield", "orange")
+    def render_validation_results(profile: dict[str, Any], lang: str) -> None:
+        ko = lang == "ko"
         tables = _ensure_tables()
-        current = st.session_state.get("validation_test_item", "assay")
-        cards = []
-        for profile in PROFILES:
-            df = tables[profile["key"]].copy()
-            df["Gate"] = df.apply(app.evaluate_rule, axis=1)
-            review = int((df["Gate"] == "Review").sum())
-            selected = " vcc-selected" if profile["key"] == current else ""
-            cards.append(
-                f'<article class="vcc-card{selected}" style="--tone:{profile["tone"]}">'
-                f'<span class="vcc-icon">{_svg(ICONS[profile["icon"]])}</span>'
-                f'<strong>{escape(_label(profile, lang))}</strong>'
-                f'<p>{escape(app.profile_copy(profile, "purpose", lang))}</p>'
-                f'<p>{review} {"review" if lang == "en" else "검토"}</p>'
-                f'</article>'
+        profile_key = profile["key"]
+        overview = st.container()
+        with st.expander("시험 결과·판정 기준 수정" if ko else "Edit results and acceptance criteria", icon=":material/edit:"):
+            rule_col = app.COLUMN_KO.get("Rule", "Rule") if ko else "Rule"
+            edited = app.delocalize_dataframe(
+                st.data_editor(
+                    app.localize_dataframe(tables[profile_key], lang),
+                    width="stretch",
+                    num_rows="dynamic",
+                    column_config={
+                        rule_col: st.column_config.SelectboxColumn(
+                            rule_col, options=["between", "gte", "lte", "info"], required=True,
+                        ),
+                    },
+                    key=f"vcc_ext_editor_{profile_key}",
+                ),
+                lang,
             )
-        st.markdown(f'<div class="vcc-grid">{"".join(cards)}</div>', unsafe_allow_html=True)
-        cols = st.columns(len(PROFILES))
-        for idx, profile in enumerate(PROFILES):
-            item_label = _label(profile, lang)
-            button_label = f"{item_label} {app.tr(lang, 'selected')}" if profile["key"] == current else (
-                f"Open {item_label}" if lang == "en" else f"{item_label} {app.tr(lang, 'open_review')}"
-            )
-            with cols[idx]:
-                if st.button(button_label, key=f"vcc_ext_{profile['key']}", use_container_width=True, type="primary" if profile["key"] == current else "secondary"):
-                    st.session_state.validation_test_item = profile["key"]
-                    st.rerun()
+        edited = edited.copy().drop(columns=["Gate"], errors="ignore")
+        edited["Gate"] = edited.apply(app.evaluate_rule, axis=1)
+        tables[profile_key] = edited.drop(columns=["Gate"], errors="ignore")
+        st.session_state.validation_ext_tables = tables
+        with overview:
+            render_result_counts(edited["Gate"].value_counts().to_dict(), ko, app.svg_icon)
+            review = edited[edited["Gate"] == "Review"]
+            if not review.empty:
+                st.markdown("#### " + ("검토가 필요한 결과" if ko else "Results needing review"))
+                st.dataframe(
+                    app.display_dataframe(review, lang, ["Item", "Result", "Unit", "Rule", "Lower", "Upper"]),
+                    width="stretch",
+                    hide_index=True,
+                )
+        with st.expander("전체 판정표" if ko else "All results for this test", icon=":material/table_chart:"):
+            st.dataframe(app.display_dataframe(edited, lang), width="stretch", hide_index=True)
+        with st.expander(app.tr(lang, "overall_validation_summary"), icon=":material/summarize:"):
+            st.dataframe(app.display_dataframe(summary_frame(), lang), width="stretch", hide_index=True)
 
-        profile = _profile(str(st.session_state.get("validation_test_item", "assay")))
-        st.markdown(
-            f'<div class="vcc-basis" style="--tone:{profile["tone"]}">'
-            f'<strong>{escape(_label(profile, lang))} {escape(app.tr(lang, "validation_basis"))}</strong><br>'
-            f'<b>{escape(app.tr(lang, "regulatory_basis"))}:</b> {escape(profile["basis"])}<br>'
-            f'<b>{escape(app.tr(lang, "ctd_location"))}:</b> {escape(profile["ctd"])}<br>'
-            f'<b>{escape(app.tr(lang, "m14_note"))}:</b> {escape(app.profile_copy(profile, "m14", lang))}'
-            f'</div>',
-            unsafe_allow_html=True,
+    def render_validation(lang: str) -> None:
+        ko = lang == "ko"
+        app.section_header(app.tr(lang, "validation"), app.tr(lang, "calc_help"), "calculator", "orange")
+        st.html(VALIDATION_STYLE)
+        app.mini_heading(app.tr(lang, "validation_select"), "shield", "teal")
+        current = st.session_state.get("validation_test_item", "assay")
+        picker_icons = (":material/science:", ":material/grain:", ":material/water_drop:", ":material/bubble_chart:", ":material/hub:")
+        with st.container(key="vcc_validation_picker"):
+            for column, option, icon in zip(st.columns(len(PROFILES)), PROFILES, picker_icons):
+                selected = option["key"] == current
+                item_label = _label(option, lang)
+                column.button(
+                    f"{item_label} · {app.tr(lang, 'selected')}" if selected else item_label,
+                    icon=icon,
+                    key=f"vcc_ext_{option['key']}",
+                    width="stretch",
+                    type="primary" if selected else "secondary",
+                    on_click=st.session_state.update,
+                    kwargs={"validation_test_item": option["key"]},
+                )
+
+        profile = _profile(str(current))
+        preparation, results, evidence = st.tabs(
+            [":material/science: 제조·농도", ":material/fact_check: 결과 판정", ":material/folder_open: 규제 근거"]
+            if ko else [":material/science: Preparation", ":material/fact_check: Result checks", ":material/folder_open: Regulatory evidence"]
         )
-        render_q14_development_panel(profile)
-        if profile["key"] == "related_substances":
-            render_related_pde_panel()
-        if profile["key"] == "elemental_impurities":
-            render_elemental_scope_panel()
-        app.mini_heading(app.tr(lang, "sample_prep"), "calculator", "orange")
-        calc = concentration_review(profile)
-        notes = lod_review(float(calc["reference_conc"]), str(calc["unit"]), profile)
+        # The PDE action writes to preparation widgets, so render the evidence
+        # tab before creating those widgets while displaying preparation first.
+        with evidence:
+            with st.expander("가이드라인·CTD 위치" if ko else "Guidelines and CTD locations", icon=":material/menu_book:"):
+                st.markdown(f'**{app.tr(lang, "regulatory_basis")}**  \n{profile["basis"]}')
+                st.markdown(f'**{app.tr(lang, "ctd_location")}**  \n{profile["ctd"]}')
+                st.caption(app.profile_copy(profile, "m14", lang))
+            if profile["key"] == "related_substances":
+                with st.expander("PDE/TDI 기준농도" if ko else "PDE/TDI concentration", icon=":material/calculate:"):
+                    render_related_pde_panel()
+            if profile["key"] == "elemental_impurities":
+                with st.expander("Q3D 원소·허용농도" if ko else "Q3D elements and limits", icon=":material/biotech:"):
+                    render_elemental_scope_panel()
+            with st.expander("ICH Q14 분석법 개발 근거" if ko else "ICH Q14 procedure development", icon=":material/assignment:"):
+                render_q14_development_panel(profile)
+        with preparation:
+            app.mini_heading(app.tr(lang, "sample_prep"), "calculator", "teal")
+            calc = concentration_review(profile)
+            with st.expander("LOD·LOQ·직선성" if ko else "LOD, LOQ and linearity", icon=":material/ssid_chart:"):
+                notes = lod_review(float(calc["reference_conc"]), str(calc["unit"]), profile)
+        with results:
+            render_validation_results(profile, lang)
+
         calc["linearity_r2"] = st.session_state.get(f"ext_lod_{profile['key']}_r2")
         records = dict(st.session_state.get("calculation_basis_records", {}))
         records[str(profile["key"])] = dict(calc)
@@ -1250,28 +1271,6 @@ def apply_validation_extension(app: Any) -> None:
             notes.append(f"{_label(profile, 'en')}: Source evidence is unconfirmed; numerical examples do not establish product/batch applicability.")
         if not calc["unit_comparable"]:
             notes.append(f"{_label(profile, 'en')}: Solution concentration is in ug/mL; the declared reference unit requires a supported conversion basis.")
-        app.mini_heading(app.tr(lang, "validation_gate"), "shield", "orange")
-        st.info(f"{app.tr(lang, 'result_inputs')} - {_label(profile, lang)}: {'; '.join(str(item) for item in tables[profile['key']]['Item'].tolist())}")
-        rule_col = app.COLUMN_KO.get("Rule", "Rule") if lang == "ko" else "Rule"
-        edited = app.delocalize_dataframe(
-            st.data_editor(
-                app.localize_dataframe(tables[profile["key"]], lang),
-                width="stretch",
-                num_rows="dynamic",
-                column_config={rule_col: st.column_config.SelectboxColumn(rule_col, options=["between", "gte", "lte", "info"], required=True)},
-                key=f"vcc_ext_editor_{profile['key']}",
-            ),
-            lang,
-        )
-        edited = edited.copy().drop(columns=["Gate"], errors="ignore")
-        edited["Gate"] = edited.apply(app.evaluate_rule, axis=1)
-        tables[profile["key"]] = edited.drop(columns=["Gate"], errors="ignore")
-        st.session_state.validation_ext_tables = tables
-        st.dataframe(app.display_dataframe(edited, lang), width="stretch", hide_index=True)
-        review_count = int((edited["Gate"] == "Review").sum())
-        st.warning(f"{review_count} {app.tr(lang, 'validation_review_warning')}") if review_count else st.success(app.tr(lang, "validation_review_success"))
-        app.mini_heading(app.tr(lang, "overall_validation_summary"), "trend", "orange")
-        st.dataframe(app.display_dataframe(summary_frame(), lang), width="stretch", hide_index=True)
         st.session_state["last_calc"] = calc
         st.session_state["last_risk_notes"] = notes
 

@@ -53,6 +53,7 @@ def collect_visible_text(page: AppTest) -> str:
         "number_input",
         "text_input",
         "text_area",
+        "metric",
         "dataframe",
         "data_editor",
     ]:
@@ -490,12 +491,7 @@ def main() -> None:
     validation_page.run(timeout=30)
     if validation_page.exception:
         raise AssertionError(validation_page.exception)
-    validation_blocks = [getattr(item, "value", "") for item in validation_page.markdown]
-    validation_blocks += [getattr(item, "value", "") for item in validation_page.info]
-    validation_blocks += [getattr(item, "value", "") for item in validation_page.warning]
-    validation_blocks += [getattr(item, "label", "") for item in validation_page.selectbox]
-    validation_blocks += [getattr(item, "label", "") for item in validation_page.number_input]
-    validation_markdown = "\n".join(validation_blocks)
+    validation_text = collect_visible_text(validation_page)
     if validation_page.selectbox(key="detail_page_widget").value != "validation":
         raise AssertionError("The validation URL did not synchronize the native page selector")
     expected_validation_items = [
@@ -513,7 +509,7 @@ def main() -> None:
         "투여경로",
         "허용농도",
     ]
-    missing_validation_items = [label for label in expected_validation_items if label not in validation_markdown]
+    missing_validation_items = [label for label in expected_validation_items if label not in validation_text]
     if missing_validation_items:
         raise AssertionError(f"Missing test-specific validation review items: {missing_validation_items}")
 
@@ -525,11 +521,7 @@ def main() -> None:
     related_page.run(timeout=30)
     if related_page.exception:
         raise AssertionError(related_page.exception)
-    related_blocks = [getattr(item, "value", "") for item in related_page.markdown]
-    related_blocks += [getattr(item, "value", "") for item in related_page.info]
-    related_blocks += [getattr(item, "label", "") for item in related_page.button]
-    related_blocks += [getattr(item, "label", "") for item in related_page.number_input]
-    related_text = "\n".join(related_blocks)
+    related_text = collect_visible_text(related_page)
     expected_related_items = [
         "유연물질 PDE/TDI 기준량",
         "ICH Q3B(R2)",

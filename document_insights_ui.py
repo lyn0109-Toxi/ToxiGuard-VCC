@@ -62,42 +62,61 @@ INSIGHTS_STYLE = """
     font-size: 1rem;
     line-height: 1.35;
 }
-[data-testid="stHtml"] ul.vcc-insight-topics {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: grid;
-    gap: .55rem;
-}
-.vcc-insight-topics li {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(38px, .65fr) 5ch;
-    align-items: center;
-    gap: .55rem;
+.st-key-doc_insights_topic [data-testid="stRadioGroup"] {gap: .35rem;}
+.st-key-doc_insights_topic [data-testid="stRadioOption"] {
+    display: flex;
+    width: 100%;
+    min-height: 44px;
     padding: .35rem .5rem;
-    border-radius: .45rem;
+    border: 1px solid #d8e8e4;
+    border-radius: .5rem;
+    box-sizing: border-box;
+}
+.st-key-doc_insights_topic [data-testid="stRadioOption"] > div {width: 100%;}
+.st-key-doc_insights_topic [data-testid="stRadioOption"] [data-testid="stMarkdownContainer"] {
+    flex: 1;
+    min-width: 0;
+}
+.st-key-doc_insights_topic [data-testid="stRadioOption"]:hover {background: #f3f9f7;}
+.st-key-doc_insights_topic [data-testid="stRadioOption"][data-selected="true"] {
+    background: #e6f3ef;
+    border-color: #8ebcb4;
+    box-shadow: inset 3px 0 #2a8178;
+}
+.st-key-doc_insights_topic [data-testid="stRadioOption"]:has(input:focus-visible) {
+    outline: 2px solid #1b655d;
+    outline-offset: 2px;
+}
+.st-key-doc_insights_topic [data-testid="stMarkdownContainer"] p {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(32px, .65fr) 4.5ch;
+    align-items: center;
+    gap: .5rem;
+    margin: 0;
     font-size: .88rem;
     line-height: 1.3;
+    overflow-wrap: anywhere;
 }
-.vcc-insight-topics li[aria-current='true'] {
-    background: #e6f3ef;
-    color: #10463f;
-    box-shadow: inset 3px 0 #2a8178;
-    font-weight: 700;
-}
-.vcc-insight-track {
+.st-key-doc_insights_topic [data-testid="stMarkdownContainer"] p::before,
+.st-key-doc_insights_topic [data-testid="stMarkdownContainer"] p::after {
+    content: "";
+    grid-area: 1 / 2;
     height: .55rem;
-    background: #e2eeeb;
     border-radius: 999px;
 }
-.vcc-insight-fill {
-    display: block;
-    height: 100%;
+.st-key-doc_insights_topic [data-testid="stMarkdownContainer"] p::before {
+    background: #dcebe7;
+}
+.st-key-doc_insights_topic [data-testid="stMarkdownContainer"] p::after {
+    width: var(--vcc-insight-width, 0%);
     background: linear-gradient(90deg, #25796f, #3b978a);
-    border-radius: inherit;
     transform-origin: left center;
 }
-.vcc-insight-count {text-align: right; font-variant-numeric: tabular-nums;}
+.st-key-doc_insights_topic [data-testid="stMarkdownContainer"] strong {
+    grid-area: 1 / 3;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
 .vcc-insight-location {
     display: inline-block;
     padding: .25rem .5rem;
@@ -117,12 +136,9 @@ INSIGHTS_STYLE = """
     }
     .vcc-insight-summary div:nth-child(2) {animation-delay: 45ms;}
     .vcc-insight-summary div:nth-child(3) {animation-delay: 90ms;}
-    .vcc-insight-fill {
+    .st-key-doc_insights_topic [data-testid="stMarkdownContainer"] p::after {
         animation: vcc-insight-grow 480ms cubic-bezier(.2,.75,.3,1) both;
         animation-delay: calc(var(--vcc-insight-order, 0) * 24ms);
-    }
-    .vcc-insight-topics li[aria-current='true'] {
-        animation: vcc-insight-select 300ms ease-out;
     }
 }
 @keyframes vcc-insight-reveal {
@@ -132,10 +148,6 @@ INSIGHTS_STYLE = """
 @keyframes vcc-insight-grow {
     from {transform: scaleX(0);}
     to {transform: scaleX(1);}
-}
-@keyframes vcc-insight-select {
-    from {background: #f5f9f8;}
-    to {background: #e6f3ef;}
 }
 </style>
 """
@@ -154,20 +166,25 @@ def render_panel_heading(title: str, art: str) -> None:
     st.html(f'<div class="vcc-insight-panel-heading">{insight_art(art)}<h4>{escape(title)}</h4></div>')
 
 
-def render_topic_chart(topics: list[dict], selected: str, lang: str) -> None:
-    ranked_topics = sorted(topics, key=lambda topic: topic["matches"], reverse=True)
-    peak = max(ranked_topics[0]["matches"], 1)
-    rows = []
-    for order, topic in enumerate(ranked_topics):
-        count = topic["matches"]
-        current = ' aria-current="true"' if topic["key"] == selected else ""
-        rows.append(
-            f'<li{current}><span>{escape(topic[lang])}</span>'
-            '<span class="vcc-insight-track" aria-hidden="true">'
-            f'<span class="vcc-insight-fill" style="width:{100 * count / peak:g}%;--vcc-insight-order:{order}"></span></span>'
-            f'<span class="vcc-insight-count">{count:,}</span></li>'
-        )
-    st.html('<ul class="vcc-insight-topics">' + "".join(rows) + '</ul>')
+def choose_topic(topics: list[dict], lang: str) -> dict:
+    by_key = {topic["key"]: topic for topic in topics}
+    peak = topics[0]["matches"]
+    # Streamlit owns the selection and keyboard behavior. Each radio row also
+    # shows the size of its deduplicated matching-block count relative to the peak.
+    bars = "".join(
+        '.st-key-doc_insights_topic [data-testid="stRadioGroup"] '
+        f'> div:nth-child({order + 1}) {{'
+        f'--vcc-insight-width:{100 * topic["matches"] / peak:g}%;--vcc-insight-order:{order}'
+        '}'
+        for order, topic in enumerate(topics)
+    )
+    st.html(f"<style>{bars}</style>")
+    topic_key = st.radio(
+        "키워드가 일치한 주제" if lang == "ko" else "Topics with keyword matches",
+        list(by_key), format_func=lambda key: f'{by_key[key][lang]} **{by_key[key]["matches"]:,}**',
+        key="doc_insights_topic", label_visibility="collapsed",
+    )
+    return by_key[topic_key]
 
 
 def render_excerpt(evidence: dict) -> None:
@@ -214,43 +231,45 @@ def render_insights(state: dict, lang: str) -> None:
     if result["truncated"]:
         st.warning(bi("일부만 분석했습니다: 최대 PDF 120쪽, 텍스트 30만 자 또는 2,000개 텍스트 블록. 나머지는 별도로 확인하세요.",
                       "Partial analysis: at most 120 PDF pages, 300,000 characters or 2,000 text blocks. Inspect the remaining content separately."))
-    topics = {topic["key"]: topic for topic in result["topics"]}
+    matched = sorted((topic for topic in result["topics"] if topic["matches"]),
+                     key=lambda topic: topic["matches"], reverse=True)
+    unmatched = [topic[lang] for topic in result["topics"] if not topic["matches"]]
     summary = (
         (bi("약물명 후보", "Drug name candidates"), len(result["drugs"]), "method"),
         (bi("원문의 CTD 섹션", "CTD sections in source"), len(result["sections"]), "intake"),
-        (bi("키워드 일치 주제", "Topics with matches"),
-         sum(topic["matches"] > 0 for topic in topics.values()), "dashboard"),
+        (bi("키워드 일치 주제", "Topics with matches"), len(matched), "dashboard"),
     )
     st.html(INSIGHTS_STYLE + '<dl class="vcc-insight-summary">' + "".join(
         f'<div><dt>{escape(label)}</dt><dd>{count}{insight_art(art)}</dd></div>'
         for label, count, art in summary
     ) + '</dl>')
-    chart, excerpts = st.columns(2, gap="medium")
-    with excerpts.container(border=True):
-        render_panel_heading(bi("원문 확인", "Inspect source"), "response")
-        topic_key = st.selectbox(bi("검토 주제", "Review topic"), list(topics),
-                                format_func=lambda key: topics[key][lang], key="doc_insights_topic")
-        topic = topics[topic_key]
-        evidence = topic["evidence"]
-        with st.container(key=f"vcc_insight_preview_{file_id}_{topic_key}", gap="small"):
-            st.caption(topic[f"review_{lang}"])
-            if evidence:
+    if matched:
+        chart, excerpts = st.columns(2, gap="medium")
+        with chart.container(border=True):
+            render_panel_heading(bi("주제를 선택해 원문 보기", "Choose a topic to view its source"), "dashboard")
+            topic = choose_topic(matched, lang)
+            st.caption(bi("숫자는 키워드가 일치한 원문 블록 수입니다.", "Counts show source text blocks with matching keywords."))
+        with excerpts.container(border=True):
+            evidence = topic["evidence"]
+            with st.container(key=f"vcc_insight_preview_{file_id}_{topic['key']}", gap="small"):
+                render_panel_heading(topic[lang], "response")
                 render_excerpt(evidence[0])
-            else:
-                st.info(bi("분석 범위에서 키워드를 찾지 못했습니다. 원문과 다른 자료도 확인하세요.",
-                           "No matching keywords in the analysed text. Check the source and related documents."))
-        if len(evidence) > 1:
-            additional = len(evidence) - 1
-            with st.expander(bi(f"발췌문 {additional}개 더 보기", f"More excerpts ({additional})")):
-                for entry in evidence[1:]:
-                    render_excerpt(entry)
-        from document_trace_ui import render_evidence_capture
-        render_evidence_capture(state, file_id, topic, lang)
-    with chart.container(border=True):
-        render_panel_heading(bi("주제별 키워드 일치", "Keyword matches by topic"), "dashboard")
-        st.caption(bi("숫자는 키워드가 나온 텍스트 블록 수입니다. 판정에는 원문 검토가 필요합니다.",
-                      "Counts show text blocks with keywords. Review the source before drawing conclusions."))
-        render_topic_chart(list(topics.values()), topic_key, lang)
+                st.caption(topic[f"review_{lang}"])
+            if len(evidence) > 1:
+                additional = len(evidence) - 1
+                with st.expander(bi(f"발췌문 {additional}개 더 보기", f"More excerpts ({additional})")):
+                    for entry in evidence[1:]:
+                        render_excerpt(entry)
+            from document_trace_ui import render_evidence_capture
+            render_evidence_capture(state, file_id, topic, lang)
+    else:
+        st.info(bi("분석 범위에서 일치한 주제가 없습니다. 아래에서 추출한 원문을 확인하세요.",
+                   "No topics matched in the analysed text. Inspect the extracted text below."))
+    if unmatched:
+        with st.expander(bi(f"키워드가 일치하지 않은 주제 ({len(unmatched)})", f"Topics without keyword matches ({len(unmatched)})")):
+            st.write(" · ".join(unmatched))
+            st.caption(bi("분석한 텍스트의 키워드 결과입니다. 해당 주제는 원문과 다른 자료에서 확인하세요.",
+                          "Keyword results cover the analysed text. Check the original and related documents for these topics."))
     with st.expander(bi("약물명 후보·CTD 섹션", "Drug name candidates and CTD sections")):
         st.markdown("#### " + bi("약물명·제품명 후보", "Drug / product name candidates"))
         if result["drugs"]:

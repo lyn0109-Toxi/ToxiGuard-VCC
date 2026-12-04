@@ -10,7 +10,7 @@ from typing import Any
 import pandas as pd
 import streamlit as st
 from dissolution_planning_ui import render as render_dissolution_planning
-from analytical_visuals import UI_BUILD, STYLE, flow_html, missing_preparation, section_html, status_html
+from analytical_visuals import UI_BUILD, STYLE, flow_html, icon_html, missing_preparation, section_html, status_html
 from analytical_intake import CASE_LINKS, Q6A_URL, TEST_CRITERIA, build_plan, case_preview, existing_conflicts
 
 from analytical_workspace import (
@@ -114,17 +114,11 @@ METHOD_SECTION_DETAILS = {
     "Export the review record": ("export", "Choose Excel for checking formulas, Markdown for the memo, or JSON to retain structured inputs.", "수식은 Excel, 메모는 Markdown, 구조화된 입력과 검토 기록은 JSON으로 확인하세요."),
 }
 
-def _section(number: str, en: str, ko: str, lang: str, detail_en: str = "", detail_ko: str = "") -> None:
-    fallback = ("sample", "Inspect the weighed amount, stock volume, and dilution chain.", "채취량, 원액 부피와 단계별 희석을 확인하세요.") if number == "S" else (
-        ("reference", "Check the standard basis and any purity or water correction.", "표준품 기준과 순도·수분 보정 여부를 확인하세요.") if number == "R" else
-        ("method", "Review the applicable source, the method as used and its supporting evidence separately.", "적용 근거, 실제 사용 시험법과 뒷받침 자료를 각각 확인하세요."))
-    icon, next_en, next_ko = METHOD_SECTION_DETAILS.get(en, fallback)
-    st.markdown(section_html(number, ko if lang == "ko" else en, detail_ko if lang == "ko" else detail_en,
+def _section(en: str, ko: str, lang: str, detail_en: str = "", detail_ko: str = "", *, icon: str = "method") -> None:
+    icon, next_en, next_ko = METHOD_SECTION_DETAILS.get(en, (icon, "", ""))
+    st.markdown(section_html(ko if lang == "ko" else en, detail_ko if lang == "ko" else detail_en,
                              icon=icon, action="세부 안내" if lang == "ko" else "Show details",
                              expanded=next_ko if lang == "ko" else next_en), unsafe_allow_html=True)
-
-def _gap(text: str) -> None:
-    st.markdown('<div class="am-missing">' + escape(text) + '</div>', unsafe_allow_html=True)
 
 FAMILIES = [
     ("core", "Identity & content", "동일성·함량", ["identity", "assay", "appearance"]),
@@ -150,24 +144,23 @@ FAMILY_COLORS = {
     "micro": ("#21603e", "#e6f5eb"), "other": ("#4e5a69", "#edf0f5"),
 }
 TAB_NAMES = {
-    "ko": ("01 제품·시험", "02 시험법·근거", "03 검액·표준액", "04 한도·보고서"),
-    "en": ("01 Product & tests", "02 Methods & evidence", "03 Concentrations", "04 Limits & reports"),
+    "ko": ("제품·시험", "시험법·근거", "검액·표준액", "한도·보고서", "비교용출·다음 단계", "안정성·유연물질"),
+    "en": ("Product & tests", "Methods & evidence", "Concentrations", "Limits & reports", "Dissolution planning", "Stability & impurities"),
 }
+TAB_ICONS = ("inventory_2", "description", "science", "balance", "water", "monitoring")
 
 def _remember_workspace_tab(titles: tuple[str, ...]) -> None:
     shown = st.session_state.get("am_workspace_tabs")
     if shown in titles:
         st.session_state.am_tab_index = titles.index(shown)
 
-def _open_test_record(key: str, lang: str, tab_index: int) -> None:
+def _open_test_record(key: str, tab_index: int) -> None:
     s = state()
     if key not in s["selected"]:
         select_tests(s, [*s["selected"], key])
     field = "active_method_test" if tab_index == 1 else "active_calculation_test"
     s[field] = key
     st.session_state.am_tab_index = tab_index
-    st.session_state.am_workspace_tabs = TAB_NAMES[lang][tab_index]
-    st.session_state.am_cards_visible = False
     st.rerun()
 
 def _show_test_details(key: str, lang: str) -> None:
@@ -190,9 +183,9 @@ def _show_test_details(key: str, lang: str) -> None:
         st.caption("검토 목록에 추가해도 적용성이나 적합성이 확인된 것은 아닙니다." if ko else "Adding a test does not establish applicability or compliance.")
         methods, calculations = st.columns(2)
         if methods.button(("시험법·근거 열기" if selected else "시험 추가 및 시험법 열기") if ko else ("Open methods & evidence" if selected else "Add test and open methods"), type="primary", width="stretch", key="am_modal_method"):
-            _open_test_record(key, lang, 1)
+            _open_test_record(key, 1)
         if calculations.button(("검액·표준액 열기" if selected else "시험 추가 및 조제 계산 열기") if ko else ("Open sample & reference" if selected else "Add test and open calculations"), width="stretch", key="am_modal_calculation"):
-            _open_test_record(key, lang, 2)
+            _open_test_record(key, 2)
     show()
 
 
@@ -223,8 +216,7 @@ def _guided_method_start(lang: str) -> None:
     pick = lambda en, kr: kr if ko else en
     s = state()
     with st.container(border=True, key="am_guided_method_start"):
-        st.markdown("### " + pick("Start with the material or product", "1. 분석 대상 선택"))
-        st.caption(pick("Identify the subject first. The next step shows which tests and acceptance criteria to review.", "분석 대상을 먼저 입력하면 검토할 시험 종류와 기준 확인 항목이 나옵니다."))
+        st.markdown("### " + pick("Start with the material or product", "분석 대상 선택"))
         initial = 1 if s["product"]["material_type"] == "finished_product" else 0
         is_finished = st.radio(pick("Analysis target", "분석 대상"), (0, 1), index=initial, horizontal=True, key="am_guide_type",
                                format_func=lambda i: pick("Finished drug product", "완제의약품") if i else pick("Raw material", "원료"))
@@ -258,7 +250,7 @@ def _guided_method_start(lang: str) -> None:
         plan = st.session_state.get("am_guided_plan")
         if not plan or (plan.kind == "finished_product") != bool(is_finished):
             return
-        st.markdown("### " + pick("Test type & acceptance criteria", "2. 시험 종류 및 기준 검토"))
+        st.markdown("### " + pick("Test type & acceptance criteria", "시험 종류 및 기준 검토"))
         caption = " · ".join(v for v in (plan.chemical_name or plan.product_name, plan.manufacturer,
                                          FORM_LABELS[plan.form][int(ko)] if plan.kind == "finished_product" else label(plan.kind, lang), plan.market) if v)
         st.text(caption)
@@ -267,7 +259,8 @@ def _guided_method_start(lang: str) -> None:
         elif plan.kind == "finished_product" and plan.form == "unknown":
             st.info(pick("Dosage form not confirmed. No dosage-form-specific tests are suggested.", "제형이 미확인이라 용출·무균 등 제형별 시험 후보는 아직 제시하지 않습니다."))
         st.caption(pick("Planning candidates only. Verify the applicable source, version and scope before recording any method or limit.", "검토 후보이며 적용이 확정된 시험은 아닙니다. 시험법·수치 기준은 적용 원문, 버전과 범위를 확인해 기록하세요."))
-        rows = [{pick("Test candidate", "시험 후보"): test_label(key, s, lang), pick("What to check in the source", "원문에서 확인할 기준"): TEST_CRITERIA[key][int(ko)], pick("Criterion status", "기준 상태"): pick("Source check required", "원문 확인 필요")} for key in plan.candidates]
+        rows = [{pick("Test candidate", "시험 후보"): test_label(key, s, lang),
+                 pick("What to check in the source", "원문에서 확인할 기준"): TEST_CRITERIA[key][int(ko)]} for key in plan.candidates]
         st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
         example = case_preview(plan)
         if example == "twynsta_strength_needed":
@@ -298,7 +291,7 @@ def _guided_method_start(lang: str) -> None:
         if st.button(pick("Open the test and specification record", "시험법·기준 기록 열기"), key="am_guide_open", type="primary"):
             # The identity check above prevents attaching a new subject to existing test data.
             s["product"].update({key: value for key, value in plan.context.items() if value})
-            _open_test_record(target, lang, 1)
+            _open_test_record(target, 1)
 
 def _test_cards(lang: str) -> None:
     s = state()
@@ -375,7 +368,7 @@ def _review(key: str, kind: str, lang: str) -> None:
 def _product(lang: str) -> None:
     s = state()
     p = ("product",)
-    _section("01", "Product / material identity", "제품 / 원료 정보", lang,
+    _section("Product / material identity", "제품 / 원료 정보", lang,
              "Define the material, label basis and intended use before selecting tests.", "시험 선택 전에 물질 구분, 표시량 기준과 사용 목적을 기록하세요.")
     with st.container(border=True):
         _input(p, "material_type", lang, ["api", "excipient", "starting_material", "finished_product"])
@@ -393,7 +386,7 @@ def _product(lang: str) -> None:
                 with col:
                     for field in fields:
                         _input(p, field, lang)
-    _section("02", "Dose and whole-product basis", "투여량과 전체 제품 기준", lang,
+    _section("Dose and whole-product basis", "투여량과 전체 제품 기준", lang,
              "API dose, unit strength, whole-product amount and analytical sample amount are distinct.", "API 투여량, 단위 표시량, 전체 제품량과 분석 시료량은 각각 다른 입력입니다.")
     dose, product = st.columns(2)
     with dose, st.container(border=True):
@@ -425,7 +418,7 @@ def _product(lang: str) -> None:
         st.warning(label(issue, lang))
     _provenance(s, list(s["product"]), "am_product_provenance", lang, "product_sources")
 
-    _section("03", "Select test families", "시험항목 선택", lang,
+    _section("Select test families", "시험항목 선택", lang,
              "Selection is a planning step. Applicability needs its own evidence review.", "선택은 계획 단계입니다. 적용성은 별도의 근거 검토가 필요합니다.")
     for offset in range(0, len(FAMILIES), 2):
         for col, (family, en, ko, keys) in zip(st.columns(2), FAMILIES[offset:offset+2]):
@@ -449,20 +442,16 @@ def _test_record(key: str, lang: str) -> None:
     s = state()
     record = s["tests"][key]
     path = ("tests", key)
-    _section("01", test_label(key, s, lang), test_label(key, s, lang), lang,
-             CATALOG[key][2] if key in CATALOG else "", CATALOG[key][3] if key in CATALOG else "")
+    title = test_label(key, s, lang)
+    if key in CATALOG:
+        _section(title, title, lang, CATALOG[key][2], CATALOG[key][3])
     fields = ("purpose", "rationale", "specification", "procedure", "preparation", "sst", "verification_plan", "validation_plan")
     missing = [label(f, lang) for f in fields if not record[f].strip()]
-    complete = "입력 미완료" if lang == "ko" else "Inputs incomplete"
-    if not missing:
-        complete = "입력 기록됨" if lang == "ko" else "Inputs recorded"
-    st.markdown(status_html([
-        ("입력 항목" if lang == "ko" else "Input fields", complete, "근거·실험 확인은 별도" if lang == "ko" else "Evidence and experiments are separate"),
-        ("근거 확인" if lang == "ko" else "Source verification", label("reviewed" if record.get("evidence_review") else "pending", lang), label(record["applicability"], lang)),
-        ("실험적 뒷받침" if lang == "ko" else "Experimental support", label("reviewed" if record.get("experiment_review") else "pending", lang), "QC 사용 승인 아님" if lang == "ko" else "Not QC use approval"),
-    ]), unsafe_allow_html=True)
+    st.markdown(status_html(len(fields) - len(missing), len(fields), bool(record.get("evidence_review")),
+                            bool(record.get("experiment_review")), record["applicability"], lang), unsafe_allow_html=True)
     if missing:
-        _gap(("필요한 입력: " if lang == "ko" else "Missing inputs: ") + ", ".join(missing))
+        with st.expander(f"미입력 항목 {len(missing)}개" if lang == "ko" else f"Missing inputs ({len(missing)})"):
+            st.markdown("\n".join(f"- {item}" for item in missing))
     with st.container(border=True):
         _input(path, "purpose", lang)
         left, right = st.columns(2)
@@ -471,7 +460,7 @@ def _test_record(key: str, lang: str) -> None:
         with right:
             _input(path, "source_type", lang, ["compendial", "manufacturer_source", "approved", "proposal", "experimental"])
         _input(path, "rationale", lang, area=True)
-    _section("02", "Source and method record", "출처와 시험법 기록", lang,
+    _section("Source and method record", "출처와 시험법 기록", lang,
              "Record the current source and scope; the selected catalog does not supply a method.", "현행 원문과 적용 범위를 기록합니다. 선택한 시험 목록이 시험법을 제공하지 않습니다.")
     with st.expander("원문 · 버전 · 적용 범위" if lang == "ko" else "Source · version · application scope", expanded=True):
         for col, fields in zip(st.columns(2), (("source", "version", "location"), ("scope", "excerpt"))):
@@ -512,9 +501,11 @@ def _preparation(key: str, kind: str, lang: str) -> None:
     s = state()
     prep = s["tests"][key][kind]
     path = ("tests", key, kind)
-    with st.container(border=True):
-        _section("S" if kind == "sample" else "R", label(kind, lang), label(kind, lang), lang)
-        st.caption(label("reviewed" if prep.get("review") else "pending", lang) + " · " + label(prep["value_kind"], lang))
+    with st.container(border=True, key=f"am_preparation_{kind}"):
+        _section(label(kind, lang), label(kind, lang), lang,
+                 "Concentrations use the complete preparation. Record the independent calculation review separately.",
+                 "조제 입력이 모두 유효할 때 농도를 계산합니다. 독립 계산 검토는 별도로 기록하세요.", icon=kind)
+        result_slot = st.empty()
         fmt = lambda v: ("미확인" if lang == "ko" else "Unknown") if v is None else f"{v:.12g}"
         assumptions = [label(prep["correction_mode"], lang), label("basis_factor", lang) + ": " + fmt(prep.get("basis_factor"))]
         if prep["correction_mode"] != "none":
@@ -523,9 +514,12 @@ def _preparation(key: str, kind: str, lang: str) -> None:
             assumptions.append(label("water", lang) + ": " + fmt(prep.get("water")))
         if kind == "sample":
             assumptions.append(label("extraction", lang) + ": " + fmt(prep.get("extraction")))
-        st.caption(" · ".join(assumptions))
+        review_state = "reviewed" if prep.get("review") else "pending"
+        review_class = " am-pending" if review_state == "pending" else ""
+        facts = [f'<span class="am-fact{review_class}">{escape(label(review_state, lang))}</span>']
+        facts.extend(f'<span class="am-fact">{escape(item)}</span>' for item in [label(prep["value_kind"], lang), *assumptions])
+        st.markdown('<div class="am-facts">' + "".join(facts) + '</div>', unsafe_allow_html=True)
         flow = st.empty()
-        missing_slot = st.empty()
         basis_options = ["direct_analyte"] if kind == "reference" else ["direct_analyte", "product_mass", "product_volume", "whole_matrix"]
         _input(path, "basis", lang, basis_options)
         amount, unit = st.columns([1.3, 1])
@@ -566,27 +560,27 @@ def _preparation(key: str, kind: str, lang: str) -> None:
             _provenance(prep, ["amount", "amount_unit", "basis", "correction_mode", "potency", "water", "basis_factor", "extraction", "stock_ml"], "am_prep_origins_" + key + "_" + kind, lang, "input_sources")
         refresh_reviews(s)
         missing = missing_preparation(prep, s["product"], kind == "reference")
-        if missing:
-            text = ("계산에 필요한 입력: " if lang == "ko" else "Calculation needs: ") + ", ".join(label(f, lang) for f in missing)
-            missing_slot.markdown('<div class="am-missing">' + escape(text) + '</div>', unsafe_allow_html=True)
         calc = None
         try:
             calc = calculate_preparation(prep, s["product"], kind == "reference")
-            if calc["matrix_g_ml"] is not None:
-                st.metric("전체 매트릭스 농도 (계산)" if lang == "ko" else "Whole-matrix concentration (calculated)", f"{calc['matrix_g_ml']:.12g} g/mL")
-                st.caption("분석대상 농도와 별도 · 계산 검토 상태 별도" if lang == "ko" else "Separate from analyte concentration · calculation review separate")
-            else:
-                st.metric("최종 농도 (계산)" if lang == "ko" else "Final concentration (calculated)", f"{calc['final_ug_ml']:.12g} ug/mL")
-            with st.expander("전체 수식 · 대입값 · 단위 확인" if lang == "ko" else "Complete equation · substitutions · units", expanded=True):
+            with result_slot.container():
+                if calc["matrix_g_ml"] is not None:
+                    st.metric("전체 매트릭스 농도 (계산)" if lang == "ko" else "Whole-matrix concentration (calculated)", f"{calc['matrix_g_ml']:.12g} g/mL")
+                    st.caption("분석대상 농도와 별도" if lang == "ko" else "Separate from analyte concentration")
+                else:
+                    st.metric("최종 농도 (계산)" if lang == "ko" else "Final concentration (calculated)", f"{calc['final_ug_ml']:.12g} ug/mL")
+            with st.expander("전체 수식 · 대입값 · 단위 확인" if lang == "ko" else "Complete equation · substitutions · units"):
                 st.code(calc["formula"] + "\n" + "\n".join(calc["trace"]), language=None, wrap_lines=True)
         except (ValueError, TypeError, OverflowError) as exc:
-            st.info(label("incomplete", lang) + ": " + label(str(exc), lang))
-        flow.markdown(flow_html(prep, calc, lang), unsafe_allow_html=True)
+            title = "계산 미완료" if lang == "ko" else "Not calculated"
+            detail = ", ".join(label(f, lang) for f in missing) if missing else label(str(exc), lang)
+            result_slot.markdown(f'<div class="am-missing"><strong>{title}</strong><br>{escape(detail)}</div>', unsafe_allow_html=True)
+        flow.markdown(flow_html(prep, calc, lang, include_final=False), unsafe_allow_html=True)
         with st.expander("독립 계산 검토 기록" if lang == "ko" else "Independent calculation review record"):
             _review(key, kind, lang)
 
 def _limit(lang: str) -> None:
-    _section("01", "Impurity exposure allowance conversion", "불순물 허용 노출량 환산", lang, "Check the source, route, denominator and calculation basis.", "출처, 투여 경로, 분모와 계산 기준을 확인합니다.")
+    _section("Impurity exposure allowance conversion", "불순물 허용 노출량 환산", lang, "Check the source, route, denominator and calculation basis.", "출처, 투여 경로, 분모와 계산 기준을 확인합니다.")
     st.caption("확인한 물질별 AI / 경로별 PDE 등과 출처를 직접 입력하세요. 니트로사민에 일반 TTC를 자동 적용하지 않습니다. API와 완제 일일 질량 분모를 바꾸어 쓰지 않습니다." if lang == "ko" else "Enter the verified compound-specific AI / route-specific PDE and source. No general TTC is applied to nitrosamines. API and whole-product daily-mass denominators are distinct.")
     for field in ("limit_kind", "source", "version", "location", "scope"):
         _input(("limit",), field, lang)
@@ -610,29 +604,24 @@ def render(lang: str) -> None:
     s = state()
     st.markdown(STYLE, unsafe_allow_html=True)
     title = "분석법 작업공간" if lang == "ko" else "Analytical method workspace"
-    description = "원료와 완제의 기준을 구분하고, 시험법 근거와 조제 계산을 독립적으로 검토하세요." if lang == "ko" else "Separate material and product bases, then review method evidence and preparation calculations independently."
-    heading = section_html("VCC", title, description, icon="workspace", action="세부 안내" if lang == "ko" else "Show details",
-                           expanded="아래 카드에서 시험의 목적과 입력 현황을 보고, 해당 시험법이나 조제 계산으로 이동하세요." if lang == "ko" else "Choose a card below to see the test purpose and inputs, then open the matching method or preparation.")
-    st.markdown(f'<section class="am-heading"><div class="am-kicker">METHOD DEVELOPMENT / REVIEW</div>{heading}<div class="am-legend"><span class="am-tag">{label("entered", lang)}</span><span class="am-tag source">{label("source_derived", lang)}</span><span class="am-tag calc">{label("calculated", lang)}</span></div></section>', unsafe_allow_html=True)
+    description = "시험법 근거와 조제 계산을 각각 검토합니다." if lang == "ko" else "Review method evidence and preparation calculations separately."
+    st.markdown(f'<section class="am-heading">{icon_html("workspace")}<div><h2>{title}</h2><p>{description}</p></div></section>', unsafe_allow_html=True)
     if s["example"]:
         st.warning(label("example", lang))
-    else:
-        st.caption("원문 확인 · 실험 근거 · 계산 검토는 각각 기록합니다. 미확인 값은 비워두세요." if lang == "ko" else "Source verification, experiments and calculation review are separate. Leave unknown values blank.")
-    _case_study_record(lang)
-    _guided_method_start(lang)
-    _test_cards(lang)
-    titles = [*TAB_NAMES[lang], "05 비교용출·다음 단계" if lang == "ko" else "05 Dissolution planning", "06 안정성·유연물질" if lang == "ko" else "06 Stability & impurities"]
+    titles = tuple(f":material/{icon}: {title}" for icon, title in zip(TAB_ICONS, TAB_NAMES[lang]))
     st.session_state.am_workspace_tabs = titles[st.session_state.get("am_tab_index", 0)]
     tabs = st.tabs(titles, key="am_workspace_tabs", on_change=_remember_workspace_tab, args=(titles,))
     with tabs[0]:
+        _guided_method_start(lang)
+        _test_cards(lang)
         _product(lang)
+        _case_study_record(lang)
     if s["selected"]:
         with tabs[1]:
             selected = _input((), "active_method_test", lang, s["selected"])
             _test_record(selected, lang)
         with tabs[2]:
             selected = _input((), "active_calculation_test", lang, s["selected"])
-            st.caption("각 흐름의 계산값은 전체 입력이 유효할 때만 표시됩니다. 최종 농도가 계산되어도 독립 검토는 별도입니다." if lang == "ko" else "Flow values appear only when the complete preparation is valid. A calculated concentration still needs its own independent review.")
             sample, reference = st.columns(2)
             with sample:
                 _preparation(selected, "sample", lang)
@@ -645,7 +634,7 @@ def render(lang: str) -> None:
             st.info("먼저 시험항목을 선택하세요." if lang == "ko" else "Select a test first.")
     with tabs[3]:
         _limit(lang)
-        _section("02", "Export the review record", "검토 기록 내보내기", lang,
+        _section("Export the review record", "검토 기록 내보내기", lang,
                  "Exports retain inputs, equations, source gaps and review states.", "입력값, 수식, 근거 누락과 검토 상태를 함께 내보냅니다.")
         report = report_markdown(s, lang)
         with st.container(horizontal=True):
