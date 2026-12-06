@@ -8,7 +8,7 @@ VCC connects reference concentrations with actual sample preparation values and 
 
 ## Start with the review you need
 
-- **성분별 기준·시험방법 / Standards and methods by ingredient** — search on the landing page for a country or region overview by test. Open **기시법 검토 / Review methods and criteria** to read source details, compare up to two references, or load an optional [Drugs@FDA data file](https://www.fda.gov/drugs/drug-approvals-and-databases/drugsfda-data-files) for additional US product identities.
+- **성분별 기준·시험방법 / Standards and methods by ingredient** — search by ingredient or product to see all documented tests by country or region, with each source's method and criterion coverage. Product searches can show related drug-substance references under a separate scope. Open **기시법 검토 / Review methods and criteria** to compare up to two references or load an optional [Drugs@FDA data file](https://www.fda.gov/drugs/drug-approvals-and-databases/drugsfda-data-files) for additional US product identities.
 - **문서 추출 / Document extraction** — extract text from PDF, DOCX, XLSX or TXT and download TXT or JSON. The extraction stays separate from CTD intake. Image-only PDFs require a copy with searchable OCR text.
 - **문서 검토 / Document review** — received documents, source excerpts, confirmed values, CTD evidence, P.5.6 rationale, and DMF linkage.
 - **계산·밸리데이션 / Calculation and validation** — preparation values, reference concentrations, editable rules and limits, Q14, Q3D, and related-substance PDE/TDI checks.

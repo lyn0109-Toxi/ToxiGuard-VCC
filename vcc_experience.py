@@ -11,8 +11,8 @@ COPY = {
     "ko": {
         "title": "CMC 검토를 한눈에",
         "description": "DMF·CTD 문서와 시험 결과를 검토하고, 보완할 항목을 메모로 정리하세요.",
-        "reference_label": "성분명",
-        "reference_example": "예: 텔미사르탄",
+        "reference_label": "성분명 또는 제품명",
+        "reference_example": "예: 텔미사르탄, 트윈스타 40/5",
         "reference_action": "기시법·기준 비교",
         "extract": "문서 추출",
         "flow": ("자료 입력", "근거 검토", "검토 메모"),
@@ -37,8 +37,8 @@ COPY = {
     "en": {
         "title": "CMC review at a glance",
         "description": "Review DMF / CTD documents and test results, then capture follow-up in a memo.",
-        "reference_label": "Active ingredient",
-        "reference_example": "e.g. telmisartan",
+        "reference_label": "Active ingredient or product name",
+        "reference_example": "e.g. telmisartan, Twynsta 40/5",
         "reference_action": "Compare methods and criteria",
         "extract": "Document extraction",
         "flow": ("Add inputs", "Review evidence", "Build a memo"),

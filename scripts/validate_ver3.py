@@ -163,11 +163,17 @@ def assert_public_reference_search() -> None:
     texts = collect_visible_text(page)
     assert all(country in texts for country in ("대한민국", "미국", "유럽연합"))
     assert "트윈스타" in texts
+    assert page.selectbox(key="reference_country_test").value == "__all__"
     overview_cards = [element.value for element in page.get("html")]
     korean_api = next(card for card in overview_cards if "텔미사르탄 원료 · 대한민국약전" in card)
     us_api = next(card for card in overview_cards if "텔미사르탄 원료 · USP–NF" in card)
     assert "98.0–101.0%" in korean_api and "98.0–102.0%" not in korean_api
     assert "98.0–102.0%" in us_api and "98.0–101.0%" not in us_api
+    assert all(field in korean_api for field in ("비수 전위차적정", "IR 표준품 비교", "LC–UV", "105 °C", "≤1.5%"))
+    assert "방법 요약·기준 수록" in korean_api and "기준만 수록" in us_api
+    assert "공개 자료에서 미확인" in us_api
+    assert 'href="https://www.mfds.go.kr/' in korean_api
+    assert 'href="https://doi.usp.org/USPNF/USPNF_M80812_05_01.html"' in us_api
     assert not page.file_uploader and not page.multiselect
     page.selectbox(key="reference_country_test").set_value("Dissolution").run(timeout=30)
     assert_current_page(page, "reference")
@@ -237,6 +243,36 @@ def assert_public_reference_search() -> None:
     assert result["name"] == "reference.txt" and result["result"]["status"] == "ok"
     assert any("Test Compound" in unit["text"] for unit in result["result"]["units"])
     assert page.session_state["customer_document_intake"] == receipt
+
+
+def assert_product_reference_scope() -> None:
+    page = AppTest.from_file(str(APP))
+    page.query_params["lang"] = "ko"
+    page.run(timeout=30)
+    page.text_input(key="landing_reference_query").set_value("텔미사르탄")
+    next(button for button in page.button if button.label == "기시법·기준 비교").click().run(timeout=30)
+    assert_current_page(page, "reference")
+    page.selectbox(key="reference_country_test").set_value("Dissolution").run(timeout=30)
+    page.text_input(key="reference_query_input").set_value("트윈스타 40/5")
+    page.button(key="reference_search").click().run(timeout=30)
+    assert_current_page(page, "reference")
+    assert page.selectbox(key="reference_country_test").value == "__all__"
+    assert "관련 원료 근거" in collect_visible_text(page)
+
+    cards = [element.value for element in page.get("html") if "ref-overview" in element.value]
+    products = [card for card in cards if re.search(r"<h4>트윈스타", card)]
+    assert products and all("98.0–101.0%" not in card and "98.0–102.0%" not in card for card in products)
+    korean_product = next(card for card in products if "트윈스타정 · 40 mg / 5 mg" in card)
+    assert "미확인" in korean_product and 'href="https://' in korean_product
+    assert any("EQ 5MG BASE;40MG" in card for card in products)
+    assert all("80MG" not in card and "EQ 10MG BASE" not in card for card in products)
+    korean_api = next(card for card in cards if "텔미사르탄 원료 · 대한민국약전" in card)
+    assert "98.0–101.0%" in korean_api and 'href="https://www.mfds.go.kr/' in korean_api
+
+    page.button(key="reference_open_kr-telmisartan-api").click().run(timeout=30)
+    assert_current_page(page, "reference_review")
+    assert page.multiselect(key="reference_comparison").value == ["kr-telmisartan-api"]
+    assert "비수 전위차적정" in collect_visible_text(page)
 
 
 def assert_navigation_and_session_persistence(page: AppTest) -> None:
@@ -551,6 +587,7 @@ def main() -> None:
     assert_localization_schema_and_extension_idempotency()
     test = assert_landing_and_entry()
     assert_public_reference_search()
+    assert_product_reference_scope()
     assert_navigation_and_session_persistence(test)
     assert_calculation_inputs_survive_navigation()
     assert_edited_validation_criteria_and_q14_survive_navigation()

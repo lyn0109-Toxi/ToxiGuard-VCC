@@ -8,10 +8,13 @@ from urllib.parse import urlsplit
 import streamlit as st
 
 from fda_product_import import MAX_UPLOAD_BYTES, parse_fda_products
-from fda_reference_catalog import STARTER_CATALOG, MethodReference, ProductReference, ReferenceSource, search_references
+from fda_reference_catalog import (
+    STARTER_CATALOG, MethodReference, ProductReference, ReferenceSource, related_ingredient_references, search_references,
+)
 
 
 RESULT_LIMIT = 30
+ALL_TESTS = "__all__"
 FDA_DATA_URL = "https://www.fda.gov/drugs/drug-approvals-and-databases/drugsfda-data-files"
 FDA_SEARCH_URL = "https://www.accessdata.fda.gov/scripts/cder/daf/"
 FDA_DISSOLUTION_URL = "https://www.accessdata.fda.gov/scripts/cder/dissolution/"
@@ -37,6 +40,10 @@ STYLE = """
 .ref-overview dt { font-size: .78rem; color: #416771; font-weight: 750; }
 .ref-overview dd { margin: 2px 0 0; }
 .ref-overview .ref-unknown { color: #735320; }
+.ref-overview .ref-test-row { margin-top: 10px; padding-top: 10px; border-top: 1px solid #d5e4e3; }
+.ref-test-row .ref-test-label { display: inline-block; margin-right: 7px; font-size: .88rem; font-weight: 750; }
+.ref-coverage { display: inline-block; border-radius: 6px; padding: 2px 6px; color: #375764;
+  background: #edf3f5; font-size: .76rem; }
 .ref-grid { display: grid; grid-template-columns: repeat(var(--ref-count), minmax(0, 1fr)); gap: 12px; }
 .ref-card {
   background: #fff; border: 1px solid #d5e4e3; border-top: 3px solid #267a73;
@@ -117,10 +124,25 @@ def _identity_html(record: ProductReference, lang: str) -> str:
     )
 
 
+def _coverage_html(reference: MethodReference | None, lang: str) -> str:
+    ko = lang == "ko"
+    if reference is None:
+        text = "시험 근거 미확인" if ko else "Test evidence unconfirmed"
+    elif reference.method is not None and reference.criterion is not None:
+        text = "방법 요약·기준 수록" if ko else "Method summary and criterion included"
+    elif reference.method is not None:
+        text = "방법 요약만 수록" if ko else "Method summary only"
+    elif reference.criterion is not None:
+        text = "기준만 수록" if ko else "Criterion only"
+    else:
+        text = "시험 항목만 수록" if ko else "Test mentioned only"
+    return f'<span class="ref-coverage">{text}</span>'
+
+
 def _method_html(references: list[MethodReference], record: ProductReference, lang: str) -> str:
     ko = lang == "ko"
     unknown = "이 출처에서 미확인" if ko else "Unconfirmed in this source"
-    fields = ("시험법", "허용기준") if ko else ("Test method", "Acceptance criterion")
+    fields = ("시험방법 요약", "허용기준") if ko else ("Test method summary", "Acceptance criterion")
     states = references or [None]
     methods = []
     for reference in states:
@@ -133,7 +155,7 @@ def _method_html(references: list[MethodReference], record: ProductReference, la
             else f'<dt>{field}</dt><dd class="ref-unknown">{escape(unknown)}</dd>'
             for field, value in zip(fields, (method, criteria))
         )
-        methods.append(f'<div class="ref-method">{scope}<dl>{values}</dl>{source}</div>')
+        methods.append(f'<div class="ref-method">{_coverage_html(reference, lang)} {scope}<dl>{values}</dl>{source}</div>')
     return (
         '<article class="ref-card">'
         f'<span class="ref-item">{escape(_title(record, lang))} · {escape(_scope(record, lang))}</span>'
@@ -189,28 +211,61 @@ def _overview_entry(
     go_to_page: Callable[[str], None],
 ) -> None:
     ko = lang == "ko"
-    fields = ("시험방법", "허용기준") if ko else ("Test method", "Acceptance criterion")
+    fields = ("시험방법 요약", "허용기준") if ko else ("Test method summary", "Acceptance criterion")
     unknown = "공개 자료에서 미확인" if ko else "Unconfirmed in public sources"
     with st.container(border=True):
         contents, action = st.columns([4, 1], vertical_alignment="center")
         rows = []
-        for method in methods:
-            values = "".join(
+        ordered = sorted(methods, key=lambda item: item.method is None or item.criterion is None)
+        for method in ordered or [None]:
+            values = (method.method, method.criterion) if method else (None, None)
+            fields_html = "".join(
                 f"<div><dt>{field}</dt><dd>{escape(value.text(lang))}</dd></div>" if value is not None
                 else f'<div><dt>{field}</dt><dd class="ref-unknown">{unknown}</dd></div>'
-                for field, value in zip(fields, (method.method, method.criterion))
+                for field, value in zip(fields, values)
             )
-            rows.append(f'<span class="ref-scope">{escape(method.scope.text(lang))}</span><dl>{values}</dl>')
-        details = "".join(rows) if rows else f'<div class="ref-unknown">{unknown}</div>'
+            title = f'<strong class="ref-test-label">{escape(method.test.text(lang))}</strong>' if method else ""
+            scope = f' <span class="ref-scope">{escape(method.scope.text(lang))}</span>' if method else ""
+            source = _source_html(method.source if method else record.identity_source, lang)
+            rows.append(
+                f'<div class="ref-test-row">{title}{_coverage_html(method, lang)}{scope}<dl>{fields_html}</dl>{source}</div>'
+            )
         contents.html(
             '<article class="ref-overview">'
             f'<span class="ref-kicker">{escape(_kind(record, lang))}</span><h4>{escape(_title(record, lang))}</h4>'
-            f'{details}</article>'
+            f'{"".join(rows)}</article>'
         )
         action.button(
             "기시법 검토" if ko else "Review methods", icon=":material/arrow_forward:",
             key=f"reference_open_{record.key}", width="stretch", on_click=_open_review, args=(go_to_page, record.key),
         )
+
+
+def _render_region_list(
+    regions: dict[str, list[ProductReference]], selected_test: str, lang: str, go_to_page: Callable[[str], None],
+) -> None:
+    ko = lang == "ko"
+    for jurisdiction in sorted(regions, key=("KR", "US", "EU").index):
+        st.subheader(_region(jurisdiction, lang))
+        covered = []
+        remaining = []
+        for record in regions[jurisdiction]:
+            methods = [method for method in record.methods if selected_test in {ALL_TESTS, method.test.en}]
+            if methods:
+                covered.append((record, methods))
+            else:
+                remaining.append(record)
+        for record, methods in covered:
+            _overview_entry(record, methods, lang, go_to_page)
+        if not covered and remaining:
+            _overview_entry(remaining[0], [], lang, go_to_page)
+            remaining = remaining[1:]
+        if remaining:
+            label = (f"시험 근거 미확인 자료 ({len(remaining)})" if ko
+                     else f"References without confirmed test evidence ({len(remaining)})")
+            with st.expander(label):
+                for record in remaining:
+                    _overview_entry(record, [], lang, go_to_page)
 
 
 def _render_country_overview(
@@ -222,53 +277,49 @@ def _render_country_overview(
         return
     matches = search_references(query, catalog)
     if not matches:
-        st.info("검색 결과가 없습니다. 성분 영문명이나 제품명으로도 검색해 보세요."
-                if ko else "No matches. Try the ingredient in English or search by product name.")
+        st.info("현재 공개 자료 모음에 일치하는 자료가 없습니다. 성분 영문명이나 제품명으로도 검색해 보세요."
+                if ko else "No matches in the current public reference collection. Try the ingredient in English or search by product name.")
         return
+    related = related_ingredient_references(query, matches, catalog)
     regions = defaultdict(list)
     # Preserve at least one listing for every represented country or region
     # when a large imported US catalog matches the same query.
-    for record in matches:
+    for record in sorted(matches, key=lambda record: not record.methods):
         if len(regions[record.jurisdiction]) < RESULT_LIMIT:
             regions[record.jurisdiction].append(record)
-    tests = {method.test.en: method.test.text(lang)
-             for records in regions.values() for record in records for method in record.methods}
-    selected_test = None
-    if tests:
-        options = sorted(tests, key=lambda test: test != "Assay")
-        previous = st.session_state.get("reference_overview_test")
+    labels = {ALL_TESTS: "전체 시험" if ko else "All tests"}
+    visible_matches = [record for country_records in regions.values() for record in country_records]
+    records = (*visible_matches, *related)
+    labels.update((method.test.en, method.test.text(lang)) for record in records for method in record.methods)
+    if st.session_state.get("reference_overview_filter_query") != query:
+        st.session_state.reference_overview_test = ALL_TESTS
+        st.session_state.reference_country_test = ALL_TESTS
+        st.session_state.reference_overview_filter_query = query
+    selected_test = ALL_TESTS
+    if len(labels) > 1:
+        options = list(labels)
+        previous = st.session_state.get("reference_overview_test", ALL_TESTS)
         selected_test = st.selectbox(
             "시험 항목" if ko else "Test", options,
             index=options.index(previous) if previous in options else 0,
-            format_func=tests.__getitem__, key="reference_country_test",
+            format_func=labels.__getitem__, key="reference_country_test",
         )
-        st.session_state.reference_overview_test = selected_test
+    st.session_state.reference_overview_test = selected_test
     if sum(len(records) for records in regions.values()) < len(matches):
         st.caption("국가·지역별 상위 30건을 표시합니다. 성분명과 함께 함량이나 제형을 입력해 범위를 좁힐 수 있습니다."
                    if ko else "Showing up to 30 entries per country or region. Add strength or dosage form to narrow the results.")
     with st.container(key="reference_overview"):
-        for jurisdiction in sorted(regions, key=("KR", "US", "EU").index):
-            records = regions[jurisdiction]
-            st.subheader(_region(jurisdiction, lang))
-            covered = []
-            remaining = []
-            for record in records:
-                methods = [method for method in record.methods if method.test.en == selected_test]
-                if methods:
-                    covered.append((record, methods))
-                else:
-                    remaining.append(record)
-            for record, methods in covered:
-                _overview_entry(record, methods, lang, go_to_page)
-            if not covered and remaining:
-                _overview_entry(remaining[0], [], lang, go_to_page)
-                remaining = remaining[1:]
-            if remaining:
-                label = (f"이 시험의 공개 근거 미확인 ({len(remaining)})" if ko
-                         else f"Public evidence unconfirmed for this test ({len(remaining)})")
-                with st.expander(label):
-                    for record in remaining:
-                        _overview_entry(record, [], lang, go_to_page)
+        _render_region_list(regions, selected_test, lang, go_to_page)
+    if related:
+        with st.container(key="reference_related_ingredients"):
+            st.divider()
+            st.header("관련 원료 근거" if ko else "Related drug substance references")
+            st.caption("아래 시험방법과 기준의 적용 범위는 원료입니다. 완제의 출하·유효기간 규격은 해당 품목 원문에서 확인하세요."
+                       if ko else "These references apply to the drug substance. Confirm finished product release and shelf-life criteria in the product's approved source.")
+            raw_regions = defaultdict(list)
+            for record in related:
+                raw_regions[record.jurisdiction].append(record)
+            _render_region_list(raw_regions, selected_test, lang, go_to_page)
 
 
 def _remember_comparison() -> None:
@@ -283,9 +334,11 @@ def _render_review_results(catalog: tuple[ProductReference, ...], lang: str) -> 
         return
 
     matches = search_references(query, catalog)
+    related = related_ingredient_references(query, matches, catalog)
     shown = matches[:RESULT_LIMIT]
     choices = st.session_state.get("reference_choices", [])
-    shown_by_key = {record.key: record for record in shown}
+    shown_by_key = {record.key: record for record in (*shown, *related)}
+    related_keys = {record.key for record in related}
     if st.session_state.get("reference_last_review_query") != query:
         if not st.session_state.get("reference_kept_selection", False):
             choices = [record.key for record in shown[:2]]
@@ -311,11 +364,16 @@ def _render_review_results(catalog: tuple[ProductReference, ...], lang: str) -> 
 
     if not shown_by_key:
         return
+    def option_label(key: str) -> str:
+        record = shown_by_key[key]
+        context = ("원료 참고 · " if ko else "Drug substance reference · ") if key in related_keys else ""
+        return f"{context}{_title(record, lang)} · {_scope(record, lang)}"
+
     st.session_state.reference_comparison = choices
     selected = st.multiselect(
         "비교할 자료 (최대 2개)" if ko else "References to compare (up to 2)",
         options=list(shown_by_key),
-        format_func=lambda key: f"{_title(shown_by_key[key], lang)} · {_scope(shown_by_key[key], lang)}",
+        format_func=option_label,
         key="reference_comparison",
         max_selections=2,
         on_change=_remember_comparison,
@@ -367,8 +425,9 @@ def _render_search(prefix: str, lang: str) -> None:
         _set_query(prefix, query)
     with st.container(key=f"{prefix}_search_controls"), st.form(f"{prefix}_search_form", border=False):
         field, submit = st.columns([4, 1])
-        field.text_input("성분명" if ko else "Active ingredient",
-                         placeholder="예: 텔미사르탄" if ko else "e.g. telmisartan", max_chars=150, key=widget)
+        field.text_input("성분명 또는 제품명" if ko else "Active ingredient or product name",
+                         placeholder="예: 텔미사르탄, 트윈스타 40/5" if ko else "e.g. telmisartan, Twynsta 40/5",
+                         max_chars=150, key=widget)
         submit.form_submit_button(
             "검색" if ko else "Search", type="primary", width="stretch", icon=":material/search:",
             key=f"{prefix}_search", on_click=_submit_query, args=(prefix,),
@@ -419,6 +478,7 @@ def render(
     else:
         with st.container(key="reference_heading"):
             st.title("성분별 기준·시험방법" if ko else "Standards and methods by ingredient")
-            st.caption("국가·지역별 공개 근거" if ko else "Public references by country or region")
+            st.caption("국가·지역별 공개 근거 · 시험방법은 요약으로 표시" if ko
+                       else "Public references by country or region, with method summaries")
         _render_search("reference", lang)
         _render_country_overview((*STARTER_CATALOG, *st.session_state.get("reference_imported", ())), lang, go_to_page)

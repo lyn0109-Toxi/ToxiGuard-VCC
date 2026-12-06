@@ -58,6 +58,7 @@ class ProductReference:
 # identity citations in data/telmisartan_case.json. Each market stays distinct.
 TELMISARTAN = Localized("텔미사르탄", "Telmisartan")
 AMLODIPINE = Localized("암로디핀", "Amlodipine")
+AMLODIPINE_BESYLATE = Localized("암로디핀베실산염", "Amlodipine besylate")
 INDAPAMIDE = Localized("인다파미드", "Indapamide")
 DRUG_SUBSTANCE = Localized("원료의약품", "Drug substance")
 TABLET = Localized("정제", "Tablet")
@@ -68,7 +69,7 @@ DISSOLUTION = Localized("용출", "Dissolution")
 
 KP = ReferenceSource(
     Localized("대한민국약전 텔미사르탄 각조", "Korean Pharmacopoeia Telmisartan monograph"),
-    "https://www.mfds.go.kr/brd/m_211/view.do?seq=14975",
+    "https://www.mfds.go.kr/brd/m_211/down.do?brd_id=data0005&data_tp=A&file_seq=7&seq=14975#page=1167",
     "MFDS 2026-44",
     Localized("별표 3, 인쇄면 1166–1167쪽", "Annex 3, printed pp. 1166–1167"),
     "2026-06-29",
@@ -93,16 +94,9 @@ EU_TWYNSTA = ReferenceSource(
     Localized("§2.2, 8쪽", "§2.2, p. 8"),
     "2010",
 )
-US_TWYNSTA = ReferenceSource(
-    Localized("FDA 트윈스타 과거 처방정보", "FDA historical Twynsta label"),
-    "https://www.accessdata.fda.gov/drugsatfda_docs/label/2011/022401s010lbl.pdf",
-    "NDA 022401/S-010",
-    version="2011",
-)
-US_MICARDIS = ReferenceSource(
-    Localized("DailyMed 미카르디스 처방정보", "DailyMed Micardis prescribing information"),
-    "https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=cfb9309f-e0df-4a55-9542-0e869fce05fb",
-    version="2022-12",
+FDA_PRODUCT_ARCHIVE = (
+    "https://github.com/FDA/openfda/blob/00d287604ab53a84a75bb0840f04b1d0c189052a/"
+    "openfda/drugsfda/tests/drugsatfda.zip"
 )
 US_WIDAPLIK = ReferenceSource(
     Localized("FDA 위다플릭 최초 처방정보", "FDA initial Widaplik label"),
@@ -151,6 +145,32 @@ EU_TESTS = (
 )
 
 
+def _archived_us_tablets(
+    key: str, name: Localized, ingredients: tuple[Localized, ...], aliases: tuple[str, ...],
+    application: str, strengths: tuple[tuple[str, str], ...],
+) -> tuple[ProductReference, ...]:
+    # Products.txt supplies historical product identity and exact strength text.
+    identifier = f"NDA {application}"
+    return tuple(
+        ProductReference(
+            key if product_number == "001" else f"{key}-{product_number}", name, ingredients, strength, TABLET, "US", "product",
+            (*aliases, f"NDA{application}", application, f"{application}-{product_number}"), identifier,
+            ReferenceSource(
+                Localized("FDA 공개 품목 데이터 보관본", "Archived FDA product data"),
+                FDA_PRODUCT_ARCHIVE, identifier,
+                Localized(f"Products.txt · 품목 {product_number}", f"Products.txt · product {product_number}"),
+                "2020-10-12 GitHub",
+            ),
+            applicability=Localized(
+                "과거 FDA 품목 데이터의 제품 식별 정보입니다. 현행 품목별 시험법·기준은 승인 원문에서 확인해야 합니다.",
+                "Historical FDA product identification. Confirm the current product method and criterion in the approved source.",
+            ),
+            product_number=product_number, route=ORAL,
+        )
+        for product_number, strength in strengths
+    )
+
+
 STARTER_CATALOG = (
     ProductReference(
         "kr-telmisartan-api", Localized("텔미사르탄 원료 · 대한민국약전", "Telmisartan drug substance · Korean Pharmacopoeia"),
@@ -185,19 +205,15 @@ STARTER_CATALOG = (
                   "Test types reported in the EU public assessment. Verify the applicable strength and current acceptance criteria in the product's approved documentation."),
         route=ORAL,
     ),
-    ProductReference(
-        "us-twynsta-022401", Localized("트윈스타", "Twynsta"), (TELMISARTAN, AMLODIPINE), "", TABLET, "US", "product",
-        ("트윈스타정", "트윈스타 정", "NDA022401"), "NDA 022401", US_TWYNSTA,
-        applicability=Localized("과거 FDA 라벨로 미국 품목을 식별했습니다. 현행 처방정보·시판 상태 및 품목별 시험규격은 별도 확인이 필요합니다.",
-                                "Historical FDA label used for US product identification. Current labeling, marketing status and product-specific specifications require separate confirmation."),
-        route=ORAL,
+    *_archived_us_tablets(
+        "us-twynsta-022401", Localized("트윈스타", "Twynsta"), (AMLODIPINE_BESYLATE, TELMISARTAN),
+        ("트윈스타정", "트윈스타 정"), "022401",
+        (("001", "EQ 5MG BASE;40MG"), ("002", "EQ 10MG BASE;40MG"),
+         ("003", "EQ 5MG BASE;80MG"), ("004", "EQ 10MG BASE;80MG")),
     ),
-    ProductReference(
-        "us-micardis", Localized("미카르디스", "Micardis"), (TELMISARTAN,), "", TABLET, "US", "product",
-        ("미카르디스정", "미카르디스 정"), "", US_MICARDIS,
-        applicability=Localized("미국 처방정보로 성분과 품목을 식별했습니다. 공개 라벨에서 품목별 시험규격을 확인하지 않았습니다.",
-                                "US prescribing information identifies the ingredient and product. Product-specific analytical specifications were not established from the public label."),
-        route=ORAL,
+    *_archived_us_tablets(
+        "us-micardis", Localized("미카르디스", "Micardis"), (TELMISARTAN,),
+        ("미카르디스정", "미카르디스 정"), "020850", (("001", "40MG"), ("002", "80MG"), ("003", "20MG")),
     ),
     ProductReference(
         "us-widaplik-219423", Localized("위다플릭", "Widaplik"), (TELMISARTAN, AMLODIPINE, INDAPAMIDE),
@@ -300,3 +316,31 @@ def search_references(
         exact_ingredient = any(normalized_query == _normalized(value) for value in ingredients)
         results.append((0 if exact_name else 1 if exact_ingredient else 2, record))
     return tuple(record for _, record in sorted(results, key=lambda result: result[0]))
+
+
+def related_ingredient_references(
+    query: str, matches: tuple[ProductReference, ...], catalog: Iterable[ProductReference],
+) -> tuple[ProductReference, ...]:
+    """Find separate raw-material sources for a matched product name or application."""
+    query_terms = _terms(query)
+    direct_keys = {record.key for record in matches}
+    ingredients = set()
+    for record in matches:
+        if record.kind != "product":
+            continue
+        labels = (*record.aliases, record.name.ko, record.name.en, record.identifier)
+        if any(
+            name_terms and all(any(
+                query_term == term or (len(query_term) > 1 and query_term.isalpha() and term.startswith(query_term))
+                for query_term in query_terms
+            ) for term in name_terms)
+            for name_terms in map(_terms, labels)
+        ):
+            ingredients.update(_normalized(value) for item in record.ingredients for value in (item.ko, item.en))
+    if not ingredients:
+        return ()
+    return tuple(
+        record for record in catalog
+        if record.key not in direct_keys and record.kind == "api"
+        and any(_normalized(value) in ingredients for item in record.ingredients for value in (item.ko, item.en))
+    )
