@@ -2,7 +2,10 @@
 
 from collections import Counter, defaultdict
 from collections.abc import Callable
+from base64 import b64encode
+from functools import lru_cache
 from html import escape
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import streamlit as st
@@ -16,6 +19,14 @@ from fda_reference_catalog import (
 RESULT_LIMIT = 30
 ALL_TESTS = "__all__"
 JURISDICTIONS = ("KR", "US", "EU")
+WORKFLOW_ART = Path(__file__).resolve().parent / "assets" / "workflow"
+COVERAGE = {
+    "both": ("방법 요약·기준 수록", "Method summary and criterion included", "기준·방법", "Both"),
+    "criterion": ("기준만 수록", "Criterion only", "기준", "Criterion"),
+    "method": ("방법 요약만 수록", "Method summary only", "방법", "Method"),
+    "mentioned": ("시험 항목만 수록", "Test mentioned only", "항목만", "Test only"),
+    "unknown": ("시험 근거 미확인", "Test evidence unconfirmed", "미확인", "Unconfirmed"),
+}
 FDA_DATA_URL = "https://www.fda.gov/drugs/drug-approvals-and-databases/drugsfda-data-files"
 FDA_SEARCH_URL = "https://www.accessdata.fda.gov/scripts/cder/daf/"
 FDA_DISSOLUTION_URL = "https://www.accessdata.fda.gov/scripts/cder/dissolution/"
@@ -42,10 +53,31 @@ STYLE = """
 .ref-overview dd { margin: 2px 0 0; }
 .ref-overview dl > div:first-child dd:not(.ref-unknown) { font-weight: 700; }
 .ref-overview .ref-unknown { color: #735320; }
-.ref-overview .ref-test-row { margin-top: 10px; padding-top: 10px; border-top: 1px solid #d5e4e3; }
+.ref-overview .ref-test-row {
+  margin-top: 10px; padding: 10px 12px; border: 1px solid #dbe8e6;
+  border-left: 3px solid #87b4aa; border-radius: 8px; background: #fbfdfc;
+}
+.ref-overview .ref-test-row > dl > div {
+  min-width: 0; padding: 6px 8px; background: #f1f5f6; border-radius: 6px;
+}
+.ref-overview .ref-test-row > dl > div:first-child { background: #e8f5ef; }
 .ref-test-row .ref-test-label { display: inline-block; margin-right: 7px; font-size: .88rem; font-weight: 750; }
 .ref-coverage { display: inline-block; border-radius: 6px; padding: 2px 6px; color: #375764;
   background: #edf3f5; font-size: .76rem; }
+.ref-status-both { --ref-ink: #176154; --ref-tint: #dcf0e9; --ref-mark: #258678; }
+.ref-status-criterion { --ref-ink: #29547e; --ref-tint: #e6f0fc; --ref-mark: #477fb1; }
+.ref-status-method { --ref-ink: #584579; --ref-tint: #f1ebfa; --ref-mark: #8769ac; }
+.ref-status-mentioned { --ref-ink: #705322; --ref-tint: #f8efdd; --ref-mark: #a77c37; }
+.ref-status-unknown { --ref-ink: #526469; --ref-tint: #eff3f3; --ref-mark: #798d92; }
+.ref-coverage, .ref-matrix-status { color: var(--ref-ink); background: var(--ref-tint); }
+.ref-coverage::before, .ref-matrix-status::before {
+  content: ""; display: inline-block; width: .49em; height: .49em; margin-right: .36em;
+  vertical-align: .13em; border-radius: 50%; background: var(--ref-mark);
+}
+.ref-status-criterion::before { border-radius: 1px; }
+.ref-status-method::before { border-radius: 1px; transform: rotate(45deg); }
+.ref-status-mentioned::before { background: transparent; border: 1px solid var(--ref-mark); }
+.ref-status-unknown::before { height: 1px; vertical-align: .25em; }
 .ref-grid { display: grid; grid-template-columns: repeat(var(--ref-count), minmax(0, 1fr)); gap: 12px; }
 .ref-card {
   background: #fff; border: 1px solid #d5e4e3; border-top: 3px solid #267a73;
@@ -70,7 +102,9 @@ STYLE = """
   background: #f0f8f5; border: 1px solid #c9e4dc; border-radius: 14px;
   color: #183642; padding: clamp(12px, 2.4vw, 20px); overflow-wrap: anywhere;
 }
-.ref-criteria-summary h2 { margin: 0; padding: 0; font-size: 1.22rem; }
+.ref-section-title { display: flex; gap: 9px; align-items: center; }
+.ref-section-title img { width: 34px; height: 34px; flex: 0 0 auto; }
+.ref-section-title h2 { margin: 0; padding: 0; font-size: 1.22rem; }
 .ref-criteria-note { color: #3e6067; font-size: .85rem; margin: 4px 0 14px; }
 .ref-criteria-group + .ref-criteria-group { margin-top: 12px; }
 .ref-criteria-summary h3 { color: #315d65; margin: 0 0 6px; padding: 0; font-size: .88rem; }
@@ -84,11 +118,45 @@ STYLE = """
 .ref-criteria-applies { margin-top: 5px; }
 .ref-criteria-entry .ref-source { margin-top: 1px; }
 .ref-criteria-missing { margin: 6px 0 0; color: #526469; font-size: .84rem; }
+.ref-test-matrix {
+  padding: clamp(12px, 2.4vw, 20px); background: #fff; color: #183642;
+  border: 1px solid #d5e4e3; border-radius: 14px; overflow-wrap: anywhere;
+}
+.ref-test-matrix .ref-criteria-note { margin-bottom: 8px; }
+[data-testid="stHtml"] .ref-test-matrix table {
+  width: 100%; table-layout: fixed; border-collapse: collapse; border: 0; margin: 0 0 12px;
+}
+.ref-test-matrix caption { text-align: left; padding: 2px 0 5px; color: #315d65; font-weight: 750; }
+[data-testid="stHtml"] .ref-test-matrix :is(th, td) {
+  border: 0; border-bottom: 1px solid #e2eceb; text-align: left; padding: 6px;
+  font-size: .85rem; line-height: 1.45;
+}
+.ref-test-matrix thead { background: #eef5f4; }
+.ref-test-matrix thead th:first-child { width: 28%; }
+.ref-test-matrix tbody tr:nth-child(even) { background: #f8fbfa; }
+.ref-matrix-status { display: inline-block; padding: 2px 5px; border-radius: 5px; font-size: .76rem; }
+.ref-matrix-status + .ref-matrix-status { margin: 3px 0 0 3px; }
+@media (prefers-reduced-motion: no-preference) {
+  .ref-criteria-summary, .ref-test-matrix, .ref-overview { animation: ref-result-in 280ms ease-out both; }
+  .ref-test-matrix tbody tr { animation: ref-result-in 250ms ease-out both; }
+  .ref-test-matrix tbody tr:nth-child(2) { animation-delay: 35ms; }
+  .ref-test-matrix tbody tr:nth-child(3) { animation-delay: 70ms; }
+  .ref-test-matrix tbody tr:nth-child(n+4) { animation-delay: 100ms; }
+}
+@keyframes ref-result-in {
+  from { opacity: .72; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
 @media (max-width: 620px) {
   :is(.st-key-reference_search_controls, .st-key-reference_review_search_controls) [data-testid="stHorizontalBlock"] {
     grid-template-columns: 1fr;
   }
   .ref-grid { grid-template-columns: 1fr; gap: 8px; }
+  [data-testid="stHtml"] .ref-test-matrix :is(th, td) { padding: 4px 3px; font-size: .75rem; }
+  .ref-matrix-status { padding: 2px 3px; font-size: .7rem; }
+}
+@media (max-width: 420px) {
+  [data-testid="stHtml"] .ref-overview dl { grid-template-columns: 1fr; gap: 5px; }
 }
 .st-key-reference_overview [data-testid="stVerticalBlockBorderWrapper"] { border-color: #d5e4e3; }
 </style>
@@ -128,6 +196,15 @@ def _source_html(source: ReferenceSource, lang: str, *, compact: bool = False) -
 
 def _methods_for_test(record: ProductReference, test: str) -> list[MethodReference]:
     return [method for method in record.methods if test == ALL_TESTS or method.test.en == test]
+
+
+@lru_cache(maxsize=2)
+def _heading_art(name: str) -> str:
+    asset = WORKFLOW_ART / f"{name}.png"
+    if not asset.is_file():
+        return ""
+    data = b64encode(asset.read_bytes()).decode("ascii")
+    return f'<img src="data:image/png;base64,{data}" alt="" width="34" height="34">'
 
 
 def _criteria_record_html(record: ProductReference, selected_test: str, lang: str) -> str:
@@ -186,7 +263,60 @@ def _render_criteria_summary(
         )
     st.html(
         f'<section class="ref-criteria-summary" aria-labelledby="{title_id}">'
-        f'<h2 id="{title_id}">{heading}</h2><p class="ref-criteria-note">{note}</p>{"".join(groups)}</section>'
+        f'<div class="ref-section-title">{_heading_art("validation")}<h2 id="{title_id}">{heading}</h2></div>'
+        f'<p class="ref-criteria-note">{note}</p>{"".join(groups)}</section>'
+    )
+
+
+def _render_test_matrix(
+    records: list[ProductReference], selected_test: str, lang: str, *, related: bool = False,
+) -> None:
+    ko = lang == "ko"
+    tests_by_kind: dict[str, dict[str, str]] = defaultdict(dict)
+    states: dict[tuple[str, str, str], set[str]] = defaultdict(set)
+    for record in records:
+        for reference in _methods_for_test(record, selected_test):
+            test = reference.test.en
+            tests_by_kind[record.kind][test] = reference.test.text(lang)
+            states[record.kind, test, record.jurisdiction].add(_coverage_state(reference))
+    if not tests_by_kind:
+        return
+
+    columns = ("한국", "미국", "EU") if ko else ("Korea", "US", "EU")
+    regions = "".join(
+        f'<th scope="col" data-region="{region}" aria-label="{_region(region, lang)}">{label}</th>'
+        for region, label in zip(JURISDICTIONS, columns)
+    )
+    test_label = "시험 항목" if ko else "Test"
+    tables = []
+    for kind in ("api", "product"):
+        tests = tests_by_kind.get(kind)
+        if not tests:
+            continue
+        rows = []
+        for test, label in tests.items():
+            cells = []
+            for region in JURISDICTIONS:
+                cell_states = states.get((kind, test, region), {"unknown"})
+                markers = "".join(_coverage_badge(state, lang, compact=True) for state in COVERAGE if state in cell_states)
+                cells.append(f"<td>{markers}</td>")
+            rows.append(f'<tr><th scope="row">{escape(label)}</th>{"".join(cells)}</tr>')
+        tables.append(
+            f'<table data-kind="{kind}"><caption>{escape(_kind_label(kind, lang))}</caption>'
+            f'<thead><tr><th scope="col">{test_label}</th>{regions}</tr></thead><tbody>{"".join(rows)}</tbody></table>'
+        )
+    if related:
+        heading = "관련 원료 시험 항목 비교" if ko else "Related drug substance tests"
+        title_id = "reference-related-test-matrix"
+    else:
+        heading = "시험 항목 비교" if ko else "Test coverage by country or region"
+        title_id = "reference-test-matrix"
+    note = ("공개 자료에 수록된 기준·시험방법을 표시합니다. 세부 내용과 출처는 아래에서 확인할 수 있습니다." if ko
+            else "See which criteria or methods the public sources include. Details and sources are below.")
+    st.html(
+        f'<section class="ref-test-matrix" aria-labelledby="{title_id}">'
+        f'<div class="ref-section-title">{_heading_art("method")}<h2 id="{title_id}">{heading}</h2></div>'
+        f'<p class="ref-criteria-note">{note}</p>{"".join(tables)}</section>'
     )
 
 
@@ -210,19 +340,21 @@ def _identity_html(record: ProductReference, lang: str) -> str:
     )
 
 
-def _coverage_html(reference: MethodReference | None, lang: str) -> str:
-    ko = lang == "ko"
+def _coverage_state(reference: MethodReference | None) -> str:
     if reference is None:
-        text = "시험 근거 미확인" if ko else "Test evidence unconfirmed"
-    elif reference.method is not None and reference.criterion is not None:
-        text = "방법 요약·기준 수록" if ko else "Method summary and criterion included"
-    elif reference.method is not None:
-        text = "방법 요약만 수록" if ko else "Method summary only"
-    elif reference.criterion is not None:
-        text = "기준만 수록" if ko else "Criterion only"
-    else:
-        text = "시험 항목만 수록" if ko else "Test mentioned only"
-    return f'<span class="ref-coverage">{text}</span>'
+        return "unknown"
+    if reference.method is not None:
+        return "both" if reference.criterion is not None else "method"
+    return "criterion" if reference.criterion is not None else "mentioned"
+
+
+def _coverage_badge(state: str, lang: str, *, compact: bool = False) -> str:
+    index = 0 if lang == "ko" else 1
+    label = COVERAGE[state][index]
+    if compact:
+        text = COVERAGE[state][index + 2]
+        return f'<span class="ref-matrix-status ref-status-{state}" title="{label}">{text}</span>'
+    return f'<span class="ref-coverage ref-status-{state}">{label}</span>'
 
 
 def _method_html(references: list[MethodReference], record: ProductReference, lang: str) -> str:
@@ -241,7 +373,8 @@ def _method_html(references: list[MethodReference], record: ProductReference, la
             else f'<dt>{field}</dt><dd class="ref-unknown">{escape(unknown)}</dd>'
             for field, value in zip(fields, (criteria, method))
         )
-        methods.append(f'<div class="ref-method">{_coverage_html(reference, lang)} {scope}<dl>{values}</dl>{source}</div>')
+        badge = _coverage_badge(_coverage_state(reference), lang)
+        methods.append(f'<div class="ref-method">{badge} {scope}<dl>{values}</dl>{source}</div>')
     return (
         '<article class="ref-card">'
         f'<span class="ref-item">{escape(_title(record, lang))} · {escape(_scope(record, lang))}</span>'
@@ -252,6 +385,7 @@ def _method_html(references: list[MethodReference], record: ProductReference, la
 def _render_comparison(records: list[ProductReference], lang: str) -> None:
     ko = lang == "ko"
     _render_criteria_summary(records, ALL_TESTS, lang)
+    _render_test_matrix(records, ALL_TESTS, lang)
     columns = len(records)
     grid = f'<div class="ref-grid" style="--ref-count:{columns}">'
     st.html(grid + "".join(_identity_html(record, lang) for record in records) + "</div>")
@@ -315,7 +449,8 @@ def _overview_entry(
             scope = f' <span class="ref-scope">{escape(method.scope.text(lang))}</span>' if method else ""
             source = _source_html(method.source if method else record.identity_source, lang)
             rows.append(
-                f'<div class="ref-test-row">{title}{_coverage_html(method, lang)}{scope}<dl>{fields_html}</dl>{source}</div>'
+                f'<div class="ref-test-row">{title}{_coverage_badge(_coverage_state(method), lang)}{scope}'
+                f'<dl>{fields_html}</dl>{source}</div>'
             )
         contents.html(
             '<article class="ref-overview">'
@@ -395,6 +530,9 @@ def _render_country_overview(
     _render_criteria_summary(visible_matches, selected_test, lang)
     if related:
         _render_criteria_summary(list(related), selected_test, lang, related=True)
+    _render_test_matrix(visible_matches, selected_test, lang)
+    if related:
+        _render_test_matrix(list(related), selected_test, lang, related=True)
     if sum(len(records) for records in regions.values()) < len(matches):
         st.caption("국가·지역별 상위 30건을 표시합니다. 성분명과 함께 함량이나 제형을 입력해 범위를 좁힐 수 있습니다."
                    if ko else "Showing up to 30 entries per country or region. Add strength or dosage form to narrow the results.")

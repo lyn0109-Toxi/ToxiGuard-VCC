@@ -152,6 +152,31 @@ def assert_landing_and_entry() -> AppTest:
     return landing
 
 
+def reference_matrix_rows(markup: str) -> dict[str, dict[str, tuple[str, ...]]]:
+    matrices = {}
+    for kind, table in re.findall(r'<table\b[^>]*data-kind="(api|product)"[^>]*>(.*?)</table>', markup, flags=re.S):
+        assert kind not in matrices
+        assert re.findall(r'<th\b[^>]*data-region="([A-Z]{2})"', table) == ["KR", "US", "EU"]
+        rows = {}
+        for row in re.findall(r'<tr\b[^>]*>(.*?)</tr>', table, flags=re.S):
+            cells = re.findall(r'<td\b[^>]*>(.*?)</td>', row, flags=re.S)
+            if not cells:
+                continue
+            header = re.search(r'<th\b[^>]*>(.*?)</th>', row, flags=re.S)
+            assert header is not None and len(cells) == 3
+            states = tuple(" ".join(re.findall(r'\bref-status-(both|criterion|method|mentioned|unknown)\b', cell))
+                           for cell in cells)
+            assert all(states)
+            parser = RenderedHTMLText()
+            parser.feed(header.group(1))
+            parser.close()
+            test = "".join(parser.parts).strip()
+            assert test not in rows
+            rows[test] = states
+        matrices[kind] = rows
+    return matrices
+
+
 def assert_public_reference_search() -> None:
     page = AppTest.from_file(str(APP))
     page.query_params["lang"] = "ko"
@@ -175,7 +200,23 @@ def assert_public_reference_search() -> None:
     overview_cards = [element for element in overview_html if '<article class="ref-overview"' in element]
     korean_api = next(card for card in overview_cards if "텔미사르탄 원료 · 대한민국약전" in card)
     us_api = next(card for card in overview_cards if "텔미사르탄 원료 · USP–NF" in card)
-    assert overview_html.index(summary) < min(overview_html.index(card) for card in overview_cards)
+    matrix = next(element for element in overview_html if '<section class="ref-test-matrix"' in element)
+    assert overview_html.index(summary) < overview_html.index(matrix) < min(overview_html.index(card) for card in overview_cards)
+    assert reference_matrix_rows(matrix) == {
+        "api": {
+            "확인": ("method", "unknown", "unknown"),
+            "함량": ("both", "criterion", "unknown"),
+            "유연물질": ("both", "unknown", "unknown"),
+            "건조감량": ("both", "unknown", "unknown"),
+        },
+        "product": {
+            "확인": ("unknown", "unknown", "method"),
+            "함량": ("unknown", "unknown", "method"),
+            "분해산물": ("unknown", "unknown", "method"),
+            "제제균일성": ("unknown", "unknown", "method"),
+            "용출": ("unknown", "unknown", "mentioned"),
+        },
+    }
     assert korean_api.index("<dt>허용기준</dt>") < korean_api.index("<dt>시험방법 요약</dt>")
     assert "98.0–101.0%" in korean_api and "98.0–102.0%" not in korean_api
     assert "98.0–102.0%" in us_api and "98.0–101.0%" not in us_api
@@ -189,8 +230,11 @@ def assert_public_reference_search() -> None:
     assert_current_page(page, "reference")
     texts = collect_visible_text(page)
     assert "EU 완제 규격·안정성에서 확인한 시험항목" in texts and "98.0–101.0%" not in texts
-    dissolution_summary = next(element.value for element in page.get("html") if '<section class="ref-criteria-summary"' in element.value)
+    dissolution_html = [element.value for element in page.get("html")]
+    dissolution_summary = next(element for element in dissolution_html if '<section class="ref-criteria-summary"' in element)
     assert "공개 자료에서 미확인" in dissolution_summary and "98.0–102.0%" not in dissolution_summary
+    dissolution_matrix = next(element for element in dissolution_html if '<section class="ref-test-matrix"' in element)
+    assert reference_matrix_rows(dissolution_matrix) == {"product": {"용출": ("unknown", "unknown", "mentioned")}}
 
     page.button(key="reference_open_kr-twynsta-40-5").click().run(timeout=30)
     assert_current_page(page, "reference_review")
@@ -202,8 +246,10 @@ def assert_public_reference_search() -> None:
     assert "비수 전위차적정" in texts and "이 출처에서 미확인" in texts
     review_html = [element.value for element in page.get("html")]
     review_summary = next(element for element in review_html if '<section class="ref-criteria-summary"' in element)
+    review_matrix = next(element for element in review_html if '<section class="ref-test-matrix"' in element)
     assay = next(element for element in review_html if "비수 전위차적정" in element)
-    assert review_html.index(review_summary) < review_html.index(assay)
+    assert review_html.index(review_summary) < review_html.index(review_matrix) < review_html.index(assay)
+    assert reference_matrix_rows(review_matrix)["api"]["함량"] == ("both", "criterion", "unknown")
     assert "98.0–101.0%" in review_summary and "98.0–102.0%" in review_summary
     assert assay.index("<dt>허용기준</dt>") < assay.index("<dt>시험방법 요약</dt>")
 
@@ -244,6 +290,8 @@ def assert_public_reference_search() -> None:
     assert page.text_input(key="reference_query_input").value == "텔미사르탄"
     assert page.selectbox(key="reference_country_test").value == "Dissolution"
     assert "Acceptance criteria by country or region" in collect_visible_text(page)
+    english_matrix = next(element.value for element in page.get("html") if '<section class="ref-test-matrix"' in element.value)
+    assert reference_matrix_rows(english_matrix) == {"product": {"Dissolution": ("unknown", "unknown", "mentioned")}}
     page.button(key="reference_home").click().run(timeout=30)
     assert_no_exception(page)
     assert page.text_input(key="landing_reference_query").value == "텔미사르탄"
@@ -287,7 +335,12 @@ def assert_product_reference_scope() -> None:
     assert "98.0–101.0%" in related and "98.0–102.0%" in related
 
     cards = [element for element in overview_html if '<article class="ref-overview"' in element]
-    assert overview_html.index(direct) < overview_html.index(related) < min(overview_html.index(card) for card in cards)
+    matrix = next(element for element in overview_html if '<section class="ref-test-matrix"' in element)
+    matrices = reference_matrix_rows(matrix)
+    assert "관련 원료 시험 항목 비교" in matrix and set(matrices) == {"api"}
+    assert matrices["api"]["함량"] == ("both", "criterion", "unknown")
+    assert overview_html.index(direct) < overview_html.index(related) < overview_html.index(matrix)
+    assert overview_html.index(matrix) < min(overview_html.index(card) for card in cards)
     products = [card for card in cards if re.search(r"<h4>트윈스타", card)]
     assert products and all("98.0–101.0%" not in card and "98.0–102.0%" not in card for card in products)
     korean_product = next(card for card in products if "트윈스타정 · 40 mg / 5 mg" in card)
