@@ -15,6 +15,7 @@ from fda_reference_catalog import (
 
 RESULT_LIMIT = 30
 ALL_TESTS = "__all__"
+JURISDICTIONS = ("KR", "US", "EU")
 FDA_DATA_URL = "https://www.fda.gov/drugs/drug-approvals-and-databases/drugsfda-data-files"
 FDA_SEARCH_URL = "https://www.accessdata.fda.gov/scripts/cder/daf/"
 FDA_DISSOLUTION_URL = "https://www.accessdata.fda.gov/scripts/cder/dissolution/"
@@ -39,6 +40,7 @@ STYLE = """
 }
 .ref-overview dt { font-size: .78rem; color: #416771; font-weight: 750; }
 .ref-overview dd { margin: 2px 0 0; }
+.ref-overview dl > div:first-child dd:not(.ref-unknown) { font-weight: 700; }
 .ref-overview .ref-unknown { color: #735320; }
 .ref-overview .ref-test-row { margin-top: 10px; padding-top: 10px; border-top: 1px solid #d5e4e3; }
 .ref-test-row .ref-test-label { display: inline-block; margin-right: 7px; font-size: .88rem; font-weight: 750; }
@@ -64,6 +66,24 @@ STYLE = """
 .ref-card .ref-item { font-weight: 700; font-size: .82rem; color: #345961; }
 .ref-card .ref-method + .ref-method { border-top: 1px solid #e2eceb; margin-top: 12px; padding-top: 8px; }
 .ref-test-name { margin: 12px 0 1px; color: #183642; padding: 0; font-size: 1rem; }
+.ref-criteria-summary {
+  background: #f0f8f5; border: 1px solid #c9e4dc; border-radius: 14px;
+  color: #183642; padding: clamp(12px, 2.4vw, 20px); overflow-wrap: anywhere;
+}
+.ref-criteria-summary h2 { margin: 0; padding: 0; font-size: 1.22rem; }
+.ref-criteria-note { color: #3e6067; font-size: .85rem; margin: 4px 0 14px; }
+.ref-criteria-group + .ref-criteria-group { margin-top: 12px; }
+.ref-criteria-summary h3 { color: #315d65; margin: 0 0 6px; padding: 0; font-size: .88rem; }
+.ref-criteria-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: 8px; align-items: start; }
+.ref-criteria-country { background: #fff; border: 1px solid #d5e4e3; border-radius: 10px; padding: 10px 12px; }
+.ref-criteria-summary h4 { margin: 0; padding: 0; font-size: .96rem; }
+.ref-criteria-entry { margin-top: 8px; padding-top: 8px; border-top: 1px solid #e2eceb; }
+.ref-criteria-test + .ref-criteria-test { margin-top: 5px; }
+.ref-criteria-label, .ref-criteria-applies { display: block; color: #3e6067; font-size: .8rem; }
+.ref-criteria-value { display: block; color: #155c51; font-weight: 750; margin: 1px 0 2px; }
+.ref-criteria-applies { margin-top: 5px; }
+.ref-criteria-entry .ref-source { margin-top: 1px; }
+.ref-criteria-missing { margin: 6px 0 0; color: #526469; font-size: .84rem; }
 @media (max-width: 620px) {
   :is(.st-key-reference_search_controls, .st-key-reference_review_search_controls) [data-testid="stHorizontalBlock"] {
     grid-template-columns: 1fr;
@@ -84,24 +104,90 @@ def _region(jurisdiction: str, lang: str) -> str:
     return jurisdictions[jurisdiction][0 if lang == "ko" else 1]
 
 
-def _kind(record: ProductReference, lang: str) -> str:
+def _kind_label(kind: str, lang: str) -> str:
     kinds = {"api": ("원료", "Drug substance"), "product": ("완제", "Drug product")}
-    return kinds[record.kind][0 if lang == "ko" else 1]
+    return kinds[kind][0 if lang == "ko" else 1]
 
 
 def _scope(record: ProductReference, lang: str) -> str:
-    return " · ".join((_region(record.jurisdiction, lang), _kind(record, lang)))
+    return " · ".join((_region(record.jurisdiction, lang), _kind_label(record.kind, lang)))
 
 
-def _source_html(source: ReferenceSource, lang: str) -> str:
+def _source_html(source: ReferenceSource, lang: str, *, compact: bool = False) -> str:
     parts = [source.title.text(lang), source.identifier, source.version]
     if source.locator is not None:
         parts.append(source.locator.text(lang))
     label = escape(" · ".join(part for part in parts if part))
     parsed = urlsplit(source.url)
     if parsed.scheme == "https" and parsed.hostname and parsed.username is None and parsed.password is None:
-        label = f'<a href="{escape(source.url, quote=True)}" rel="noopener noreferrer" target="_blank">{label} ↗</a>'
+        text = ("원문 보기" if lang == "ko" else "View source") if compact else label
+        details = f' title="{label}" aria-label="{text} · {label}"' if compact else ""
+        label = f'<a href="{escape(source.url, quote=True)}" rel="noopener noreferrer" target="_blank"{details}>{text} ↗</a>'
     return f'<small class="ref-source">{label}</small>'
+
+
+def _methods_for_test(record: ProductReference, test: str) -> list[MethodReference]:
+    return [method for method in record.methods if test == ALL_TESTS or method.test.en == test]
+
+
+def _criteria_record_html(record: ProductReference, selected_test: str, lang: str) -> str:
+    sources: dict[ReferenceSource, list[str]] = defaultdict(list)
+    for method in _methods_for_test(record, selected_test):
+        if method.criterion is not None:
+            sources[method.source].append(
+                '<div class="ref-criteria-test">'
+                f'<span class="ref-criteria-label">{escape(method.test.text(lang))}</span>'
+                f'<strong class="ref-criteria-value">{escape(method.criterion.text(lang))}</strong></div>'
+            )
+    title = escape(_title(record, lang))
+    return "".join(
+        f'<div class="ref-criteria-entry">{"".join(tests)}'
+        f'<small class="ref-criteria-applies">{title}</small>{_source_html(source, lang, compact=True)}</div>'
+        for source, tests in sources.items()
+    )
+
+
+def _render_criteria_summary(
+    records: list[ProductReference], selected_test: str, lang: str, *, related: bool = False,
+) -> None:
+    ko = lang == "ko"
+    if related:
+        heading = "관련 원료 허용기준" if ko else "Related drug substance criteria"
+        note = "원료에 적용되는 허용기준입니다." if ko else "These criteria apply to the drug substance."
+        title_id = "reference-related-criteria"
+    else:
+        heading = "국가·지역별 허용기준" if ko else "Acceptance criteria by country or region"
+        note = ("허용기준은 국가·지역과 적용 범위에 따라 다를 수 있습니다." if ko
+                else "Acceptance criteria can vary by country or region and what they apply to.")
+        title_id = "reference-criteria"
+    missing = "공개 자료에서 미확인" if ko else "Unconfirmed in public sources"
+    by_kind: dict[str, dict[str, list[ProductReference]]] = defaultdict(lambda: defaultdict(list))
+    for record in records:
+        by_kind[record.kind][record.jurisdiction].append(record)
+    groups = []
+    for kind in ("api", "product"):
+        regions = by_kind.get(kind)
+        if not regions:
+            continue
+        countries = []
+        for jurisdiction in JURISDICTIONS:
+            country_records = regions.get(jurisdiction)
+            if not country_records:
+                continue
+            entries = "".join(_criteria_record_html(record, selected_test, lang) for record in country_records)
+            detail = entries or f'<p class="ref-criteria-missing">{missing}</p>'
+            countries.append(
+                f'<article class="ref-criteria-country"><h4>{escape(_region(jurisdiction, lang))}</h4>'
+                f'{detail}</article>'
+            )
+        groups.append(
+            f'<div class="ref-criteria-group"><h3>{escape(_kind_label(kind, lang))}</h3>'
+            f'<div class="ref-criteria-grid">{"".join(countries)}</div></div>'
+        )
+    st.html(
+        f'<section class="ref-criteria-summary" aria-labelledby="{title_id}">'
+        f'<h2 id="{title_id}">{heading}</h2><p class="ref-criteria-note">{note}</p>{"".join(groups)}</section>'
+    )
 
 
 def _identity_html(record: ProductReference, lang: str) -> str:
@@ -142,7 +228,7 @@ def _coverage_html(reference: MethodReference | None, lang: str) -> str:
 def _method_html(references: list[MethodReference], record: ProductReference, lang: str) -> str:
     ko = lang == "ko"
     unknown = "이 출처에서 미확인" if ko else "Unconfirmed in this source"
-    fields = ("시험방법 요약", "허용기준") if ko else ("Test method summary", "Acceptance criterion")
+    fields = ("허용기준", "시험방법 요약") if ko else ("Acceptance criterion", "Test method summary")
     states = references or [None]
     methods = []
     for reference in states:
@@ -153,7 +239,7 @@ def _method_html(references: list[MethodReference], record: ProductReference, la
         values = "".join(
             f'<dt>{field}</dt><dd>{escape(value.text(lang))}</dd>' if value is not None
             else f'<dt>{field}</dt><dd class="ref-unknown">{escape(unknown)}</dd>'
-            for field, value in zip(fields, (method, criteria))
+            for field, value in zip(fields, (criteria, method))
         )
         methods.append(f'<div class="ref-method">{_coverage_html(reference, lang)} {scope}<dl>{values}</dl>{source}</div>')
     return (
@@ -165,6 +251,7 @@ def _method_html(references: list[MethodReference], record: ProductReference, la
 
 def _render_comparison(records: list[ProductReference], lang: str) -> None:
     ko = lang == "ko"
+    _render_criteria_summary(records, ALL_TESTS, lang)
     columns = len(records)
     grid = f'<div class="ref-grid" style="--ref-count:{columns}">'
     st.html(grid + "".join(_identity_html(record, lang) for record in records) + "</div>")
@@ -211,14 +298,14 @@ def _overview_entry(
     go_to_page: Callable[[str], None],
 ) -> None:
     ko = lang == "ko"
-    fields = ("시험방법 요약", "허용기준") if ko else ("Test method summary", "Acceptance criterion")
+    fields = ("허용기준", "시험방법 요약") if ko else ("Acceptance criterion", "Test method summary")
     unknown = "공개 자료에서 미확인" if ko else "Unconfirmed in public sources"
     with st.container(border=True):
         contents, action = st.columns([4, 1], vertical_alignment="center")
         rows = []
-        ordered = sorted(methods, key=lambda item: item.method is None or item.criterion is None)
+        ordered = sorted(methods, key=lambda item: item.criterion is None)
         for method in ordered or [None]:
-            values = (method.method, method.criterion) if method else (None, None)
+            values = (method.criterion, method.method) if method else (None, None)
             fields_html = "".join(
                 f"<div><dt>{field}</dt><dd>{escape(value.text(lang))}</dd></div>" if value is not None
                 else f'<div><dt>{field}</dt><dd class="ref-unknown">{unknown}</dd></div>'
@@ -232,7 +319,7 @@ def _overview_entry(
             )
         contents.html(
             '<article class="ref-overview">'
-            f'<span class="ref-kicker">{escape(_kind(record, lang))}</span><h4>{escape(_title(record, lang))}</h4>'
+            f'<span class="ref-kicker">{escape(_kind_label(record.kind, lang))}</span><h4>{escape(_title(record, lang))}</h4>'
             f'{"".join(rows)}</article>'
         )
         action.button(
@@ -245,12 +332,12 @@ def _render_region_list(
     regions: dict[str, list[ProductReference]], selected_test: str, lang: str, go_to_page: Callable[[str], None],
 ) -> None:
     ko = lang == "ko"
-    for jurisdiction in sorted(regions, key=("KR", "US", "EU").index):
+    for jurisdiction in sorted(regions, key=JURISDICTIONS.index):
         st.subheader(_region(jurisdiction, lang))
         covered = []
         remaining = []
         for record in regions[jurisdiction]:
-            methods = [method for method in record.methods if selected_test in {ALL_TESTS, method.test.en}]
+            methods = _methods_for_test(record, selected_test)
             if methods:
                 covered.append((record, methods))
             else:
@@ -305,6 +392,9 @@ def _render_country_overview(
             format_func=labels.__getitem__, key="reference_country_test",
         )
     st.session_state.reference_overview_test = selected_test
+    _render_criteria_summary(visible_matches, selected_test, lang)
+    if related:
+        _render_criteria_summary(list(related), selected_test, lang, related=True)
     if sum(len(records) for records in regions.values()) < len(matches):
         st.caption("국가·지역별 상위 30건을 표시합니다. 성분명과 함께 함량이나 제형을 입력해 범위를 좁힐 수 있습니다."
                    if ko else "Showing up to 30 entries per country or region. Add strength or dosage form to narrow the results.")
