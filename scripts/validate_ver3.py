@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from copy import deepcopy
 from html.parser import HTMLParser
 from pathlib import Path
 import re
@@ -160,13 +161,32 @@ def assert_public_reference_search() -> None:
     assert_current_page(page, "reference")
     assert page.session_state["reference_query"] == "텔미사르탄"
     texts = collect_visible_text(page)
+    assert all(country in texts for country in ("대한민국", "미국", "유럽연합"))
+    assert "트윈스타" in texts
+    overview_cards = [element.value for element in page.get("html")]
+    korean_api = next(card for card in overview_cards if "텔미사르탄 원료 · 대한민국약전" in card)
+    us_api = next(card for card in overview_cards if "텔미사르탄 원료 · USP–NF" in card)
+    assert "98.0–101.0%" in korean_api and "98.0–102.0%" not in korean_api
+    assert "98.0–102.0%" in us_api and "98.0–101.0%" not in us_api
+    assert not page.file_uploader and not page.multiselect
+    page.selectbox(key="reference_country_test").set_value("Dissolution").run(timeout=30)
+    assert_current_page(page, "reference")
+    texts = collect_visible_text(page)
+    assert "EU 완제 규격·안정성에서 확인한 시험항목" in texts and "98.0–101.0%" not in texts
+
+    page.button(key="reference_open_kr-twynsta-40-5").click().run(timeout=30)
+    assert_current_page(page, "reference_review")
+    assert page.multiselect(key="reference_comparison").value == ["kr-twynsta-40-5"]
+    page.multiselect(key="reference_comparison").set_value(["kr-telmisartan-api", "us-telmisartan-api-usp"]).run(timeout=30)
+    assert_current_page(page, "reference_review")
+    texts = collect_visible_text(page)
     assert "98.0–101.0%" in texts and "98.0–102.0%" in texts
     assert "비수 전위차적정" in texts and "이 출처에서 미확인" in texts
 
     page.multiselect(key="reference_comparison").set_value(["kr-telmisartan-api"]).run(timeout=30)
-    page.text_input(key="reference_query_input").set_value("Twynsta")
-    page.button(key="reference_search").click().run(timeout=30)
-    assert_current_page(page, "reference")
+    page.text_input(key="reference_review_query_input").set_value("Twynsta")
+    page.button(key="reference_review_search").click().run(timeout=30)
+    assert_current_page(page, "reference_review")
     assert page.multiselect(key="reference_comparison").value == ["kr-telmisartan-api"]
     page.multiselect(key="reference_comparison").set_value(["kr-telmisartan-api", "us-twynsta-022401"]).run(timeout=30)
     assert "관할 또는 원료·완제 범위가 다릅니다" in collect_visible_text(page)
@@ -183,20 +203,40 @@ def assert_public_reference_search() -> None:
     page.button(key="reference_fda_load").click().run(timeout=30)
     page.multiselect(key="reference_comparison").set_value([]).run(timeout=30)
     page.radio(key="language_choice").set_value("en").run(timeout=30)
-    page.text_input(key="reference_query_input").set_value("TESTBRAND 40/5")
-    page.button(key="reference_search").click().run(timeout=30)
-    assert_current_page(page, "reference")
+    page.text_input(key="reference_review_query_input").set_value("TESTBRAND 40/5")
+    page.button(key="reference_review_search").click().run(timeout=30)
+    assert_current_page(page, "reference_review")
     texts = collect_visible_text(page)
     assert "TESTBRAND" in texts and "Unconfirmed in this source" in texts
     assert "TESTINGREDIENT" in texts and "Product no. 001" in texts and "Product no. 002" not in texts
     page.button(key="reference_fda_remove").click().run(timeout=30)
-    assert_current_page(page, "reference")
+    assert_current_page(page, "reference_review")
     assert "No matches." in collect_visible_text(page)
     assert "reference_imported" not in page.session_state
 
+    page.button(key="reference_back_to_countries").click().run(timeout=30)
+    assert_current_page(page, "reference")
+    assert query_param(page, "lang") == "en" and not page.file_uploader
+    assert page.text_input(key="reference_query_input").value == "텔미사르탄"
+    assert page.selectbox(key="reference_country_test").value == "Dissolution"
     page.button(key="reference_home").click().run(timeout=30)
     assert_no_exception(page)
-    assert page.text_input(key="landing_reference_query").value == "TESTBRAND 40/5"
+    assert page.text_input(key="landing_reference_query").value == "텔미사르탄"
+
+    page.button(key="landing_extract_button").click().run(timeout=30)
+    assert_current_page(page, "extract")
+    assert [widget.key for widget in page.file_uploader] == ["doc_extraction_upload"]
+    receipt = deepcopy(page.session_state["customer_document_intake"])
+    fixture = b"Drug substance: Test Compound\nStorage conditions: 25 C\n"
+    page.file_uploader(key="doc_extraction_upload").set_value(("reference.txt", fixture, "text/plain"))
+    page.run(timeout=30)
+    assert "standalone_document_extraction" not in page.session_state
+    page.button(key="doc_extraction_submit").click().run(timeout=30)
+    assert_current_page(page, "extract")
+    result = page.session_state["standalone_document_extraction"]
+    assert result["name"] == "reference.txt" and result["result"]["status"] == "ok"
+    assert any("Test Compound" in unit["text"] for unit in result["result"]["units"])
+    assert page.session_state["customer_document_intake"] == receipt
 
 
 def assert_navigation_and_session_persistence(page: AppTest) -> None:
@@ -233,7 +273,7 @@ def assert_navigation_and_session_persistence(page: AppTest) -> None:
         assert_no_exception(page)
         if page.session_state["profile_values"]["product"] != product:
             raise AssertionError("Navigation or language change reset the product profile")
-        if page.session_state["active_page"] not in {"case", "reference"} and page.text_input(key="profile_product").value != product:
+        if page.session_state["active_page"] not in {"case", "reference", "reference_review", "extract"} and page.text_input(key="profile_product").value != product:
             raise AssertionError("Visible workbench profile diverged from saved project")
         pd.testing.assert_frame_equal(page.session_state["intake_df"], intake, obj="Saved intake table")
 

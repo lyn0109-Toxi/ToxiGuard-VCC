@@ -20,7 +20,9 @@ TEXT: dict[str, dict[str, str]] = {
     "ko": {
         "page_title": "ToxiGuard VCC · Validation & CMC Review",
         "telmisartan_case": "Telmisartan · NORA 사례",
-        "reference_compare": "기시법·기준 비교",
+        "reference_compare": "성분별 기준·시험방법",
+        "reference_review": "기시법 검토",
+        "document_extract": "문서 추출",
         "subtitle": "농도 계산 · 밸리데이션 · CMC 문서 검토",
         "positioning": "기준농도와 실제 제조값을 확인하고, 검토 기준을 조정하며 문서 근거와 CTD 보완사항을 함께 정리하세요.",
         "language": "Language / 언어",
@@ -124,7 +126,9 @@ TEXT: dict[str, dict[str, str]] = {
     "en": {
         "page_title": "ToxiGuard VCC · Validation & CMC Review",
         "telmisartan_case": "Telmisartan · NORA case",
-        "reference_compare": "Compare methods and criteria",
+        "reference_compare": "Standards and methods by ingredient",
+        "reference_review": "Review methods and criteria",
+        "document_extract": "Document extraction",
         "subtitle": "Concentration · Validation · CMC document review",
         "positioning": "Check reference concentrations and actual preparations, adjust review criteria, and connect document evidence to CTD actions.",
         "language": "Language",
@@ -635,6 +639,8 @@ MODULES = [
 
 NAV_ITEMS = [
     {"key": "reference", "label_key": "reference_compare", "description": "Public method and criterion references", "description_ko": "공개 기시법·기준 자료", "icon": "target", "tone": "teal"},
+    {"key": "reference_review", "label_key": "reference_review", "description": "Detailed method review", "description_ko": "기시법 세부 검토", "icon": "clipboard_check", "tone": "teal"},
+    {"key": "extract", "label_key": "document_extract", "description": "Extract text from a document", "description_ko": "문서 원문 추출", "icon": "file_pen", "tone": "blue"},
     {"key": "case", "label_key": "telmisartan_case", "description": "NORA linked case", "description_ko": "NORA 연계 사례", "icon": "clipboard_check", "tone": "teal"},
     {
         "key": "intake",
@@ -3993,6 +3999,8 @@ def render_client_intake_review(lang: str, profile: dict[str, Any]) -> None:
 def render_document_workspace(lang: str, profile: dict[str, Any]) -> None:
     from document_intake_ui import render_workspace
     section_header(tr(lang, "document_workspace"), tr(lang, "document_workspace_help"), "file_pen", "blue")
+    st.button(tr(lang, "document_extract"), key="extract_from_document_workspace", icon=":material/document_scanner:",
+              on_click=go_to_page, args=("extract",))
     render_workspace(lang, profile, lambda: render_document_source_review(lang, profile),
                      "원문·확인값 검토" if lang == "ko" else "Source and confirmed-value review")
 
@@ -5314,11 +5322,20 @@ def main() -> None:
             render_feedback(lang)
     page_key = current_page_key()
     st.session_state.active_page = page_key
-    if page_key == "reference":
-        from fda_reference_ui import render as render_reference
+    if page_key in {"reference", "reference_review", "extract"}:
         st.html(STYLE)
         render_detail_nav(lang, page_key)
-        render_reference(lang, go_to_page, go_to_landing)
+        if page_key == "extract":
+            from document_extraction_ui import render as render_extraction
+            actions = st.container(horizontal=True)
+            actions.button("시작 화면" if lang == "ko" else "Home", icon=":material/home:",
+                           key="extract_home", on_click=go_to_landing)
+            actions.button(tr(lang, "reference_compare"), icon=":material/search:", key="extract_to_reference",
+                           on_click=go_to_page, args=("reference",))
+            render_extraction(lang)
+        else:
+            from fda_reference_ui import render as render_reference
+            render_reference(lang, go_to_page, go_to_landing, review=page_key == "reference_review")
         return
     render_header(lang)
     st.markdown(STYLE, unsafe_allow_html=True)

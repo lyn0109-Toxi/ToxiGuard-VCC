@@ -166,13 +166,13 @@ def render_panel_heading(title: str, art: str) -> None:
     st.html(f'<div class="vcc-insight-panel-heading">{insight_art(art)}<h4>{escape(title)}</h4></div>')
 
 
-def choose_topic(topics: list[dict], lang: str) -> dict:
+def choose_topic(topics: list[dict], lang: str, key: str) -> dict:
     by_key = {topic["key"]: topic for topic in topics}
     peak = topics[0]["matches"]
     # Streamlit owns the selection and keyboard behavior. Each radio row also
     # shows the size of its deduplicated matching-block count relative to the peak.
     bars = "".join(
-        '.st-key-doc_insights_topic [data-testid="stRadioGroup"] '
+        f'.st-key-{key} [data-testid="stRadioGroup"] '
         f'> div:nth-child({order + 1}) {{'
         f'--vcc-insight-width:{100 * topic["matches"] / peak:g}%;--vcc-insight-order:{order}'
         '}'
@@ -182,7 +182,7 @@ def choose_topic(topics: list[dict], lang: str) -> dict:
     topic_key = st.radio(
         "키워드가 일치한 주제" if lang == "ko" else "Topics with keyword matches",
         list(by_key), format_func=lambda key: f'{by_key[key][lang]} **{by_key[key]["matches"]:,}**',
-        key="doc_insights_topic", label_visibility="collapsed",
+        key=key, label_visibility="collapsed",
     )
     return by_key[topic_key]
 
@@ -216,21 +216,53 @@ def render_insights(state: dict, lang: str) -> None:
     if file_id not in cache:
         with st.spinner(bi("문서의 텍스트와 검토 항목을 추출하고 있습니다…", "Extracting text and review topics…")):
             cache[file_id] = extract_document(item["name"], item["content"])
-    result = cache[file_id]
+    render_insight_result(file_id, item["name"], cache[file_id], lang, intake_state=state)
+
+
+def render_insight_result(
+    file_id: str, name: str, result: dict, lang: str, *, intake_state: dict | None = None,
+) -> None:
+    """Render an extraction result, linking evidence only for intake files."""
+    def bi(ko, en):
+        return ko if lang == "ko" else en
+
+    standalone = intake_state is None
+    prefix = "doc_extraction" if standalone else "doc_insights"
+    extension = Path(name).suffix.lower()
     statuses = {
-        "unsupported": ("자동 추출은 PDF·DOCX·XLSX·TXT를 지원합니다. 이 형식은 원본을 확인하거나 지원 형식으로 변환해 등록하세요.", "Automatic extraction supports PDF, DOCX, XLSX and TXT. Inspect this original or convert it to a supported format."),
-        "encrypted": ("암호화된 PDF는 추출할 수 없습니다. 암호화되지 않은 사본을 등록하세요.", "Encrypted PDFs cannot be extracted. Register an unencrypted copy."),
-        "empty": ("추출 가능한 텍스트가 없습니다. 스캔 PDF는 OCR로 텍스트를 추가한 뒤 등록하세요.", "No extractable text found. For a scanned PDF, add text using OCR before registering it."),
-        "limit": ("문서가 자동 추출 처리 한도를 초과했습니다. 필요한 부분을 나눠 등록하세요.", "The document exceeds extraction limits. Register the relevant parts separately."),
-        "timeout": ("추출 시간 한도를 초과했습니다. 필요한 부분을 나눠 등록하거나 원본을 확인하세요.", "Extraction timed out. Register smaller parts or inspect the original."),
+        "unsupported": ("텍스트 추출은 PDF·DOCX·XLSX·TXT를 지원합니다.", "Text extraction supports PDF, DOCX, XLSX and TXT."),
+        "encrypted": ("암호화되지 않은 사본을 사용하세요.", "Use an unencrypted copy of the document."),
+        "empty": ("추출 가능한 텍스트가 없습니다.", "No extractable text found."),
+        "limit": ("파일이 비어 있거나 추출 한도를 초과했습니다. 필요하면 나눠 올려 주세요.", "The file is empty or exceeds extraction limits. Split the document into smaller parts if needed."),
+        "timeout": ("추출 시간 한도를 초과했습니다. 필요한 부분을 나눠 올리거나 원본을 확인하세요.", "Extraction timed out. Upload smaller parts or inspect the original."),
         "error": ("이 문서의 텍스트를 읽을 수 없습니다. 손상 여부를 확인하거나 지원 형식으로 다시 저장하세요.", "Could not read this document. Check for damage or resave in a supported format."),
     }
-    if result["status"] != "ok":
-        st.warning(bi(*statuses.get(result["status"], statuses["error"])))
-        return
-    if result["truncated"]:
+    if result.get("truncated"):
         st.warning(bi("일부만 분석했습니다: 최대 PDF 120쪽, 텍스트 30만 자 또는 2,000개 텍스트 블록. 나머지는 별도로 확인하세요.",
                       "Partial analysis: at most 120 PDF pages, 300,000 characters or 2,000 text blocks. Inspect the remaining content separately."))
+    if result["status"] != "ok":
+        message = bi(*statuses.get(result["status"], statuses["error"]))
+        if result["status"] == "empty" and extension == ".pdf":
+            message += bi(" 이미지로 스캔한 PDF라면 OCR로 텍스트를 추가한 사본을 사용하세요.",
+                          " For an image-only PDF, use a copy with a text layer added by OCR.")
+        st.warning(message)
+        return
+    text = "\n\n".join(f"[{unit['location']}]\n{unit['text']}" for unit in result["units"])
+    json_data = json.dumps({"file_name": name, **result}, ensure_ascii=False, indent=2)
+    if standalone:
+        txt_column, json_column = st.columns(2)
+        txt_column.download_button(
+            bi("추출 텍스트 받기 (TXT)", "Download extracted text (TXT)"), text,
+            file_name="VCC_extracted_text.txt", mime="text/plain", key=f"{prefix}_text_download",
+            icon=":material/download:", width="stretch",
+        )
+        json_column.download_button(
+            bi("추출 결과 받기 (JSON)", "Download extracted results (JSON)"), json_data,
+            file_name="VCC_document_insights.json", mime="application/json", key=f"{prefix}_download",
+            icon=":material/download:", width="stretch",
+        )
+        with st.expander(bi("추출 텍스트 보기", "View extracted text")):
+            st.code(text, language=None, wrap_lines=True)
     matched = sorted((topic for topic in result["topics"] if topic["matches"]),
                      key=lambda topic: topic["matches"], reverse=True)
     unmatched = [topic[lang] for topic in result["topics"] if not topic["matches"]]
@@ -239,7 +271,9 @@ def render_insights(state: dict, lang: str) -> None:
         (bi("원문의 CTD 섹션", "CTD sections in source"), len(result["sections"]), "intake"),
         (bi("키워드 일치 주제", "Topics with matches"), len(matched), "dashboard"),
     )
-    st.html(INSIGHTS_STYLE + '<dl class="vcc-insight-summary">' + "".join(
+    topic_key = f"{prefix}_topic"
+    style = INSIGHTS_STYLE.replace(".st-key-doc_insights_topic", f".st-key-{topic_key}")
+    st.html(style + '<dl class="vcc-insight-summary">' + "".join(
         f'<div><dt>{escape(label)}</dt><dd>{count}{insight_art(art)}</dd></div>'
         for label, count, art in summary
     ) + '</dl>')
@@ -247,11 +281,11 @@ def render_insights(state: dict, lang: str) -> None:
         chart, excerpts = st.columns(2, gap="medium")
         with chart.container(border=True):
             render_panel_heading(bi("주제를 선택해 원문 보기", "Choose a topic to view its source"), "dashboard")
-            topic = choose_topic(matched, lang)
+            topic = choose_topic(matched, lang, topic_key)
             st.caption(bi("숫자는 키워드가 일치한 원문 블록 수입니다.", "Counts show source text blocks with matching keywords."))
         with excerpts.container(border=True):
             evidence = topic["evidence"]
-            with st.container(key=f"vcc_insight_preview_{file_id}_{topic['key']}", gap="small"):
+            with st.container(key=f"vcc_insight_preview_{prefix}_{file_id}_{topic['key']}", gap="small"):
                 render_panel_heading(topic[lang], "response")
                 render_excerpt(evidence[0])
                 st.caption(topic[f"review_{lang}"])
@@ -260,11 +294,12 @@ def render_insights(state: dict, lang: str) -> None:
                 with st.expander(bi(f"발췌문 {additional}개 더 보기", f"More excerpts ({additional})")):
                     for entry in evidence[1:]:
                         render_excerpt(entry)
-            from document_trace_ui import render_evidence_capture
-            render_evidence_capture(state, file_id, topic, lang)
+            if intake_state is not None:
+                from document_trace_ui import render_evidence_capture
+                render_evidence_capture(intake_state, file_id, topic, lang)
     else:
-        st.info(bi("분석 범위에서 일치한 주제가 없습니다. 아래에서 추출한 원문을 확인하세요.",
-                   "No topics matched in the analysed text. Inspect the extracted text below."))
+        st.info(bi("분석 범위에서 일치한 주제가 없습니다. 추출한 원문을 확인하세요.",
+                   "No topics matched in the analysed text. Inspect the extracted text."))
     if unmatched:
         with st.expander(bi(f"키워드가 일치하지 않은 주제 ({len(unmatched)})", f"Topics without keyword matches ({len(unmatched)})")):
             st.write(" · ".join(unmatched))
@@ -285,17 +320,18 @@ def render_insights(state: dict, lang: str) -> None:
         else:
             st.caption(bi("분석 범위에서 CTD 섹션 코드를 찾지 못했습니다.",
                           "No CTD section codes found in the analysed text."))
-        st.caption(bi("탐지한 섹션 코드는 원문 표기이며, 파일을 연결한 섹션은 접수 현황에서 확인할 수 있습니다.",
-                      "Detected codes come from the source text. Find linked sections in the receipt inventory."))
-    st.download_button(bi("추출 결과 내려받기 (JSON)", "Download extracted results (JSON)"),
-                       json.dumps({"file_name": item["name"], **result}, ensure_ascii=False, indent=2),
-                       file_name="VCC_document_insights.json", mime="application/json", key="doc_insights_download",
-                       icon=":material/download:")
-    with st.expander(bi("추출된 전체 텍스트 확인", "Inspect extracted text")):
-        st.code("\n\n".join(f"[{u['location']}]\n{u['text']}" for u in result["units"]), language=None)
+        if not standalone:
+            st.caption(bi("탐지한 섹션 코드는 원문 표기이며, 파일을 연결한 섹션은 접수 현황에서 확인할 수 있습니다.",
+                          "Detected codes come from the source text. Find linked sections in the receipt inventory."))
+    if not standalone:
+        st.download_button(bi("추출 결과 내려받기 (JSON)", "Download extracted results (JSON)"), json_data,
+                           file_name="VCC_document_insights.json", mime="application/json", key=f"{prefix}_download",
+                           icon=":material/download:")
+        with st.expander(bi("추출된 전체 텍스트 확인", "Inspect extracted text")):
+            st.code(text, language=None)
     with st.expander(bi("추출 방식·범위", "Extraction method and scope")):
         st.caption(bi("키워드 추출은 VCC 서버 내부에서 이루어집니다. 판정에는 출처, 근거의 충분성 및 품질 검토가 필요합니다.",
                       "Keyword extraction stays on the VCC server. Review the source, evidence sufficiency and quality before deciding."))
-        if item["extension"] == "xlsx":
+        if extension == ".xlsx":
             st.caption(bi("Excel에서는 저장된 셀 값을 읽습니다. 원본에서 수식과 저장값의 최신성을 확인하세요.",
                           "Extraction reads stored Excel cell values. Check formulas and cached values in the original workbook."))

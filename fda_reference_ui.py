@@ -1,6 +1,6 @@
 """Public analytical-method and specification comparison."""
 
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Callable
 from html import escape
 from urllib.parse import urlsplit
@@ -18,19 +18,25 @@ FDA_DISSOLUTION_URL = "https://www.accessdata.fda.gov/scripts/cder/dissolution/"
 
 STYLE = """
 <style>
-.ref-hero {
-  padding: clamp(18px, 3.6vw, 30px);
-  border-radius: 18px;
-  background: linear-gradient(115deg, #102f3d, #205950);
-  color: #fff;
+.st-key-reference_heading h1 {
+  font-size: clamp(1.65rem, 3.4vw, 2.35rem); line-height: 1.15; padding-bottom: 0;
 }
-.ref-hero .ref-brand { color: #b4e2d9; font-size: .8rem; font-weight: 700; }
-.ref-hero h1 { color: #fff; padding: 0; margin: 5px 0; font-size: clamp(1.45rem, 3.5vw, 2.45rem); overflow-wrap: anywhere; }
-.ref-hero p { color: #e0f1ec; margin: 4px 0 0; }
-.st-key-reference_search_controls [data-testid="stHorizontalBlock"] {
+:is(.st-key-reference_search_controls, .st-key-reference_review_search_controls) [data-testid="stHorizontalBlock"] {
   display: grid; grid-template-columns: minmax(0, 4fr) minmax(110px, 1fr); align-items: end; gap: 8px;
 }
-.st-key-reference_search_controls [data-testid="stColumn"] { width: 100% !important; min-width: 0 !important; }
+:is(.st-key-reference_search_controls, .st-key-reference_review_search_controls) [data-testid="stColumn"] {
+  width: 100% !important; min-width: 0 !important;
+}
+.ref-overview { color: #183642; overflow-wrap: anywhere; }
+.ref-overview h4 { padding: 0; margin: 0; line-height: 1.35; font-size: 1rem; }
+.ref-overview .ref-scope { margin: 5px 0 0; }
+[data-testid="stHtml"] .ref-overview dl {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px 14px; margin: 8px 0 0; padding: 0;
+}
+.ref-overview dt { font-size: .78rem; color: #416771; font-weight: 750; }
+.ref-overview dd { margin: 2px 0 0; }
+.ref-overview .ref-unknown { color: #735320; }
 .ref-grid { display: grid; grid-template-columns: repeat(var(--ref-count), minmax(0, 1fr)); gap: 12px; }
 .ref-card {
   background: #fff; border: 1px solid #d5e4e3; border-top: 3px solid #267a73;
@@ -52,9 +58,12 @@ STYLE = """
 .ref-card .ref-method + .ref-method { border-top: 1px solid #e2eceb; margin-top: 12px; padding-top: 8px; }
 .ref-test-name { margin: 12px 0 1px; color: #183642; padding: 0; font-size: 1rem; }
 @media (max-width: 620px) {
-  .st-key-reference_search_controls [data-testid="stHorizontalBlock"] { grid-template-columns: 1fr; }
+  :is(.st-key-reference_search_controls, .st-key-reference_review_search_controls) [data-testid="stHorizontalBlock"] {
+    grid-template-columns: 1fr;
+  }
   .ref-grid { grid-template-columns: 1fr; gap: 8px; }
 }
+.st-key-reference_overview [data-testid="stVerticalBlockBorderWrapper"] { border-color: #d5e4e3; }
 </style>
 """
 
@@ -63,11 +72,18 @@ def _title(record: ProductReference, lang: str) -> str:
     return " · ".join(part for part in (record.name.text(lang), record.strength) if part)
 
 
-def _scope(record: ProductReference, lang: str) -> str:
+def _region(jurisdiction: str, lang: str) -> str:
     jurisdictions = {"KR": ("대한민국", "Korea"), "US": ("미국", "United States"), "EU": ("유럽연합", "European Union")}
+    return jurisdictions[jurisdiction][0 if lang == "ko" else 1]
+
+
+def _kind(record: ProductReference, lang: str) -> str:
     kinds = {"api": ("원료", "Drug substance"), "product": ("완제", "Drug product")}
-    index = 0 if lang == "ko" else 1
-    return " · ".join((jurisdictions[record.jurisdiction][index], kinds[record.kind][index]))
+    return kinds[record.kind][0 if lang == "ko" else 1]
+
+
+def _scope(record: ProductReference, lang: str) -> str:
+    return " · ".join((_region(record.jurisdiction, lang), _kind(record, lang)))
 
 
 def _source_html(source: ReferenceSource, lang: str) -> str:
@@ -141,15 +157,118 @@ def _render_comparison(records: list[ProductReference], lang: str) -> None:
         coverage.update(record_tests.keys())
     if not tests:
         tests[""] = "기시법·기준 확인 상태" if ko else "Method and criterion coverage"
-    for test in sorted(tests, key=lambda key: -coverage[key]):
+    preferred = st.session_state.get("reference_review_test")
+    for test in sorted(tests, key=lambda key: (key != preferred, -coverage[key])):
         cards = "".join(_method_html([ref for ref in record.methods if ref.test.en == test], record, lang)
                         for record in records)
         st.html(f'<h3 class="ref-test-name">{escape(tests[test])}</h3>{grid}{cards}</div>')
 
 
-def _set_query(query: str) -> None:
-    st.session_state.reference_query = query.strip()
-    st.session_state.reference_query_input = query
+def _set_query(prefix: str, query: str) -> None:
+    query = query.strip()
+    st.session_state[f"{prefix}_query"] = query
+    st.session_state[f"{prefix}_query_input"] = query
+    st.session_state[f"{prefix}_bound_query"] = query
+
+
+def _open_review(go_to_page: Callable[[str], None], record_key: str | None = None) -> None:
+    query = st.session_state.get("reference_query", "")
+    st.session_state.reference_review_test = st.session_state.get("reference_overview_test")
+    if record_key is not None or query != st.session_state.get("reference_review_query"):
+        _set_query("reference_review", query)
+        st.session_state.reference_choices = [record_key] if record_key else []
+        st.session_state.reference_kept_selection = record_key is not None
+        st.session_state.reference_last_review_query = query if record_key else None
+    go_to_page("reference_review")
+
+
+def _overview_entry(
+    record: ProductReference,
+    methods: list[MethodReference],
+    lang: str,
+    go_to_page: Callable[[str], None],
+) -> None:
+    ko = lang == "ko"
+    fields = ("시험방법", "허용기준") if ko else ("Test method", "Acceptance criterion")
+    unknown = "공개 자료에서 미확인" if ko else "Unconfirmed in public sources"
+    with st.container(border=True):
+        contents, action = st.columns([4, 1], vertical_alignment="center")
+        rows = []
+        for method in methods:
+            values = "".join(
+                f"<div><dt>{field}</dt><dd>{escape(value.text(lang))}</dd></div>" if value is not None
+                else f'<div><dt>{field}</dt><dd class="ref-unknown">{unknown}</dd></div>'
+                for field, value in zip(fields, (method.method, method.criterion))
+            )
+            rows.append(f'<span class="ref-scope">{escape(method.scope.text(lang))}</span><dl>{values}</dl>')
+        details = "".join(rows) if rows else f'<div class="ref-unknown">{unknown}</div>'
+        contents.html(
+            '<article class="ref-overview">'
+            f'<span class="ref-kicker">{escape(_kind(record, lang))}</span><h4>{escape(_title(record, lang))}</h4>'
+            f'{details}</article>'
+        )
+        action.button(
+            "기시법 검토" if ko else "Review methods", icon=":material/arrow_forward:",
+            key=f"reference_open_{record.key}", width="stretch", on_click=_open_review, args=(go_to_page, record.key),
+        )
+
+
+def _render_country_overview(
+    catalog: tuple[ProductReference, ...], lang: str, go_to_page: Callable[[str], None],
+) -> None:
+    ko = lang == "ko"
+    query = st.session_state.get("reference_query", "")
+    if not query:
+        return
+    matches = search_references(query, catalog)
+    if not matches:
+        st.info("검색 결과가 없습니다. 성분 영문명이나 제품명으로도 검색해 보세요."
+                if ko else "No matches. Try the ingredient in English or search by product name.")
+        return
+    regions = defaultdict(list)
+    # Preserve at least one listing for every represented country or region
+    # when a large imported US catalog matches the same query.
+    for record in matches:
+        if len(regions[record.jurisdiction]) < RESULT_LIMIT:
+            regions[record.jurisdiction].append(record)
+    tests = {method.test.en: method.test.text(lang)
+             for records in regions.values() for record in records for method in record.methods}
+    selected_test = None
+    if tests:
+        options = sorted(tests, key=lambda test: test != "Assay")
+        previous = st.session_state.get("reference_overview_test")
+        selected_test = st.selectbox(
+            "시험 항목" if ko else "Test", options,
+            index=options.index(previous) if previous in options else 0,
+            format_func=tests.__getitem__, key="reference_country_test",
+        )
+        st.session_state.reference_overview_test = selected_test
+    if sum(len(records) for records in regions.values()) < len(matches):
+        st.caption("국가·지역별 상위 30건을 표시합니다. 성분명과 함께 함량이나 제형을 입력해 범위를 좁힐 수 있습니다."
+                   if ko else "Showing up to 30 entries per country or region. Add strength or dosage form to narrow the results.")
+    with st.container(key="reference_overview"):
+        for jurisdiction in sorted(regions, key=("KR", "US", "EU").index):
+            records = regions[jurisdiction]
+            st.subheader(_region(jurisdiction, lang))
+            covered = []
+            remaining = []
+            for record in records:
+                methods = [method for method in record.methods if method.test.en == selected_test]
+                if methods:
+                    covered.append((record, methods))
+                else:
+                    remaining.append(record)
+            for record, methods in covered:
+                _overview_entry(record, methods, lang, go_to_page)
+            if not covered and remaining:
+                _overview_entry(remaining[0], [], lang, go_to_page)
+                remaining = remaining[1:]
+            if remaining:
+                label = (f"이 시험의 공개 근거 미확인 ({len(remaining)})" if ko
+                         else f"Public evidence unconfirmed for this test ({len(remaining)})")
+                with st.expander(label):
+                    for record in remaining:
+                        _overview_entry(record, [], lang, go_to_page)
 
 
 def _remember_comparison() -> None:
@@ -157,9 +276,9 @@ def _remember_comparison() -> None:
     st.session_state.reference_kept_selection = bool(st.session_state.reference_choices)
 
 
-def _render_search_results(catalog: tuple[ProductReference, ...], lang: str) -> None:
+def _render_review_results(catalog: tuple[ProductReference, ...], lang: str) -> None:
     ko = lang == "ko"
-    query = st.session_state.get("reference_query", "")
+    query = st.session_state.get("reference_review_query", "")
     if not query:
         return
 
@@ -167,10 +286,10 @@ def _render_search_results(catalog: tuple[ProductReference, ...], lang: str) -> 
     shown = matches[:RESULT_LIMIT]
     choices = st.session_state.get("reference_choices", [])
     shown_by_key = {record.key: record for record in shown}
-    if st.session_state.get("reference_last_query") != query:
+    if st.session_state.get("reference_last_review_query") != query:
         if not st.session_state.get("reference_kept_selection", False):
             choices = [record.key for record in shown[:2]]
-        st.session_state.reference_last_query = query
+        st.session_state.reference_last_review_query = query
     if set(choices).difference(shown_by_key):
         for record in catalog:
             if record.key in choices:
@@ -236,40 +355,70 @@ def _render_import(lang: str) -> None:
                        if ko else f"{count:,} FDA product entries are searchable in this session.")
 
 
-def render(lang: str, go_to_page: Callable[[str], None], go_to_landing: Callable[[], None]) -> None:
+def _submit_query(prefix: str) -> None:
+    _set_query(prefix, st.session_state.get(f"{prefix}_query_input", ""))
+
+
+def _render_search(prefix: str, lang: str) -> None:
     ko = lang == "ko"
-    actions = st.container(horizontal=True)
-    actions.button("시작 화면" if ko else "Home", icon=":material/arrow_back:", key="reference_home", on_click=go_to_landing)
-    actions.button("분석법 작업공간" if ko else "Analytical methods", icon=":material/science:",
-                   key="reference_to_method", on_click=go_to_page, args=("method",))
-    title = "기시법·허용기준 비교" if ko else "Compare methods and acceptance criteria"
-    summary = ("성분명이나 제품명으로 찾아 공개 근거를 나란히 확인하세요."
-               if ko else "Search by ingredient or product name and view the public evidence side by side.")
-    st.html(
-        STYLE + '<section class="ref-hero"><span class="ref-brand">ToxiGuard VCC</span>'
-        f'<h1>{escape(title)}</h1><p>{escape(summary)}</p></section>'
-    )
-    st.caption("초기 공개 출처 모음 · FDA 품목 파일로 검색을 확장할 수 있습니다."
-               if ko else "Starter collection of public sources. Load FDA product data to expand the search.")
-    st.session_state.setdefault("reference_query_input", st.session_state.get("reference_query", ""))
-    with st.container(key="reference_search_controls"), st.form("reference_search_form", border=False):
+    query = st.session_state.get(f"{prefix}_query", "")
+    widget = f"{prefix}_query_input"
+    if widget not in st.session_state or st.session_state.get(f"{prefix}_bound_query") != query:
+        _set_query(prefix, query)
+    with st.container(key=f"{prefix}_search_controls"), st.form(f"{prefix}_search_form", border=False):
         field, submit = st.columns([4, 1])
-        entered = field.text_input("성분명 또는 제품명" if ko else "Active ingredient or product name",
-                                   placeholder="예: 텔미사르탄, 트윈스타" if ko else "e.g. telmisartan, Twynsta",
-                                   max_chars=150, key="reference_query_input")
-        if submit.form_submit_button("검색" if ko else "Search", type="primary", width="stretch", icon=":material/search:", key="reference_search"):
-            st.session_state.reference_query = entered.strip()
-    if not st.session_state.get("reference_query"):
+        field.text_input("성분명" if ko else "Active ingredient",
+                         placeholder="예: 텔미사르탄" if ko else "e.g. telmisartan", max_chars=150, key=widget)
+        submit.form_submit_button(
+            "검색" if ko else "Search", type="primary", width="stretch", icon=":material/search:",
+            key=f"{prefix}_search", on_click=_submit_query, args=(prefix,),
+        )
+    if not query:
         examples = st.container(horizontal=True)
-        examples.button("텔미사르탄" if ko else "Telmisartan", icon=":material/search:", key="reference_example_api",
-                        on_click=_set_query, args=("텔미사르탄" if ko else "telmisartan",))
-        examples.button("트윈스타" if ko else "Twynsta", icon=":material/search:", key="reference_example_product",
-                        on_click=_set_query, args=("트윈스타" if ko else "Twynsta",))
-    results = st.container()
-    _render_import(lang)
-    with results:
-        _render_search_results((*STARTER_CATALOG, *st.session_state.get("reference_imported", ())), lang)
-        links = st.container(horizontal=True)
-        links.link_button("Drugs@FDA 원문 검색" if ko else "Search Drugs@FDA", FDA_SEARCH_URL, icon=":material/open_in_new:")
-        links.link_button("FDA 공개 용출 시험법" if ko else "FDA public dissolution methods", FDA_DISSOLUTION_URL,
-                          icon=":material/open_in_new:")
+        examples.button(
+            "텔미사르탄" if ko else "Telmisartan", icon=":material/search:", key=f"{prefix}_example_api",
+            on_click=_set_query, args=(prefix, "텔미사르탄" if ko else "telmisartan"),
+        )
+
+
+def render(
+    lang: str,
+    go_to_page: Callable[[str], None],
+    go_to_landing: Callable[[], None],
+    *,
+    review: bool = False,
+) -> None:
+    ko = lang == "ko"
+    st.html(STYLE)
+    actions = st.container(horizontal=True)
+    actions.button("시작 화면" if ko else "Home", icon=":material/home:", key="reference_home", on_click=go_to_landing)
+    if review:
+        actions.button("국가별 요약" if ko else "Country overview", icon=":material/arrow_back:",
+                       key="reference_back_to_countries", on_click=go_to_page, args=("reference",))
+        actions.button("분석법 작업공간" if ko else "Analytical methods", icon=":material/science:",
+                       key="reference_to_method", on_click=go_to_page, args=("method",))
+    else:
+        actions.button("기시법 검토" if ko else "Review methods", icon=":material/arrow_forward:",
+                       key="reference_open_review", on_click=_open_review, args=(go_to_page,))
+    actions.button("문서 추출" if ko else "Document extraction", icon=":material/document_scanner:",
+                   key="reference_open_extract", on_click=go_to_page, args=("extract",))
+
+    if review:
+        with st.container(key="reference_heading"):
+            st.title("기시법 검토" if ko else "Review methods and criteria")
+        st.session_state.setdefault("reference_review_query", st.session_state.get("reference_query", ""))
+        _render_search("reference_review", lang)
+        results = st.container()
+        _render_import(lang)
+        with results:
+            _render_review_results((*STARTER_CATALOG, *st.session_state.get("reference_imported", ())), lang)
+            links = st.container(horizontal=True)
+            links.link_button("Drugs@FDA 원문 검색" if ko else "Search Drugs@FDA", FDA_SEARCH_URL, icon=":material/open_in_new:")
+            links.link_button("FDA 공개 용출 시험법" if ko else "FDA public dissolution methods", FDA_DISSOLUTION_URL,
+                              icon=":material/open_in_new:")
+    else:
+        with st.container(key="reference_heading"):
+            st.title("성분별 기준·시험방법" if ko else "Standards and methods by ingredient")
+            st.caption("국가·지역별 공개 근거" if ko else "Public references by country or region")
+        _render_search("reference", lang)
+        _render_country_overview((*STARTER_CATALOG, *st.session_state.get("reference_imported", ())), lang, go_to_page)
