@@ -57,7 +57,7 @@ def render(lang, section_header=None):
         st.subheader(title)
         st.caption(description)
     with st.expander(t('NORA에서 수정한 가정 불러오기', 'Import assumptions edited in NORA')):
-        uploaded = st.file_uploader(t('NORA 전달 JSON', 'NORA handoff JSON'), type=['json'], key='tel_vcc_upload')
+        uploaded = st.file_uploader(t('NORA 전달 JSON', 'NORA handoff JSON'), type=['json'], key='tel_vcc_upload', max_upload_size=20)
         if st.button(t('패킷 검증 후 적용', 'Validate and apply packet'), key='tel_vcc_apply', disabled=uploaded is None):
             try:
                 if uploaded.size > 100_000:

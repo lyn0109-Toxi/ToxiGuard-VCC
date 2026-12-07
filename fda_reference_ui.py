@@ -10,10 +10,13 @@ from urllib.parse import urlsplit
 
 import streamlit as st
 
+from dmf_reference_ui import render_dmf_import, render_dmf_results
 from fda_product_import import MAX_UPLOAD_BYTES, parse_fda_products
 from fda_reference_catalog import (
     STARTER_CATALOG, MethodReference, ProductReference, ReferenceSource, related_ingredient_references, search_references,
 )
+
+from reference_source_import import EMA_DATA_URL, load_ema_catalog, load_fda_catalog, parse_ema_catalog
 
 
 RESULT_LIMIT = 30
@@ -492,6 +495,7 @@ def _render_country_overview(
         return
     matches = search_references(query, catalog)
     if not matches:
+        render_dmf_results(query, (), lang)
         st.info("현재 공개 자료 모음에 일치하는 자료가 없습니다. 성분 영문명이나 제품명으로도 검색해 보세요."
                 if ko else "No matches in the current public reference collection. Try the ingredient in English or search by product name.")
         return
@@ -506,6 +510,12 @@ def _render_country_overview(
     _render_criteria_summary(visible_matches, lang)
     if related:
         _render_criteria_summary(list(related), lang, related=True)
+    aliases = {
+        item.en for record in (*matches, *related) for item in record.ingredients
+        if query.casefold() in {item.ko.casefold(), item.en.casefold(), record.name.ko.casefold(), record.name.en.casefold()}
+        or record in related
+    }
+    render_dmf_results(query, aliases, lang)
     _render_test_matrix(visible_matches, lang)
     if related:
         _render_test_matrix(list(related), lang, related=True)
@@ -588,34 +598,103 @@ def _render_review_results(catalog: tuple[ProductReference, ...], lang: str) -> 
         _render_comparison([shown_by_key[key] for key in selected], lang)
 
 
+@st.cache_data(ttl=24 * 3600, max_entries=2, show_spinner=False)
+def _download_catalog(region: str) -> tuple[ProductReference, ...]:
+    return load_fda_catalog() if region == "US" else load_ema_catalog()
+
+
+def _reference_catalog() -> tuple[ProductReference, ...]:
+    records = {record.key: record for record in STARTER_CATALOG}
+    for batch in st.session_state.get("reference_official_catalogs", {}).values():
+        records.update((record.key, record) for record in batch)
+    for record in st.session_state.get("reference_imported", ()):
+        records.setdefault(record.key, record)
+    return tuple(records.values())
+
+
+def _render_official_sources(lang: str, *, show_fda_upload: bool = False) -> None:
+    ko = lang == "ko"
+    with st.expander("공식 자료 연동" if ko else "Official data sources", icon=":material/database:"):
+        st.caption(
+            "FDA·EMA 품목 목록을 불러오면 성분명과 제품명 검색에 포함됩니다. 시험방법과 기준은 해당 근거가 확인된 항목에 표시됩니다."
+            if ko else "Load FDA and EMA product lists to expand ingredient and product search. Methods and criteria appear for tests with supporting evidence."
+        )
+        catalogs = st.session_state.setdefault("reference_official_catalogs", {})
+        for region, name, url in (("US", "Drugs@FDA", FDA_DATA_URL), ("EU", "EMA", EMA_DATA_URL)):
+            action, source = st.columns(2)
+            label = f"{name} 품목 불러오기" if ko else f"Load {name} medicines"
+            if action.button(label, key=f"reference_sync_{region}", width="stretch"):
+                try:
+                    with st.spinner(label):
+                        catalogs[region] = _download_catalog(region)
+                except (OSError, ValueError):
+                    st.error(
+                        f"{name} 품목 목록을 불러올 수 없습니다. 공식 파일을 내려받아 적용할 수 있습니다."
+                        if ko else f"Could not load the {name} list. Download the official file and use the file upload."
+                    )
+                else:
+                    st.session_state.reference_import_changed = True
+            source.link_button(f"{name} 공식 데이터" if ko else f"{name} official data", url)
+            if region in catalogs:
+                st.caption(f"{name} 품목 {len(catalogs[region]):,}건 연결"
+                           if ko else f"{len(catalogs[region]):,} {name} entries connected")
+        render_dmf_import(lang)
+        if show_fda_upload and st.checkbox("FDA 파일 사용" if ko else "Use an FDA file", key="reference_fda_offline"):
+            _render_import_controls(lang)
+        if st.checkbox("EMA JSON 파일 사용" if ko else "Use an EMA JSON file", key="reference_ema_offline"):
+            upload = st.file_uploader("EMA 품목 파일" if ko else "EMA medicine file", type=["json"],
+                                      key="reference_ema_upload", max_upload_size=MAX_UPLOAD_BYTES // (1024 * 1024))
+            if st.button("EMA 파일 적용" if ko else "Load EMA file", key="reference_ema_apply", disabled=upload is None):
+                try:
+                    catalogs["EU"] = parse_ema_catalog(upload.getvalue())
+                except ValueError:
+                    st.error("EMA 공식 Medicine pages JSON 파일을 사용하세요."
+                             if ko else "Use the official EMA Medicine pages JSON file.")
+                else:
+                    st.session_state.reference_import_changed = True
+                    st.rerun()
+        links = st.container(horizontal=True)
+        for label, url in (
+            ("식약처 품목 허가정보 API" if ko else "MFDS product API", "https://www.data.go.kr/data/15095677/openapi.do"),
+            ("대한민국약전" if ko else "Korean Pharmacopoeia", "https://nedrug.mfds.go.kr/PPBAG00"),
+            ("USP–NF", "https://online.uspnf.com/"),
+            ("EDQM Knowledge Database", "https://www.edqm.eu/en/knowledge-database"),
+        ):
+            links.link_button(label, url)
+
+
 def _render_import(lang: str) -> None:
     ko = lang == "ko"
     with st.expander("FDA 품목 파일로 검색 범위 넓히기" if ko else "Expand search with an FDA product file", icon=":material/database:"):
-        st.caption("FDA 공식 ZIP 또는 Products.txt를 불러오면 미국 품목 식별 정보를 검색할 수 있습니다. 시험법과 기준은 포함된 공개 근거의 범위에서 표시합니다."
-                   if ko else "Load an official FDA ZIP or Products.txt to find additional US product identities. Methods and limits require their own source evidence.")
-        st.link_button("FDA 공식 파일 열기" if ko else "Open official FDA data files", FDA_DATA_URL)
-        upload = st.file_uploader(
-            "FDA 품목 파일" if ko else "FDA product file", type=["zip", "txt"], key="reference_fda_upload",
-            max_upload_size=MAX_UPLOAD_BYTES // (1024 * 1024),
-        )
-        add, remove = st.columns(2)
-        if add.button("파일 적용" if ko else "Load file", icon=":material/upload:", disabled=upload is None, key="reference_fda_load"):
-            try:
-                products = parse_fda_products(upload.getvalue())
-            except ValueError:
-                st.error("FDA 공식 ZIP 또는 탭으로 구분된 Products.txt 형식을 확인하세요."
-                         if ko else "Use the official FDA ZIP or the tab-delimited Products.txt.")
-            else:
-                st.session_state.reference_imported = products
-                st.session_state.reference_import_changed = True
-        if remove.button("불러온 파일 제거" if ko else "Remove loaded file", key="reference_fda_remove",
-                         disabled=not st.session_state.get("reference_imported")):
-            st.session_state.pop("reference_imported", None)
-            st.session_state.reference_import_changed = True
-        if count := len(st.session_state.get("reference_imported", ())):
-            st.success(f"FDA 품목 {count:,}개를 이 세션에서 검색할 수 있습니다."
-                       if ko else f"{count:,} FDA product entries are searchable in this session.")
+        _render_import_controls(lang)
 
+
+def _render_import_controls(lang: str) -> None:
+    ko = lang == "ko"
+    st.caption("FDA 공식 ZIP 또는 Products.txt를 불러오면 미국 품목 식별 정보를 검색할 수 있습니다. 시험법과 기준은 포함된 공개 근거의 범위에서 표시합니다."
+               if ko else "Load an official FDA ZIP or Products.txt to find additional US product identities. Methods and limits require their own source evidence.")
+    st.link_button("FDA 공식 파일 열기" if ko else "Open official FDA data files", FDA_DATA_URL)
+    upload = st.file_uploader(
+        "FDA 품목 파일" if ko else "FDA product file", type=["zip", "txt"], key="reference_fda_upload",
+        max_upload_size=MAX_UPLOAD_BYTES // (1024 * 1024),
+    )
+    add, remove = st.columns(2)
+    if add.button("파일 적용" if ko else "Load file", icon=":material/upload:", disabled=upload is None, key="reference_fda_load"):
+        try:
+            products = parse_fda_products(upload.getvalue())
+        except ValueError:
+            st.error("FDA 공식 ZIP 또는 탭으로 구분된 Products.txt 형식을 확인하세요."
+                     if ko else "Use the official FDA ZIP or the tab-delimited Products.txt.")
+        else:
+            st.session_state.reference_imported = products
+            st.session_state.reference_import_changed = True
+    if remove.button("불러온 파일 제거" if ko else "Remove loaded file", key="reference_fda_remove",
+                     disabled=not st.session_state.get("reference_imported")):
+        st.session_state.pop("reference_imported", None)
+        st.session_state.reference_import_changed = True
+    if count := len(st.session_state.get("reference_imported", ())):
+        st.success(f"FDA 품목 {count:,}개를 이 세션에서 검색할 수 있습니다."
+                   if ko else f"{count:,} FDA product entries are searchable in this session.")
 
 def _submit_query(prefix: str) -> None:
     _set_query(prefix, st.session_state.get(f"{prefix}_query_input", ""))
@@ -672,9 +751,10 @@ def render(
         st.session_state.setdefault("reference_review_query", st.session_state.get("reference_query", ""))
         _render_search("reference_review", lang)
         results = st.container()
+        _render_official_sources(lang)
         _render_import(lang)
         with results:
-            _render_review_results((*STARTER_CATALOG, *st.session_state.get("reference_imported", ())), lang)
+            _render_review_results(_reference_catalog(), lang)
             links = st.container(horizontal=True)
             links.link_button("Drugs@FDA 원문 검색" if ko else "Search Drugs@FDA", FDA_SEARCH_URL, icon=":material/open_in_new:")
             links.link_button("FDA 공개 용출 시험법" if ko else "FDA public dissolution methods", FDA_DISSOLUTION_URL,
@@ -685,4 +765,7 @@ def render(
             st.caption("국가·지역별 공개 근거 · 시험방법은 요약으로 표시" if ko
                        else "Public references by country or region, with method summaries")
         _render_search("reference", lang)
-        _render_country_overview((*STARTER_CATALOG, *st.session_state.get("reference_imported", ())), lang, go_to_page)
+        results = st.container()
+        _render_official_sources(lang, show_fda_upload=True)
+        with results:
+            _render_country_overview(_reference_catalog(), lang, go_to_page)

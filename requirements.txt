@@ -5,3 +5,4 @@ defusedxml>=0.7.1,<1
 openpyxl>=3.1.5,<4
 scipy>=1.12,<2
 scikit-learn>=1.4,<2
+xlrd>=2.0.1,<3

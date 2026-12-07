@@ -122,7 +122,7 @@ def render_uploads(lang: str) -> None:
     with st.form(f"doc_intake_upload_form_{section}", clear_on_submit=True):
         files = st.file_uploader(bi(lang, "고객 DMF·CTD 파일", "Customer DMF / CTD files"),
             type=["pdf", "docx", "xlsx", "txt", "doc", "xls"], accept_multiple_files=True,
-            key=f"doc_intake_upload_{section}")
+            key=f"doc_intake_upload_{section}", max_upload_size=intake.MAX_FILE_BYTES // (1024 * 1024))
         extra = st.multiselect(bi(lang, "같은 파일을 함께 연결할 섹션 (선택)", "Also link these files to sections (optional)"),
             [x for x in all_ids if x != section], format_func=lambda x: section_label(x, lang),
             key=f"doc_intake_extra_{section}")

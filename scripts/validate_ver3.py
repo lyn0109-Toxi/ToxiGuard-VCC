@@ -177,6 +177,28 @@ def reference_matrix_rows(markup: str) -> dict[str, dict[str, tuple[str, ...]]]:
     return matrices
 
 
+def assert_public_dmf_lists() -> None:
+    from dmf_reference import parse_dmf_file
+
+    quarterly = (
+        b"DMF#,STATUS,TYPE,SUBMIT DATE,HOLDER,SUBJECT\n"
+        b"000191,A,2,,Example Holder,Example Substance\n"
+        b"000192,A,20,,Not Type II,Example Substance\n"
+    )
+    reference = (
+        b"Appl Type/Number,Holder,Subject,Payment Date,Completeness Assessment Review Date\n"
+        b"MF 000191,Example Holder,Example Substance,,\n"
+    )
+    assert set(parse_dmf_file(quarterly)) == {"000191"}
+    assert parse_dmf_file(reference, reference_list=True) == {"000191"}
+    try:
+        parse_dmf_file(quarterly, reference_list=True)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Quarterly DMF list accepted as the ANDA reference list")
+
+
 def assert_public_reference_search() -> None:
     page = AppTest.from_file(str(APP))
     page.query_params["lang"] = "ko"
@@ -661,6 +683,7 @@ def assert_body_translation() -> None:
 def main() -> None:
     assert_localization_schema_and_extension_idempotency()
     test = assert_landing_and_entry()
+    assert_public_dmf_lists()
     assert_public_reference_search()
     assert_product_reference_scope()
     assert_navigation_and_session_persistence(test)

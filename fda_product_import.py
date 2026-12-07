@@ -149,7 +149,7 @@ def _marketing_statuses(tables: dict[str, bytes]) -> dict[tuple[str, str], tuple
     return {identity: tuple(labels.values()) for identity, labels in statuses.items()}
 
 
-def parse_fda_products(data: bytes) -> tuple[ProductReference, ...]:
+def parse_fda_products(data: bytes, *, official_download: bool = False) -> tuple[ProductReference, ...]:
     """Parse an FDA data ZIP or standalone Products.txt as identity candidates."""
     if not data or len(data) > MAX_UPLOAD_BYTES:
         raise ValueError("The FDA product upload is empty or exceeds the size limit.")
@@ -165,6 +165,8 @@ def parse_fda_products(data: bytes) -> tuple[ProductReference, ...]:
 
     application_types = _application_types(tables)
     marketing_statuses = _marketing_statuses(tables)
+    source_title = (Localized("FDA 공식 품목 데이터", "Official Drugs@FDA product data")
+                    if official_download else _PRODUCT_SOURCE)
     products = {}
     for row in _rows(tables[filename], filename):
         application, product = identity = _identity(row)
@@ -173,6 +175,8 @@ def parse_fda_products(data: bytes) -> tuple[ProductReference, ...]:
         name = row["DrugName"]
         ingredients = tuple(Localized(item.strip(), item.strip()) for item in row["ActiveIngredient"].split(";") if item.strip())
         if not name or not ingredients:
+            if official_download:
+                continue
             raise ValueError("A Drugs@FDA product is missing its name or active ingredient.")
 
         form = row["Form"]
@@ -188,7 +192,7 @@ def parse_fda_products(data: bytes) -> tuple[ProductReference, ...]:
             dosage_form=Localized(form, form), jurisdiction="US", kind="product",
             aliases=(application, f"{application_type}{application}", f"{application}-{product}"),
             identifier=identifier,
-            identity_source=ReferenceSource(title=_PRODUCT_SOURCE, url=f"{_APPLICATION_OVERVIEW}{application}",
+            identity_source=ReferenceSource(title=source_title, url=f"{_APPLICATION_OVERVIEW}{application}",
                                             identifier=identifier, locator=locator),
             product_number=product, route=Localized(route, route) if route else None,
             marketing_status=marketing_statuses.get(identity, ()),

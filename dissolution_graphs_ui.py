@@ -50,7 +50,7 @@ def render(lang, scope):
                            "Use the same units for measured/expected; apply any justified blank or baseline correction before entry. Prep means independent preparation; replicate means repeat injection."))
             st.caption(help_text)
             st.download_button(t("빈 CSV 양식","Blank CSV template"), ",".join(fields)+"\n", f"vcc_{kind}_template.csv", "text/csv",key=prefix+kind+"_template")
-            col = st.file_uploader(t("비기밀 CSV 파일","Non-confidential CSV file"),type=["csv"],key=prefix+kind+"_csv")
+            col = st.file_uploader(t("비기밀 CSV 파일","Non-confidential CSV file"),type=["csv"],key=prefix+kind+"_csv",max_upload_size=20)
             if not col:
                 return []
             if col.size>400000:
