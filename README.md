@@ -19,6 +19,23 @@ The opening page gives document review, calculation/validation and analytical me
 The analytical workspace groups the test catalog into six selectable families and separates product identity, dose basis, method evidence, preparations and exports. Sample and reference preparation diagrams show original amounts, stock volumes, each aliquot/final-volume step and calculated concentrations only after the core validates the complete preparation. Potency, conversion and extraction assumptions remain visible above the diagrams; full equations and substitutions remain available. Input completion, source review and experimental support are distinct states, without an approval score. Per-value sources use a focused field editor, with a separate full-source table. Reports label unavailable daily mass or volume explicitly in Korean and English. The separate example document-review profile is collapsed on the analytical page.
 Whole-matrix digestion preparations label total matrix mass and matrix concentration explicitly in diagrams, reports and Excel. Dilution edits reconcile before review states render; editor revisions consume additions, deletions and cleared values once so an invalidated review cannot remain visible in the same completed render.
 
+## Public ingredient and product lookup
+
+VCC searches its sourced catalog first. When a name has no local match, it sends
+the search term to [Drugs@FDA](https://open.fda.gov/apis/drug/drugsfda/) and can
+use [NLM RxNorm](https://lhncbc.nlm.nih.gov/RxNav/APIs/api-RxNorm.findRxcuiByString.html)
+to identify ingredients. These sources provide identity and regulatory links.
+The criteria and method views display details supplied by their cited documents.
+
+If the live FDA API is unavailable, VCC searches the two unchanged FDA tables in
+`data/drugsatfda-2019-07-02.zip` and labels every result as historical. The tables
+are from the [FDA openFDA repository’s July 2019 archive](https://github.com/FDA/openfda/blob/00d287604ab53a84a75bb0840f04b1d0c189052a/openfda/drugsfda/tests/drugsatfda.zip).
+
+To enable [MFDS drug product lookup](https://www.data.go.kr/data/15095677/openapi.do),
+set `VCC_MFDS_SERVICE_KEY` in the app environment or as a top-level Streamlit
+Community Cloud secret. It enables Korean product-name and supported
+ingredient-name queries within MFDS's published coverage.
+
 ## Examples and session behavior
 
 This is an editable prototype **started from example data**, including the Naltrexone product profile, document statuses, specification values, and test results. It does not start an empty production project. Replace examples with project evidence before relying on the draft. Sample provenance is shown in the workspace and exported memo.

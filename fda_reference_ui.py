@@ -3,10 +3,13 @@
 from collections import Counter, defaultdict
 from collections.abc import Callable
 from base64 import b64encode
+from dataclasses import dataclass
 from difflib import get_close_matches
 from functools import lru_cache
 from html import escape
+from os import getenv
 from pathlib import Path
+from unicodedata import normalize
 from urllib.parse import urlsplit
 
 import streamlit as st
@@ -17,7 +20,12 @@ from fda_reference_catalog import (
     STARTER_CATALOG, MethodReference, ProductReference, ReferenceSource, related_ingredient_references, search_ingredients, search_references,
 )
 
-from reference_source_import import EMA_DATA_URL, load_ema_catalog, load_fda_catalog, parse_ema_catalog
+from mfds_reference import MfdsLookupError, search_mfds_products
+from reference_source_import import (
+    EMA_DATA_URL, load_ema_catalog, load_fda_archive, load_fda_catalog, parse_ema_catalog,
+    search_fda_archive, search_fda_products,
+)
+from rxnorm_reference import search_rxnorm_ingredients
 
 
 RESULT_LIMIT = 30
@@ -494,6 +502,7 @@ def _render_country_overview(
     query = st.session_state.get("reference_query", "")
     if not query:
         return
+    catalog = _catalog_for_query(query, catalog, lang, widget_prefix="reference")
     matches = search_references(query, catalog)
     if not matches:
         render_dmf_results(query, (), lang)
@@ -548,6 +557,7 @@ def _render_review_results(catalog: tuple[ProductReference, ...], lang: str) -> 
     if not query:
         return
 
+    catalog = _catalog_for_query(query, catalog, lang, widget_prefix="reference_review")
     matches = search_references(query, catalog)
     related = related_ingredient_references(query, matches, catalog)
     shown = matches[:RESULT_LIMIT]
@@ -562,6 +572,10 @@ def _render_review_results(catalog: tuple[ProductReference, ...], lang: str) -> 
         for record in catalog:
             if record.key in choices:
                 shown_by_key.setdefault(record.key, record)
+        for result in st.session_state.get("reference_live_searches", {}).values():
+            for record in result.records:
+                if record.key in choices:
+                    shown_by_key.setdefault(record.key, record)
     choices = [key for key in choices if key in shown_by_key]
     if not choices and st.session_state.get("reference_import_changed"):
         choices = [record.key for record in shown[:2]]
@@ -613,6 +627,113 @@ def _reference_catalog() -> tuple[ProductReference, ...]:
     return tuple(records.values())
 
 
+@dataclass(frozen=True)
+class _PublicLookup:
+    records: tuple[ProductReference, ...]
+    failed: tuple[str, ...]
+    archived: bool
+
+
+@st.cache_resource(show_spinner=False)
+def _archive_catalog() -> tuple[ProductReference, ...]:
+    return load_fda_archive()
+
+
+@st.cache_data(ttl=3600, max_entries=128, show_spinner=False)
+def _live_fda(query: str) -> tuple[ProductReference, ...]:
+    return search_fda_products(query)
+
+
+@st.cache_data(ttl=3600, max_entries=128, show_spinner=False)
+def _live_rxnorm(query: str) -> tuple[ProductReference, ...]:
+    return search_rxnorm_ingredients(query)
+
+
+@st.cache_data(ttl=3600, max_entries=128, show_spinner=False)
+def _live_mfds(query: str, service_key: str) -> tuple[ProductReference, ...]:
+    return search_mfds_products(query, service_key)
+
+
+def _fetch_public_lookup(query: str, *, english_query: bool, from_product: bool | None, key: str) -> _PublicLookup:
+    records = []
+    failed = []
+    archived = False
+    if key:
+        try:
+            records.extend(_live_mfds(query, key))
+        except (MfdsLookupError, OSError, ValueError):
+            failed.append("MFDS")
+    if english_query:
+        try:
+            fda_products = _live_fda(query)
+        except (OSError, ValueError):
+            failed.append("Drugs@FDA")
+            fda_products = ()
+        records.extend(fda_products)
+        found_ingredient = (search_ingredients(query, fda_products, from_product=False)
+                            if from_product is False else fda_products)
+        if from_product is not True and not found_ingredient:
+            try:
+                records.extend(_live_rxnorm(query))
+            except (OSError, ValueError):
+                failed.append("RxNorm")
+        if "Drugs@FDA" in failed:
+            try:
+                historical = search_fda_archive(query, _archive_catalog())
+            except (OSError, ValueError):
+                failed.append("FDA archive")
+            else:
+                archived = bool(historical)
+                records.extend(historical)
+    return _PublicLookup(tuple(records), tuple(failed), archived)
+
+
+def _catalog_for_query(
+    query: str, catalog: tuple[ProductReference, ...], lang: str, *,
+    widget_prefix: str, from_product: bool | None = None,
+) -> tuple[ProductReference, ...]:
+    """Look up catalog misses once per query, keeping local evidence available."""
+    if from_product is None:
+        matches = search_references(query, catalog)
+    else:
+        matches = search_ingredients(query, catalog, from_product=from_product)
+    if matches:
+        return catalog
+
+    term = " ".join(normalize("NFKC", query).split())
+    if not 2 <= len(term) <= 150 or not any(char.isalnum() for char in term):
+        return catalog
+
+    ko = lang == "ko"
+    key = getenv("VCC_MFDS_SERVICE_KEY", "").strip()
+    english_query = any("a" <= char <= "z" for char in term.casefold()) or (term.isascii() and term.isdigit())
+    if not (key or english_query):
+        st.caption("식약처 실시간 조회가 연결되기 전에는 영문 성분명으로 미국 공개 자료를 조회할 수 있습니다."
+                   if ko else "Search U.S. public sources with the English ingredient name. Live MFDS lookup requires a configured connection.")
+        return catalog
+
+    attempts = st.session_state.setdefault("reference_live_searches", {})
+    token = (term, from_product)
+    if token not in attempts:
+        with st.spinner("공식 자료를 조회하는 중입니다." if ko else "Searching official sources."):
+            attempts[token] = _fetch_public_lookup(term, english_query=english_query, from_product=from_product, key=key)
+        if len(attempts) > 12:
+            attempts.pop(next(iter(attempts)))
+    result = attempts[token]
+
+    if result.failed:
+        sources = ", ".join(result.failed)
+        notice = (f"실시간 조회에 연결하지 못했습니다 · {sources}" if ko else f"Live lookup unavailable · {sources}")
+        st.caption(notice)
+        if result.archived:
+            st.caption("2019년 FDA 보관본에서 찾은 품목을 표시합니다." if ko else "Showing matches from the 2019 FDA archive.")
+        if st.button("실시간 조회 다시 시도" if ko else "Retry live lookup", key=f"{widget_prefix}_retry_lookup"):
+            attempts.pop(token)
+            st.rerun()
+
+    return (*catalog, *result.records)
+
+
 def render_ingredient_lookup(query: str, lang: str, *, from_product: bool, selection_key: str) -> None:
     """Browse the shared reference catalog without editing an analytical record."""
     ko = lang == "ko"
@@ -622,7 +743,8 @@ def render_ingredient_lookup(query: str, lang: str, *, from_product: bool, selec
                 else "Enter a product name to find its ingredients.")
         return
 
-    catalog = _reference_catalog()
+    catalog = _catalog_for_query(query, _reference_catalog(), lang, widget_prefix="am_reference",
+                                 from_product=from_product)
     matches = search_ingredients(query, catalog, from_product=from_product)
     if not matches:
         st.info("현재 자료에서 일치하는 원료를 찾지 못했습니다. 성분 영문명이나 제품 표기를 확인하세요."

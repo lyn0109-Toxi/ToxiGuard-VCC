@@ -5,6 +5,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 import re
 import sys
+from unittest.mock import patch
 
 import pandas as pd
 from streamlit.testing.v1 import AppTest
@@ -175,6 +176,54 @@ def reference_matrix_rows(markup: str) -> dict[str, dict[str, tuple[str, ...]]]:
             rows[test] = states
         matrices[kind] = rows
     return matrices
+
+
+def assert_live_reference_lookup() -> None:
+    from io import BytesIO
+    import json
+    from urllib.parse import parse_qs, urlsplit
+
+    from reference_source_import import search_fda_products
+
+    data = {"results": [{"application_number": "ANDA099123", "products": [
+        {"brand_name": "Example Statin", "product_number": "001", "dosage_form": "TABLET",
+         "active_ingredients": [{"name": "EXAMPLEATE CALCIUM", "strength": "10 MG"}]},
+        {"brand_name": "Unrelated Product", "product_number": "002", "dosage_form": "TABLET",
+         "active_ingredients": [{"name": "UNRELATED", "strength": "15 MG"}]},
+    ]}]}
+    with patch("reference_source_import.urlopen", return_value=BytesIO(json.dumps(data).encode())) as fetch:
+        records = search_fda_products("exampleate calcium")
+    query = parse_qs(urlsplit(fetch.call_args.args[0]).query)
+    assert 'products.active_ingredients.name:"exampleate calcium"' in query["search"][0]
+    assert len(records) == 1 and records[0].name.en == "Example Statin"
+    assert not records[0].methods
+
+    with patch("reference_source_import.urlopen", return_value=BytesIO(json.dumps(data).encode())) as fetch:
+        records = search_fda_products("Example Statin 10")
+    query = parse_qs(urlsplit(fetch.call_args.args[0]).query)
+    assert 'products.brand_name:"Example Statin"' in query["search"][0]
+    assert len(records) == 1 and records[0].strength == "10 MG"
+
+    page = AppTest.from_file(str(APP))
+    page.query_params["lang"] = "ko"
+    with patch("fda_reference_ui._live_fda", return_value=records) as live:
+        page.run(timeout=30)
+        page.text_input(key="landing_reference_query").set_value("exampleate calcium")
+        next(button for button in page.button if button.label == "기시법·기준 비교").click().run(timeout=30)
+        assert_current_page(page, "reference")
+        text = collect_visible_text(page)
+        assert "Example Statin" in text and "공개 자료에서 미확인" in text
+        assert "Unrelated Product" not in text
+        page.run(timeout=30)
+        assert live.call_count == 1
+
+    with patch("fda_reference_ui._live_fda", side_effect=OSError), patch("fda_reference_ui._live_rxnorm"):
+        page.text_input(key="reference_query_input").set_value("fluconazole")
+        page.button(key="reference_search").click().run(timeout=30)
+        assert_current_page(page, "reference")
+        text = collect_visible_text(page)
+        assert "2019년 FDA 보관본" in text and "FLUCONAZOLE" in text
+        assert "실시간 조회에 연결하지 못했습니다" in text
 
 
 def assert_workspace_ingredient_lookup() -> None:
@@ -749,9 +798,12 @@ def main() -> None:
     assert_localization_schema_and_extension_idempotency()
     test = assert_landing_and_entry()
     assert_public_dmf_lists()
-    assert_workspace_ingredient_lookup()
-    assert_public_reference_search()
-    assert_product_reference_scope()
+    with patch.dict("os.environ", {"VCC_MFDS_SERVICE_KEY": ""}), patch("fda_reference_ui._live_rxnorm", return_value=()):
+        assert_live_reference_lookup()
+        with patch("fda_reference_ui._live_fda", return_value=()):
+            assert_workspace_ingredient_lookup()
+            assert_public_reference_search()
+            assert_product_reference_scope()
     assert_navigation_and_session_persistence(test)
     assert_calculation_inputs_survive_navigation()
     assert_edited_validation_criteria_and_q14_survive_navigation()
