@@ -177,6 +177,71 @@ def reference_matrix_rows(markup: str) -> dict[str, dict[str, tuple[str, ...]]]:
     return matrices
 
 
+def assert_workspace_ingredient_lookup() -> None:
+    from analytical_workspace import new_workspace, select_tests
+    from fda_product_import import parse_fda_products
+
+    workspace = new_workspace()
+    workspace["product"].update(name="telmisartan", api_name="telmisartan")
+    select_tests(workspace, ["assay"])
+    workspace["tests"]["assay"]["specification"] = "Existing workspace specification"
+    workspace["tests"]["assay"]["procedure"] = "Existing workspace procedure"
+
+    imported = parse_fda_products(
+        b"ApplNo\tProductNo\tForm\tStrength\tDrugName\tActiveIngredient\n"
+        b"042123\t001\tTABLET;ORAL\t25 MG\tExample Brand\tExample Ingredient\n"
+    )
+    page = AppTest.from_file(str(APP))
+    page.query_params.update({"enter": "1", "page": "method", "lang": "ko"})
+    page.session_state["analytical_method_workspace"] = workspace
+    page.session_state["reference_imported"] = imported
+    page.run(timeout=30)
+    assert_current_page(page, "method")
+    before = deepcopy(page.session_state["analytical_method_workspace"])
+
+    def search(widget: str, query: str) -> None:
+        page.text_input(key=widget).set_value(query)
+        next(button for button in page.button if button.label == "원료 검색").click().run(timeout=30)
+        assert_current_page(page, "method")
+
+    def reference_details() -> str:
+        return "\n".join(element.value for element in page.get("html")
+                         if 'class="ref-test-detail"' in element.value or 'class="ref-identity"' in element.value
+                         or 'class="ref-card ref-identity"' in element.value)
+
+    search("am_guide_chemical", "텔미사르탄")
+    assert page.radio(key="am_reference_ingredient").value is None
+    assert not reference_details()
+    page.radio(key="am_reference_ingredient").set_value("telmisartan").run(timeout=30)
+    assert all(value in reference_details() for value in ("98.0–101.0%", "98.0–102.0%", "비수 전위차적정"))
+
+    search("am_guide_chemical", "Amlodipine")
+    options = page.radio(key="am_reference_ingredient").options
+    assert len(options) == 2 and all("Telmisartan" not in option for option in options)
+    page.radio(key="am_reference_ingredient").set_value("amlodipine besylate").run(timeout=30)
+    assert "이 원료의 허용기준과 시험방법은 현재 수록된 자료에서 미확인입니다." in collect_visible_text(page)
+    assert "비수 전위차적정" not in reference_details()
+
+    page.radio(key="am_guide_type").set_value(1).run(timeout=30)
+    page.text_input(key="am_guide_maker").set_value("Pfizer")
+    search("am_guide_product", "tyrenol")
+    text = collect_visible_text(page)
+    assert "일치하는 원료를 찾지 못했습니다" in text and "Tylenol" in text
+    assert all(widget.key != "am_reference_ingredient" for widget in page.radio)
+    search("am_guide_product", "Tylenol")
+    page.radio(key="am_reference_ingredient").set_value("acetaminophen").run(timeout=30)
+    text = reference_details()
+    assert all(value in text for value in ("98.0–102.0%", "Kenvue Brands LLC", "이 출처에서 미확인"))
+    assert "비수 전위차적정" not in text
+
+    search("am_guide_product", "Example Brand")
+    page.radio(key="am_reference_ingredient").set_value("example ingredient").run(timeout=30)
+    assert_current_page(page, "method")
+    text = collect_visible_text(page)
+    assert "Example Brand" in text and "이 원료의 허용기준과 시험방법은 현재 수록된 자료에서 미확인입니다." in text
+    assert page.session_state["analytical_method_workspace"] == before
+
+
 def assert_public_dmf_lists() -> None:
     from dmf_reference import parse_dmf_file
 
@@ -684,6 +749,7 @@ def main() -> None:
     assert_localization_schema_and_extension_idempotency()
     test = assert_landing_and_entry()
     assert_public_dmf_lists()
+    assert_workspace_ingredient_lookup()
     assert_public_reference_search()
     assert_product_reference_scope()
     assert_navigation_and_session_persistence(test)

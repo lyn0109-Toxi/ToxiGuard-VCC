@@ -10,6 +10,7 @@ from typing import Any
 import pandas as pd
 import streamlit as st
 from dissolution_planning_ui import render as render_dissolution_planning
+from fda_reference_ui import render_ingredient_lookup
 from analytical_visuals import UI_BUILD, STYLE, flow_html, icon_html, missing_preparation, section_html, status_html
 from analytical_intake import CASE_LINKS, Q6A_URL, TEST_CRITERIA, build_plan, case_preview, existing_conflicts
 
@@ -223,7 +224,7 @@ def _guided_method_start(lang: str) -> None:
         initial = 1 if s["product"]["material_type"] == "finished_product" else 0
         is_finished = st.radio(pick("Analysis target", "분석 대상"), (0, 1), index=initial, horizontal=True, key="am_guide_type",
                                format_func=lambda i: pick("Finished drug product", "완제의약품") if i else pick("Raw material", "원료"))
-        with st.form("am_guide_form", border=False, enter_to_submit=False):
+        with st.form("am_guide_form", border=False):
             chemical_name = product_name = manufacturer = ""
             form = "unknown"
             p = s["product"]
@@ -241,8 +242,9 @@ def _guided_method_start(lang: str) -> None:
                 kind = c1.selectbox(pick("Material type", "원료 구분"), kinds, index=initial_material, format_func=lambda v: label(v, lang), key="am_guide_material")
                 chemical_name = c2.text_input(pick("Substance name (chemical name)", "물질명 (화학명)"), value=(p["name"] or p["api_name"]) if p["material_type"] != "finished_product" else "", key="am_guide_chemical")
             market = st.text_input(pick("Target market (optional)", "대상 시장 (선택)"), value=p["market"], key="am_guide_market")
-            submitted = st.form_submit_button(pick("Show all tests and criteria", "전체 시험항목·기준 보기"), type="primary")
+            submitted = st.form_submit_button(pick("Find ingredients", "원료 검색"), type="primary")
         if submitted:
+            st.session_state.pop("am_reference_ingredient", None)
             try:
                 plan = build_plan(kind, chemical_name, product_name, manufacturer, form, market)
             except ValueError:
@@ -253,53 +255,61 @@ def _guided_method_start(lang: str) -> None:
         plan = st.session_state.get("am_guided_plan")
         if not plan or (plan.kind == "finished_product") != bool(is_finished):
             return
-        st.markdown("### " + pick("Test items and acceptance criteria", "시험항목 및 허용기준"))
-        caption = " · ".join(v for v in (plan.chemical_name or plan.product_name, plan.manufacturer,
-                                         FORM_LABELS[plan.form][int(ko)] if plan.kind == "finished_product" else label(plan.kind, lang), plan.market) if v)
-        st.text(caption)
-        if not plan.identified:
-            st.info(pick("Product not identified. Complete the product name before opening its test record.", "제조사만 입력되어 제품은 미확인입니다. 아래는 일반 검토 후보이며, 제품명을 입력하면 해당 시험 기록을 열 수 있습니다."))
-        elif plan.kind == "finished_product" and plan.form == "unknown":
-            st.info(pick("Dosage form not confirmed. No dosage-form-specific tests are suggested.", "제형이 미확인이라 용출·무균 등 제형별 시험 후보는 아직 제시하지 않습니다."))
-        st.caption(pick("Planning candidates only. Verify the applicable source, version and scope before recording any method or limit.", "검토 후보이며 적용이 확정된 시험은 아닙니다. 시험법·수치 기준은 적용 원문, 버전과 범위를 확인해 기록하세요."))
-        example = case_preview(plan)
-        can_open = plan.identified and example != "twynsta_strength_needed"
-        conflict = can_open and existing_conflicts(plan, s)
-        for target in plan.candidates:
-            with st.container(border=True):
-                test, criterion = st.columns([1, 2], vertical_alignment="center")
-                title = test_label(target, s, lang)
-                if can_open and not conflict:
-                    if test.button(title, key=f"am_guide_open_{target}", width="stretch",
-                                   icon=":material/arrow_forward:",
-                                   help=pick("Open test method details", "시험방법 상세 열기")):
-                        # Only attach the subject after checking for conflicting records.
-                        s["product"].update({key: value for key, value in plan.context.items() if value})
-                        _open_test_record(target, 1)
-                else:
-                    test.text(title)
-                criterion.write(TEST_CRITERIA[target][int(ko)])
-        if example == "twynsta_strength_needed":
-            st.info(pick("Enter the exact strength to open a Korean Twynsta example, e.g., Twynsta 40/5 mg.", "트윈스타는 함량을 구분해야 합니다. 한국 40/5 사례는 ‘트윈스타정 40/5 mg’으로 입력하세요."))
-        elif example:
-            raw = example == "telmisartan"
-            title = pick("Korea example · Telmisartan drug substance", "한국 원료 사례 · 텔미사르탄") if raw else pick("Korea example · Twynsta 40/5 mg tablets", "한국 완제 사례 · 트윈스타정 40/5 mg")
-            st.markdown("#### " + title)
-            with st.expander(pick("Sources and items to check", "출처와 시험별 확인 항목"), expanded=True):
-                if raw:
-                    st.write(pick("C₃₃H₃₀N₄O₂. Review identity, assay on the applicable basis, related substances and loss on drying. Check process-dependent residual solvents separately. Do not reuse any tablet dissolution method.", "C₃₃H₃₀N₄O₂. 확인·함량(보고 기준 포함)·유연물질·건조감량을 검토하고, 잔류용매는 제조공정에 따라 별도 확인합니다. 정제 용출법을 원료에 가져오지 않습니다."))
-                    keys = ("kp", "kp26_api", "usp_api")
-                else:
-                    st.write(pick("Telmisartan 40 mg + amlodipine 5 mg (as besylate). Review identification, separate assays and impurity control for both actives, dosage-unit uniformity, and dissolution by active ingredient. Keep QC release dissolution separate from comparative dissolution.", "텔미사르탄 40 mg + 암로디핀 5 mg(베실산염으로서). 두 성분의 확인·함량·유연물질을 구분하고 제제균일성·성분별 용출을 검토합니다. 출하용 용출과 동등성 평가용 비교용출은 별도로 기록합니다."))
-                    keys = ("tw_mfds", "tw_review", "kp", "be", "usp_combo")
-                for key in (*keys, "q6a", "q14", "q2"):
-                    label_text, url = CASE_LINKS[key]
-                    st.markdown(f"- [{label_text}]({url})")
-                st.caption(pick("References only; no specification or method has been accepted or copied into the record.", "출처 안내용입니다. 적용 판본·시행일과 품목별 허가 규격을 대조하기 전에는 시험조건·수치 기준을 자동 입력하지 않습니다."))
-        if plan.kind in {"api", "finished_product"} and not example:
-            st.link_button(pick("ICH Q6A · chemical new drugs; check scope", "ICH Q6A · 화학물질 신약, 적용 범위 확인"), Q6A_URL)
-        if conflict:
-            st.warning(pick("Existing records belong to a different or unconfirmed subject. They were not changed. Open a separate app session to start this review.", "기존 기록이 다른 대상이거나 대상을 확인할 수 없어 변경하지 않았습니다. 이 검토를 시작하려면 별도 앱 세션을 여세요."))
+        if is_finished and plan.manufacturer:
+            st.caption(pick(
+                "The catalog is searched by product name. Check the company and strength in the linked label.",
+                "자료는 제품명으로 조회합니다. 업체와 함량은 연결된 원문에서 확인하세요.",
+            ))
+        render_ingredient_lookup(plan.product_name if is_finished else plan.chemical_name, lang,
+                                 from_product=bool(is_finished), selection_key="am_reference_ingredient")
+        with st.expander(pick("Plan tests and create a review record", "검토 계획 및 시험 기록 작성")):
+            caption = " · ".join(v for v in (plan.chemical_name or plan.product_name, plan.manufacturer,
+                                             FORM_LABELS[plan.form][int(ko)] if plan.kind == "finished_product" else label(plan.kind, lang), plan.market) if v)
+            st.text(caption)
+            if not plan.identified:
+                st.info(pick("Product not identified. Complete the product name before opening its test record.", "제조사만 입력되어 제품은 미확인입니다. 아래는 일반 검토 후보이며, 제품명을 입력하면 해당 시험 기록을 열 수 있습니다."))
+            elif plan.kind == "finished_product" and plan.form == "unknown":
+                st.info(pick("Dosage form not confirmed. No dosage-form-specific tests are suggested.", "제형이 미확인이라 용출·무균 등 제형별 시험 후보는 아직 제시하지 않습니다."))
+            st.caption(pick("Planning candidates only. Verify the applicable source, version and scope before recording any method or limit.", "검토 후보이며 적용이 확정된 시험은 아닙니다. 시험법·수치 기준은 적용 원문, 버전과 범위를 확인해 기록하세요."))
+            example = case_preview(plan)
+            can_open = plan.identified and example != "twynsta_strength_needed"
+            conflict = can_open and existing_conflicts(plan, s)
+            for target in plan.candidates:
+                with st.container(border=True):
+                    test, criterion = st.columns([1, 2], vertical_alignment="center")
+                    title = test_label(target, s, lang)
+                    if can_open and not conflict:
+                        if test.button(title, key=f"am_guide_open_{target}", width="stretch",
+                                       icon=":material/arrow_forward:",
+                                       help=pick("Open test method details", "시험방법 상세 열기")):
+                            # Only attach the subject after checking for conflicting records.
+                            s["product"].update({key: value for key, value in plan.context.items() if value})
+                            _open_test_record(target, 1)
+                    else:
+                        test.text(title)
+                    criterion.write(TEST_CRITERIA[target][int(ko)])
+            if example == "twynsta_strength_needed":
+                st.info(pick("Enter the exact strength to open a Korean Twynsta example, e.g., Twynsta 40/5 mg.", "트윈스타는 함량을 구분해야 합니다. 한국 40/5 사례는 ‘트윈스타정 40/5 mg’으로 입력하세요."))
+            elif example:
+                raw = example == "telmisartan"
+                title = pick("Korea example · Telmisartan drug substance", "한국 원료 사례 · 텔미사르탄") if raw else pick("Korea example · Twynsta 40/5 mg tablets", "한국 완제 사례 · 트윈스타정 40/5 mg")
+                st.markdown("#### " + title)
+                with st.container(border=True):
+                    st.caption(pick("Sources and items to check", "출처와 시험별 확인 항목"))
+                    if raw:
+                        st.write(pick("C₃₃H₃₀N₄O₂. Review identity, assay on the applicable basis, related substances and loss on drying. Check process-dependent residual solvents separately. Do not reuse any tablet dissolution method.", "C₃₃H₃₀N₄O₂. 확인·함량(보고 기준 포함)·유연물질·건조감량을 검토하고, 잔류용매는 제조공정에 따라 별도 확인합니다. 정제 용출법을 원료에 가져오지 않습니다."))
+                        keys = ("kp", "kp26_api", "usp_api")
+                    else:
+                        st.write(pick("Telmisartan 40 mg + amlodipine 5 mg (as besylate). Review identification, separate assays and impurity control for both actives, dosage-unit uniformity, and dissolution by active ingredient. Keep QC release dissolution separate from comparative dissolution.", "텔미사르탄 40 mg + 암로디핀 5 mg(베실산염으로서). 두 성분의 확인·함량·유연물질을 구분하고 제제균일성·성분별 용출을 검토합니다. 출하용 용출과 동등성 평가용 비교용출은 별도로 기록합니다."))
+                        keys = ("tw_mfds", "tw_review", "kp", "be", "usp_combo")
+                    for key in (*keys, "q6a", "q14", "q2"):
+                        label_text, url = CASE_LINKS[key]
+                        st.markdown(f"- [{label_text}]({url})")
+                    st.caption(pick("References only; no specification or method has been accepted or copied into the record.", "출처 안내용입니다. 적용 판본·시행일과 품목별 허가 규격을 대조하기 전에는 시험조건·수치 기준을 자동 입력하지 않습니다."))
+            if plan.kind in {"api", "finished_product"} and not example:
+                st.link_button(pick("ICH Q6A · chemical new drugs; check scope", "ICH Q6A · 화학물질 신약, 적용 범위 확인"), Q6A_URL)
+            if conflict:
+                st.warning(pick("To start a new review record for this subject, open a separate app session.", "이 대상의 시험 검토 기록을 새로 작성하려면 별도 앱 세션을 여세요."))
 
 
 def _test_cards(lang: str) -> None:

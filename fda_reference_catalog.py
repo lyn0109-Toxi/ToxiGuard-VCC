@@ -60,6 +60,7 @@ TELMISARTAN = Localized("텔미사르탄", "Telmisartan")
 AMLODIPINE = Localized("암로디핀", "Amlodipine")
 AMLODIPINE_BESYLATE = Localized("암로디핀베실산염", "Amlodipine besylate")
 INDAPAMIDE = Localized("인다파미드", "Indapamide")
+ACETAMINOPHEN = Localized("아세트아미노펜", "Acetaminophen")
 DRUG_SUBSTANCE = Localized("원료의약품", "Drug substance")
 TABLET = Localized("정제", "Tablet")
 ORAL = Localized("경구", "Oral")
@@ -103,6 +104,20 @@ US_WIDAPLIK = ReferenceSource(
     "https://www.accessdata.fda.gov/drugsatfda_docs/label/2025/219423s000lbl.pdf",
     "NDA 219423",
     version="2025",
+)
+
+USP_ACETAMINOPHEN = ReferenceSource(
+    Localized("USP–NF 아세트아미노펜 각조 공개 미리보기", "USP–NF Acetaminophen monograph preview"),
+    "https://doi.usp.org/USPNF/USPNF_M150_05_01.html",
+    "USPNF_M150_05_01",
+    Localized("정의", "Definition"),
+    "2022",
+)
+TYLENOL_LABEL = ReferenceSource(
+    Localized("DailyMed · 타이레놀 엑스트라 스트렝스 라벨", "DailyMed · Tylenol Extra Strength label"),
+    "https://www.dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=103d109d-f520-409c-8da2-eb6b0fbec891",
+    "NDC 50580-937",
+    version="2026-07-22",
 )
 
 KP_SCOPE = Localized("대한민국약전 원료 각조", "Korean Pharmacopoeia drug substance monograph")
@@ -222,6 +237,25 @@ STARTER_CATALOG = (
                                 "The initial FDA label identifies the US triple combination. Current marketing status and product-specific analytical specifications require separate confirmation."),
         route=ORAL,
     ),
+    ProductReference(
+        "us-acetaminophen-api-usp", Localized("아세트아미노펜 원료 · USP–NF", "Acetaminophen drug substance · USP–NF"),
+        (ACETAMINOPHEN,), "", DRUG_SUBSTANCE, "US", "api", ("Paracetamol", "파라세타몰", "103-90-2"), "",
+        USP_ACETAMINOPHEN,
+        (MethodReference(
+            ASSAY, None, Localized("건조물 기준 98.0–102.0%", "98.0–102.0% on the dried basis"),
+            Localized("미국 공정서 공개 정의", "Published US compendial definition"), USP_ACETAMINOPHEN,
+        ),),
+    ),
+    ProductReference(
+        "us-tylenol-extra-strength-50580-937",
+        Localized("타이레놀 엑스트라 스트렝스", "Tylenol Extra Strength"),
+        (ACETAMINOPHEN,), "500 mg", Localized("필름코팅정", "Film-coated tablet"), "US", "product",
+        ("Tylenol", "타이레놀"), "NDC 50580-937", TYLENOL_LABEL, route=ORAL,
+        applicability=Localized(
+            "미국 라벨의 포장업체는 Kenvue Brands LLC입니다. 완제 시험방법과 허용기준은 이 라벨에서 미확인입니다.",
+            "The US label lists Kenvue Brands LLC as packager. Finished product methods and criteria are unconfirmed in this label.",
+        ),
+    ),
 )
 
 
@@ -286,6 +320,12 @@ def _matches_ratio(ratio: tuple[tuple[str, str], ...], record: ProductReference,
             and Counter(dose for dose in ratio if dose[1]) <= Counter(listed))
 
 
+def _matches_terms(query: tuple[str, ...], terms: set[str]) -> bool:
+    return all(term in terms or (len(term) > 1 and term.isalpha() and
+                                any(candidate.startswith(term) for candidate in terms))
+               for term in query)
+
+
 def search_references(
     query: str, catalog: Iterable[ProductReference] = STARTER_CATALOG,
 ) -> tuple[ProductReference, ...]:
@@ -308,14 +348,62 @@ def search_references(
             *((record.route.ko, record.route.en) if record.route else ()),
         )
         terms = set(_terms(" ".join(fields)))
-        if not all(term in terms or (len(term) > 1 and term.isalpha() and
-                                     any(candidate.startswith(term) for candidate in terms))
-                   for term in query_terms):
+        if not _matches_terms(query_terms, terms):
             continue
         exact_name = any(normalized_query == _normalized(value) for value in names)
         exact_ingredient = any(normalized_query == _normalized(value) for value in ingredients)
         results.append((0 if exact_name else 1 if exact_ingredient else 2, record))
     return tuple(record for _, record in sorted(results, key=lambda result: result[0]))
+
+
+@dataclass(frozen=True)
+class IngredientMatch:
+    name: Localized
+    references: tuple[ProductReference, ...]
+    products: tuple[ProductReference, ...]
+
+
+def search_ingredients(
+    query: str, catalog: Iterable[ProductReference], *, from_product: bool,
+) -> dict[str, IngredientMatch]:
+    """Return individual ingredients, with source scope kept at the record level."""
+    catalog = tuple(catalog)
+    query_terms = _terms(query)
+    raw_sources: dict[str, list[ProductReference]] = {}
+    for record in catalog:
+        if record.kind == "api" and len(record.ingredients) == 1:
+            raw_sources.setdefault(_normalized(record.ingredients[0].en), []).append(record)
+
+    labels: dict[str, Localized] = {}
+    products: dict[str, list[ProductReference]] = {}
+    for record in search_references(query, catalog):
+        if from_product:
+            if record.kind != "product":
+                continue
+            product_fields = (
+                record.name.ko, record.name.en, *record.aliases, record.identifier, record.product_number,
+                record.strength, record.dosage_form.ko, record.dosage_form.en,
+                _MARKET_ALIASES.get(record.jurisdiction, record.jurisdiction),
+            )
+            if not _matches_terms(query_terms, set(_terms(" ".join(product_fields)))):
+                continue
+        for item in record.ingredients:
+            if not from_product and record.kind != "api":
+                if not _matches_terms(query_terms, set(_terms(f"{item.ko} {item.en}"))):
+                    continue
+            key = _normalized(item.en)
+            if key not in labels or labels[key].en == labels[key].ko:
+                labels[key] = item
+            if record.kind == "product":
+                products.setdefault(key, []).append(record)
+
+    return {
+        key: IngredientMatch(
+            raw_sources[key][0].ingredients[0] if key in raw_sources else label,
+            tuple(raw_sources.get(key, ())), tuple(products.get(key, ())),
+        )
+        for key, label in labels.items()
+    }
 
 
 def related_ingredient_references(

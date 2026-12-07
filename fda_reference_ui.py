@@ -3,6 +3,7 @@
 from collections import Counter, defaultdict
 from collections.abc import Callable
 from base64 import b64encode
+from difflib import get_close_matches
 from functools import lru_cache
 from html import escape
 from pathlib import Path
@@ -13,7 +14,7 @@ import streamlit as st
 from dmf_reference_ui import render_dmf_import, render_dmf_results
 from fda_product_import import MAX_UPLOAD_BYTES, parse_fda_products
 from fda_reference_catalog import (
-    STARTER_CATALOG, MethodReference, ProductReference, ReferenceSource, related_ingredient_references, search_references,
+    STARTER_CATALOG, MethodReference, ProductReference, ReferenceSource, related_ingredient_references, search_ingredients, search_references,
 )
 
 from reference_source_import import EMA_DATA_URL, load_ema_catalog, load_fda_catalog, parse_ema_catalog
@@ -610,6 +611,63 @@ def _reference_catalog() -> tuple[ProductReference, ...]:
     for record in st.session_state.get("reference_imported", ()):
         records.setdefault(record.key, record)
     return tuple(records.values())
+
+
+def render_ingredient_lookup(query: str, lang: str, *, from_product: bool, selection_key: str) -> None:
+    """Browse the shared reference catalog without editing an analytical record."""
+    ko = lang == "ko"
+    st.markdown("### " + ("검색된 원료" if ko else "Matching ingredients"))
+    if not query:
+        st.info("제품명을 입력하면 연결된 원료를 찾을 수 있습니다." if ko
+                else "Enter a product name to find its ingredients.")
+        return
+
+    catalog = _reference_catalog()
+    matches = search_ingredients(query, catalog, from_product=from_product)
+    if not matches:
+        st.info("현재 자료에서 일치하는 원료를 찾지 못했습니다. 성분 영문명이나 제품 표기를 확인하세요."
+                if ko else "No matching ingredients in the current catalog. Check the English ingredient name or the product spelling.")
+        if from_product and len(query) >= 4:
+            names = {
+                name.casefold(): name for record in catalog if record.kind == "product"
+                for name in (record.name.en, record.name.ko, *record.aliases) if any(char.isalpha() for char in name)
+            }
+            if suggestions := get_close_matches(query.casefold(), names, n=2, cutoff=.72):
+                label = "표기가 비슷한 검색어" if ko else "Similar names"
+                st.caption(f"{label} · {', '.join(names[item] for item in suggestions)}")
+        return
+
+    def ingredient_label(key: str) -> str:
+        name = matches[key].name
+        return f"{name.ko} · {name.en}" if ko and name.ko != name.en else name.en
+
+    options = sorted(matches, key=lambda key: (not matches[key].references, ingredient_label(key).casefold()))
+    caption = (f"원료 {len(options):,}건 · 원료를 선택하면 수록된 기준과 시험방법을 볼 수 있습니다." if ko
+               else f"{len(options):,} ingredients. Select one to view the criteria and methods on file.")
+    st.caption(caption)
+    choose = st.radio if len(options) <= 8 else st.selectbox
+    selected = choose("원료 선택" if ko else "Select an ingredient", options, index=None,
+                      key=selection_key, format_func=ingredient_label)
+    if selected is None:
+        return
+
+    match = matches[selected]
+    st.html(STYLE)
+    if match.references:
+        _render_comparison(list(match.references), lang)
+    else:
+        st.info("이 원료의 허용기준과 시험방법은 현재 수록된 자료에서 미확인입니다." if ko
+                else "Acceptance criteria and methods for this ingredient are unconfirmed in the current sources.")
+
+    if match.products:
+        name = "관련 완제 품목 정보" if ko else "Related finished product identities"
+        with st.expander(f"{name} ({len(match.products):,})", expanded=from_product):
+            st.caption("품목의 포장업체·함량·제형은 각 원문을 확인하세요." if ko
+                       else "Check each source for the product’s packager, strength and form.")
+            for record in match.products[:RESULT_LIMIT]:
+                st.html(_identity_html(record, lang))
+            if len(match.products) > RESULT_LIMIT:
+                st.caption(f"상위 {RESULT_LIMIT}건 표시" if ko else f"Showing the first {RESULT_LIMIT} records")
 
 
 def _render_official_sources(lang: str, *, show_fda_upload: bool = False) -> None:
