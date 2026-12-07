@@ -241,7 +241,7 @@ def _guided_method_start(lang: str) -> None:
                 kind = c1.selectbox(pick("Material type", "원료 구분"), kinds, index=initial_material, format_func=lambda v: label(v, lang), key="am_guide_material")
                 chemical_name = c2.text_input(pick("Substance name (chemical name)", "물질명 (화학명)"), value=(p["name"] or p["api_name"]) if p["material_type"] != "finished_product" else "", key="am_guide_chemical")
             market = st.text_input(pick("Target market (optional)", "대상 시장 (선택)"), value=p["market"], key="am_guide_market")
-            submitted = st.form_submit_button(pick("See tests and criteria to review", "시험 종류·기준 검토로"), type="primary")
+            submitted = st.form_submit_button(pick("Show all tests and criteria", "전체 시험항목·기준 보기"), type="primary")
         if submitted:
             try:
                 plan = build_plan(kind, chemical_name, product_name, manufacturer, form, market)
@@ -253,7 +253,7 @@ def _guided_method_start(lang: str) -> None:
         plan = st.session_state.get("am_guided_plan")
         if not plan or (plan.kind == "finished_product") != bool(is_finished):
             return
-        st.markdown("### " + pick("Test type & acceptance criteria", "시험 종류 및 기준 검토"))
+        st.markdown("### " + pick("Test items and acceptance criteria", "시험항목 및 허용기준"))
         caption = " · ".join(v for v in (plan.chemical_name or plan.product_name, plan.manufacturer,
                                          FORM_LABELS[plan.form][int(ko)] if plan.kind == "finished_product" else label(plan.kind, lang), plan.market) if v)
         st.text(caption)
@@ -262,10 +262,23 @@ def _guided_method_start(lang: str) -> None:
         elif plan.kind == "finished_product" and plan.form == "unknown":
             st.info(pick("Dosage form not confirmed. No dosage-form-specific tests are suggested.", "제형이 미확인이라 용출·무균 등 제형별 시험 후보는 아직 제시하지 않습니다."))
         st.caption(pick("Planning candidates only. Verify the applicable source, version and scope before recording any method or limit.", "검토 후보이며 적용이 확정된 시험은 아닙니다. 시험법·수치 기준은 적용 원문, 버전과 범위를 확인해 기록하세요."))
-        rows = [{pick("Test candidate", "시험 후보"): test_label(key, s, lang),
-                 pick("What to check in the source", "원문에서 확인할 기준"): TEST_CRITERIA[key][int(ko)]} for key in plan.candidates]
-        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
         example = case_preview(plan)
+        can_open = plan.identified and example != "twynsta_strength_needed"
+        conflict = can_open and existing_conflicts(plan, s)
+        for target in plan.candidates:
+            with st.container(border=True):
+                test, criterion = st.columns([1, 2], vertical_alignment="center")
+                title = test_label(target, s, lang)
+                if can_open and not conflict:
+                    if test.button(title, key=f"am_guide_open_{target}", width="stretch",
+                                   icon=":material/arrow_forward:",
+                                   help=pick("Open test method details", "시험방법 상세 열기")):
+                        # Only attach the subject after checking for conflicting records.
+                        s["product"].update({key: value for key, value in plan.context.items() if value})
+                        _open_test_record(target, 1)
+                else:
+                    test.text(title)
+                criterion.write(TEST_CRITERIA[target][int(ko)])
         if example == "twynsta_strength_needed":
             st.info(pick("Enter the exact strength to open a Korean Twynsta example, e.g., Twynsta 40/5 mg.", "트윈스타는 함량을 구분해야 합니다. 한국 40/5 사례는 ‘트윈스타정 40/5 mg’으로 입력하세요."))
         elif example:
@@ -285,16 +298,9 @@ def _guided_method_start(lang: str) -> None:
                 st.caption(pick("References only; no specification or method has been accepted or copied into the record.", "출처 안내용입니다. 적용 판본·시행일과 품목별 허가 규격을 대조하기 전에는 시험조건·수치 기준을 자동 입력하지 않습니다."))
         if plan.kind in {"api", "finished_product"} and not example:
             st.link_button(pick("ICH Q6A · chemical new drugs; check scope", "ICH Q6A · 화학물질 신약, 적용 범위 확인"), Q6A_URL)
-        if not plan.identified or example == "twynsta_strength_needed":
-            return
-        if existing_conflicts(plan, s):
+        if conflict:
             st.warning(pick("Existing records belong to a different or unconfirmed subject. They were not changed. Open a separate app session to start this review.", "기존 기록이 다른 대상이거나 대상을 확인할 수 없어 변경하지 않았습니다. 이 검토를 시작하려면 별도 앱 세션을 여세요."))
-            return
-        target = st.selectbox(pick("Test to review", "검토할 시험"), plan.candidates, format_func=lambda v: test_label(v, s, lang), key="am_guide_candidate")
-        if st.button(pick("Open the test and specification record", "시험법·기준 기록 열기"), key="am_guide_open", type="primary"):
-            # The identity check above prevents attaching a new subject to existing test data.
-            s["product"].update({key: value for key, value in plan.context.items() if value})
-            _open_test_record(target, 1)
+
 
 def _test_cards(lang: str) -> None:
     s = state()

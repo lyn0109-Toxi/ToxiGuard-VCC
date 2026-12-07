@@ -188,7 +188,7 @@ def assert_public_reference_search() -> None:
     texts = collect_visible_text(page)
     assert all(country in texts for country in ("대한민국", "미국", "유럽연합"))
     assert "트윈스타" in texts
-    assert page.selectbox(key="reference_country_test").value == "__all__"
+    assert all(widget.key != "reference_country_test" for widget in page.selectbox)
     overview_html = [element.value for element in page.get("html")]
     summary = next(element for element in overview_html if '<section class="ref-criteria-summary"' in element)
     assert "국가·지역별 허용기준" in summary
@@ -222,19 +222,13 @@ def assert_public_reference_search() -> None:
     assert "98.0–102.0%" in us_api and "98.0–101.0%" not in us_api
     assert all(field in korean_api for field in ("비수 전위차적정", "IR 표준품 비교", "LC–UV", "105 °C", "≤1.5%"))
     assert "방법 요약·기준 수록" in korean_api and "기준만 수록" in us_api
-    assert "공개 자료에서 미확인" in us_api
+    assert "이 출처에서 미확인" in us_api
     assert 'href="https://www.mfds.go.kr/' in korean_api
     assert 'href="https://doi.usp.org/USPNF/USPNF_M80812_05_01.html"' in us_api
     assert not page.file_uploader and not page.multiselect
-    page.selectbox(key="reference_country_test").set_value("Dissolution").run(timeout=30)
-    assert_current_page(page, "reference")
-    texts = collect_visible_text(page)
-    assert "EU 완제 규격·안정성에서 확인한 시험항목" in texts and "98.0–101.0%" not in texts
-    dissolution_html = [element.value for element in page.get("html")]
-    dissolution_summary = next(element for element in dissolution_html if '<section class="ref-criteria-summary"' in element)
-    assert "공개 자료에서 미확인" in dissolution_summary and "98.0–102.0%" not in dissolution_summary
-    dissolution_matrix = next(element for element in dissolution_html if '<section class="ref-test-matrix"' in element)
-    assert reference_matrix_rows(dissolution_matrix) == {"product": {"용출": ("unknown", "unknown", "mentioned")}}
+    assert re.search(r'<details class="ref-test-detail"><summary>[^<]*<strong>함량</strong>.*?98.0–101.0%.*?</summary>', korean_api)
+    assert "비수 전위차적정" not in re.findall(r"<summary>.*?</summary>", korean_api)[0]
+    assert 'class="ref-test-detail" open' not in korean_api
 
     page.button(key="reference_open_kr-twynsta-40-5").click().run(timeout=30)
     assert_current_page(page, "reference_review")
@@ -288,10 +282,11 @@ def assert_public_reference_search() -> None:
     assert_current_page(page, "reference")
     assert query_param(page, "lang") == "en" and not page.file_uploader
     assert page.text_input(key="reference_query_input").value == "텔미사르탄"
-    assert page.selectbox(key="reference_country_test").value == "Dissolution"
+    assert all(widget.key != "reference_country_test" for widget in page.selectbox)
     assert "Acceptance criteria by country or region" in collect_visible_text(page)
     english_matrix = next(element.value for element in page.get("html") if '<section class="ref-test-matrix"' in element.value)
-    assert reference_matrix_rows(english_matrix) == {"product": {"Dissolution": ("unknown", "unknown", "mentioned")}}
+    assert reference_matrix_rows(english_matrix)["product"]["Dissolution"] == ("unknown", "unknown", "mentioned")
+    assert "Assay" in reference_matrix_rows(english_matrix)["api"]
     page.button(key="reference_home").click().run(timeout=30)
     assert_no_exception(page)
     assert page.text_input(key="landing_reference_query").value == "텔미사르탄"
@@ -319,11 +314,10 @@ def assert_product_reference_scope() -> None:
     page.text_input(key="landing_reference_query").set_value("텔미사르탄")
     next(button for button in page.button if button.label == "기시법·기준 비교").click().run(timeout=30)
     assert_current_page(page, "reference")
-    page.selectbox(key="reference_country_test").set_value("Dissolution").run(timeout=30)
     page.text_input(key="reference_query_input").set_value("트윈스타 40/5")
     page.button(key="reference_search").click().run(timeout=30)
     assert_current_page(page, "reference")
-    assert page.selectbox(key="reference_country_test").value == "__all__"
+    assert all(widget.key != "reference_country_test" for widget in page.selectbox)
     assert "관련 원료 근거" in collect_visible_text(page)
 
     overview_html = [element.value for element in page.get("html")]

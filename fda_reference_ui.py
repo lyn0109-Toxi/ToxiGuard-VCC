@@ -17,7 +17,6 @@ from fda_reference_catalog import (
 
 
 RESULT_LIMIT = 30
-ALL_TESTS = "__all__"
 JURISDICTIONS = ("KR", "US", "EU")
 WORKFLOW_ART = Path(__file__).resolve().parent / "assets" / "workflow"
 COVERAGE = {
@@ -44,24 +43,14 @@ STYLE = """
 }
 .ref-overview { color: #183642; overflow-wrap: anywhere; }
 .ref-overview h4 { padding: 0; margin: 0; line-height: 1.35; font-size: 1rem; }
-.ref-overview .ref-scope { margin: 5px 0 0; }
-[data-testid="stHtml"] .ref-overview dl {
-  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 8px 14px; margin: 8px 0 0; padding: 0;
-}
-.ref-overview dt { font-size: .78rem; color: #416771; font-weight: 750; }
-.ref-overview dd { margin: 2px 0 0; }
-.ref-overview dl > div:first-child dd:not(.ref-unknown) { font-weight: 700; }
-.ref-overview .ref-unknown { color: #735320; }
-.ref-overview .ref-test-row {
-  margin-top: 10px; padding: 10px 12px; border: 1px solid #dbe8e6;
-  border-left: 3px solid #87b4aa; border-radius: 8px; background: #fbfdfc;
-}
-.ref-overview .ref-test-row > dl > div {
-  min-width: 0; padding: 6px 8px; background: #f1f5f6; border-radius: 6px;
-}
-.ref-overview .ref-test-row > dl > div:first-child { background: #e8f5ef; }
-.ref-test-row .ref-test-label { display: inline-block; margin-right: 7px; font-size: .88rem; font-weight: 750; }
+.ref-test-detail { border: 1px solid #dbe8e6; border-left: 3px solid #87b4aa;
+  border-radius: 8px; margin-top: 8px; background: #fbfdfc; color: #183642; overflow-wrap: anywhere; }
+.ref-test-detail summary { cursor: pointer; padding: 10px 12px; }
+.ref-test-detail summary:focus-visible { outline: 2px solid #267a73; outline-offset: 2px; }
+.ref-test-detail > .ref-grid { padding: 0 10px 10px; }
+.ref-test-limit { display: block; margin-top: 4px; color: #315d65; font-size: .85rem; }
+.ref-test-limit strong { color: #155c51; }
+.ref-detail-action { margin-inline-start: 8px; color: #315d65; font-size: .78rem; }
 .ref-coverage { display: inline-block; border-radius: 6px; padding: 2px 6px; color: #375764;
   background: #edf3f5; font-size: .76rem; }
 .ref-status-both { --ref-ink: #176154; --ref-tint: #dcf0e9; --ref-mark: #258678; }
@@ -97,7 +86,6 @@ STYLE = """
 .ref-scope { display: inline-block; color: #255f59; background: #e8f3ef; border-radius: 6px; padding: 2px 6px; margin: 4px 0; font-size: .76rem; }
 .ref-card .ref-item { font-weight: 700; font-size: .82rem; color: #345961; }
 .ref-card .ref-method + .ref-method { border-top: 1px solid #e2eceb; margin-top: 12px; padding-top: 8px; }
-.ref-test-name { margin: 12px 0 1px; color: #183642; padding: 0; font-size: 1rem; }
 .ref-criteria-summary {
   background: #f0f8f5; border: 1px solid #c9e4dc; border-radius: 14px;
   color: #183642; padding: clamp(12px, 2.4vw, 20px); overflow-wrap: anywhere;
@@ -155,9 +143,6 @@ STYLE = """
   [data-testid="stHtml"] .ref-test-matrix :is(th, td) { padding: 4px 3px; font-size: .75rem; }
   .ref-matrix-status { padding: 2px 3px; font-size: .7rem; }
 }
-@media (max-width: 420px) {
-  [data-testid="stHtml"] .ref-overview dl { grid-template-columns: 1fr; gap: 5px; }
-}
 .st-key-reference_overview [data-testid="stVerticalBlockBorderWrapper"] { border-color: #d5e4e3; }
 </style>
 """
@@ -194,10 +179,6 @@ def _source_html(source: ReferenceSource, lang: str, *, compact: bool = False) -
     return f'<small class="ref-source">{label}</small>'
 
 
-def _methods_for_test(record: ProductReference, test: str) -> list[MethodReference]:
-    return [method for method in record.methods if test == ALL_TESTS or method.test.en == test]
-
-
 @lru_cache(maxsize=2)
 def _heading_art(name: str) -> str:
     asset = WORKFLOW_ART / f"{name}.png"
@@ -207,9 +188,9 @@ def _heading_art(name: str) -> str:
     return f'<img src="data:image/png;base64,{data}" alt="" width="34" height="34">'
 
 
-def _criteria_record_html(record: ProductReference, selected_test: str, lang: str) -> str:
+def _criteria_record_html(record: ProductReference, lang: str) -> str:
     sources: dict[ReferenceSource, list[str]] = defaultdict(list)
-    for method in _methods_for_test(record, selected_test):
+    for method in record.methods:
         if method.criterion is not None:
             sources[method.source].append(
                 '<div class="ref-criteria-test">'
@@ -225,7 +206,7 @@ def _criteria_record_html(record: ProductReference, selected_test: str, lang: st
 
 
 def _render_criteria_summary(
-    records: list[ProductReference], selected_test: str, lang: str, *, related: bool = False,
+    records: list[ProductReference], lang: str, *, related: bool = False,
 ) -> None:
     ko = lang == "ko"
     if related:
@@ -251,7 +232,7 @@ def _render_criteria_summary(
             country_records = regions.get(jurisdiction)
             if not country_records:
                 continue
-            entries = "".join(_criteria_record_html(record, selected_test, lang) for record in country_records)
+            entries = "".join(_criteria_record_html(record, lang) for record in country_records)
             detail = entries or f'<p class="ref-criteria-missing">{missing}</p>'
             countries.append(
                 f'<article class="ref-criteria-country"><h4>{escape(_region(jurisdiction, lang))}</h4>'
@@ -269,13 +250,13 @@ def _render_criteria_summary(
 
 
 def _render_test_matrix(
-    records: list[ProductReference], selected_test: str, lang: str, *, related: bool = False,
+    records: list[ProductReference], lang: str, *, related: bool = False,
 ) -> None:
     ko = lang == "ko"
     tests_by_kind: dict[str, dict[str, str]] = defaultdict(dict)
     states: dict[tuple[str, str, str], set[str]] = defaultdict(set)
     for record in records:
-        for reference in _methods_for_test(record, selected_test):
+        for reference in record.methods:
             test = reference.test.en
             tests_by_kind[record.kind][test] = reference.test.text(lang)
             states[record.kind, test, record.jurisdiction].add(_coverage_state(reference))
@@ -311,8 +292,8 @@ def _render_test_matrix(
     else:
         heading = "시험 항목 비교" if ko else "Test coverage by country or region"
         title_id = "reference-test-matrix"
-    note = ("공개 자료에 수록된 기준·시험방법을 표시합니다. 세부 내용과 출처는 아래에서 확인할 수 있습니다." if ko
-            else "See which criteria or methods the public sources include. Details and sources are below.")
+    note = ("공개 자료에 수록된 기준·시험방법을 표시합니다. 아래에서 시험 항목을 클릭하면 시험방법과 출처가 펼쳐집니다." if ko
+            else "See which criteria or methods the public sources include. Open a test below to see its method and sources.")
     st.html(
         f'<section class="ref-test-matrix" aria-labelledby="{title_id}">'
         f'<div class="ref-section-title">{_heading_art("method")}<h2 id="{title_id}">{heading}</h2></div>'
@@ -382,10 +363,33 @@ def _method_html(references: list[MethodReference], record: ProductReference, la
     )
 
 
+def _test_disclosure(
+    label: str, entries: list[tuple[ProductReference, list[MethodReference]]], lang: str,
+) -> str:
+    ko = lang == "ko"
+    unknown = "공개 자료에서 미확인" if ko else "Unconfirmed in public sources"
+    action = "시험방법 상세" if ko else "Method details"
+    summaries = []
+    cards = []
+    for record, methods in entries:
+        criteria = dict.fromkeys(ref.criterion.text(lang) for ref in methods if ref.criterion is not None)
+        value = " / ".join(criteria) if criteria else unknown
+        scope = f"{_region(record.jurisdiction, lang)} · {_title(record, lang)}" if len(entries) > 1 else _region(record.jurisdiction, lang)
+        summaries.append(
+            f'<span class="ref-test-limit"><span>{escape(scope)}</span> <strong>{escape(value)}</strong></span>'
+        )
+        cards.append(_method_html(methods, record, lang))
+    return (
+        '<details class="ref-test-detail"><summary>'
+        f'<strong>{escape(label)}</strong><span class="ref-detail-action">{action}</span>{"".join(summaries)}'
+        f'</summary><div class="ref-grid" style="--ref-count:{len(entries)}">{"".join(cards)}</div></details>'
+    )
+
+
 def _render_comparison(records: list[ProductReference], lang: str) -> None:
     ko = lang == "ko"
-    _render_criteria_summary(records, ALL_TESTS, lang)
-    _render_test_matrix(records, ALL_TESTS, lang)
+    _render_criteria_summary(records, lang)
+    _render_test_matrix(records, lang)
     columns = len(records)
     grid = f'<div class="ref-grid" style="--ref-count:{columns}">'
     st.html(grid + "".join(_identity_html(record, lang) for record in records) + "</div>")
@@ -400,11 +404,9 @@ def _render_comparison(records: list[ProductReference], lang: str) -> None:
         coverage.update(record_tests.keys())
     if not tests:
         tests[""] = "기시법·기준 확인 상태" if ko else "Method and criterion coverage"
-    preferred = st.session_state.get("reference_review_test")
-    for test in sorted(tests, key=lambda key: (key != preferred, -coverage[key])):
-        cards = "".join(_method_html([ref for ref in record.methods if ref.test.en == test], record, lang)
-                        for record in records)
-        st.html(f'<h3 class="ref-test-name">{escape(tests[test])}</h3>{grid}{cards}</div>')
+    for test in sorted(tests, key=lambda key: -coverage[key]):
+        references = [(record, [ref for ref in record.methods if ref.test.en == test]) for record in records]
+        st.html(_test_disclosure(tests[test], references, lang))
 
 
 def _set_query(prefix: str, query: str) -> None:
@@ -416,7 +418,6 @@ def _set_query(prefix: str, query: str) -> None:
 
 def _open_review(go_to_page: Callable[[str], None], record_key: str | None = None) -> None:
     query = st.session_state.get("reference_query", "")
-    st.session_state.reference_review_test = st.session_state.get("reference_overview_test")
     if record_key is not None or query != st.session_state.get("reference_review_query"):
         _set_query("reference_review", query)
         st.session_state.reference_choices = [record_key] if record_key else []
@@ -427,31 +428,23 @@ def _open_review(go_to_page: Callable[[str], None], record_key: str | None = Non
 
 def _overview_entry(
     record: ProductReference,
-    methods: list[MethodReference],
+    methods: tuple[MethodReference, ...],
     lang: str,
     go_to_page: Callable[[str], None],
 ) -> None:
     ko = lang == "ko"
-    fields = ("허용기준", "시험방법 요약") if ko else ("Acceptance criterion", "Test method summary")
     unknown = "공개 자료에서 미확인" if ko else "Unconfirmed in public sources"
     with st.container(border=True):
         contents, action = st.columns([4, 1], vertical_alignment="center")
-        rows = []
-        ordered = sorted(methods, key=lambda item: item.criterion is None)
-        for method in ordered or [None]:
-            values = (method.criterion, method.method) if method else (None, None)
-            fields_html = "".join(
-                f"<div><dt>{field}</dt><dd>{escape(value.text(lang))}</dd></div>" if value is not None
-                else f'<div><dt>{field}</dt><dd class="ref-unknown">{unknown}</dd></div>'
-                for field, value in zip(fields, values)
-            )
-            title = f'<strong class="ref-test-label">{escape(method.test.text(lang))}</strong>' if method else ""
-            scope = f' <span class="ref-scope">{escape(method.scope.text(lang))}</span>' if method else ""
-            source = _source_html(method.source if method else record.identity_source, lang)
-            rows.append(
-                f'<div class="ref-test-row">{title}{_coverage_badge(_coverage_state(method), lang)}{scope}'
-                f'<dl>{fields_html}</dl>{source}</div>'
-            )
+        tests = defaultdict(list)
+        for method in methods:
+            tests[method.test.en].append(method)
+        rows = [
+            _test_disclosure(group[0].test.text(lang), [(record, group)], lang)
+            for group in tests.values()
+        ]
+        if not rows:
+            rows.append(f'<p class="ref-criteria-missing">{unknown}</p>{_source_html(record.identity_source, lang)}')
         contents.html(
             '<article class="ref-overview">'
             f'<span class="ref-kicker">{escape(_kind_label(record.kind, lang))}</span><h4>{escape(_title(record, lang))}</h4>'
@@ -464,7 +457,7 @@ def _overview_entry(
 
 
 def _render_region_list(
-    regions: dict[str, list[ProductReference]], selected_test: str, lang: str, go_to_page: Callable[[str], None],
+    regions: dict[str, list[ProductReference]], lang: str, go_to_page: Callable[[str], None],
 ) -> None:
     ko = lang == "ko"
     for jurisdiction in sorted(regions, key=JURISDICTIONS.index):
@@ -472,7 +465,7 @@ def _render_region_list(
         covered = []
         remaining = []
         for record in regions[jurisdiction]:
-            methods = _methods_for_test(record, selected_test)
+            methods = record.methods
             if methods:
                 covered.append((record, methods))
             else:
@@ -480,14 +473,14 @@ def _render_region_list(
         for record, methods in covered:
             _overview_entry(record, methods, lang, go_to_page)
         if not covered and remaining:
-            _overview_entry(remaining[0], [], lang, go_to_page)
+            _overview_entry(remaining[0], (), lang, go_to_page)
             remaining = remaining[1:]
         if remaining:
             label = (f"시험 근거 미확인 자료 ({len(remaining)})" if ko
                      else f"References without confirmed test evidence ({len(remaining)})")
             with st.expander(label):
                 for record in remaining:
-                    _overview_entry(record, [], lang, go_to_page)
+                    _overview_entry(record, (), lang, go_to_page)
 
 
 def _render_country_overview(
@@ -509,35 +502,18 @@ def _render_country_overview(
     for record in sorted(matches, key=lambda record: not record.methods):
         if len(regions[record.jurisdiction]) < RESULT_LIMIT:
             regions[record.jurisdiction].append(record)
-    labels = {ALL_TESTS: "전체 시험" if ko else "All tests"}
     visible_matches = [record for country_records in regions.values() for record in country_records]
-    records = (*visible_matches, *related)
-    labels.update((method.test.en, method.test.text(lang)) for record in records for method in record.methods)
-    if st.session_state.get("reference_overview_filter_query") != query:
-        st.session_state.reference_overview_test = ALL_TESTS
-        st.session_state.reference_country_test = ALL_TESTS
-        st.session_state.reference_overview_filter_query = query
-    selected_test = ALL_TESTS
-    if len(labels) > 1:
-        options = list(labels)
-        previous = st.session_state.get("reference_overview_test", ALL_TESTS)
-        selected_test = st.selectbox(
-            "시험 항목" if ko else "Test", options,
-            index=options.index(previous) if previous in options else 0,
-            format_func=labels.__getitem__, key="reference_country_test",
-        )
-    st.session_state.reference_overview_test = selected_test
-    _render_criteria_summary(visible_matches, selected_test, lang)
+    _render_criteria_summary(visible_matches, lang)
     if related:
-        _render_criteria_summary(list(related), selected_test, lang, related=True)
-    _render_test_matrix(visible_matches, selected_test, lang)
+        _render_criteria_summary(list(related), lang, related=True)
+    _render_test_matrix(visible_matches, lang)
     if related:
-        _render_test_matrix(list(related), selected_test, lang, related=True)
+        _render_test_matrix(list(related), lang, related=True)
     if sum(len(records) for records in regions.values()) < len(matches):
         st.caption("국가·지역별 상위 30건을 표시합니다. 성분명과 함께 함량이나 제형을 입력해 범위를 좁힐 수 있습니다."
                    if ko else "Showing up to 30 entries per country or region. Add strength or dosage form to narrow the results.")
     with st.container(key="reference_overview"):
-        _render_region_list(regions, selected_test, lang, go_to_page)
+        _render_region_list(regions, lang, go_to_page)
     if related:
         with st.container(key="reference_related_ingredients"):
             st.divider()
@@ -547,7 +523,7 @@ def _render_country_overview(
             raw_regions = defaultdict(list)
             for record in related:
                 raw_regions[record.jurisdiction].append(record)
-            _render_region_list(raw_regions, selected_test, lang, go_to_page)
+            _render_region_list(raw_regions, lang, go_to_page)
 
 
 def _remember_comparison() -> None:
