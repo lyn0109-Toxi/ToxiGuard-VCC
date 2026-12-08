@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from io import StringIO
+from itertools import islice
 from math import isfinite
 import csv
 from statistics import mean, stdev
@@ -42,6 +43,35 @@ def parse_csv(text, fields):
     if not rows:
         raise ValueError("empty")
     return rows
+
+def diagnose_grid(rows, method, condition, run, reference_lot, test_lot):
+    """Describe selected profiles against their observed union, not a planned schedule.
+
+    Missing examples are capped per profile; counts are exact. Validated CSV
+    input has at most 2,000 rows, so observed values are also bounded.
+    """
+    profiles = {}
+    for row in rows:
+        selected = ((row['role'] == 'reference' and row['lot'] == reference_lot) or
+                    (row['role'] == 'test' and row['lot'] == test_lot))
+        if selected and (row['method'], row['condition'], row['run']) == (method, condition, run):
+            profiles.setdefault((row['role'], row['lot'], row['unit']), set()).add(row['hour'])
+    universe = sorted(set().union(*profiles.values())) if profiles else []
+    role_set = {role for role, _, _ in profiles}
+    if role_set != {'reference', 'test'}:
+        reason = 'missing_group'
+    elif len({tuple(sorted(times)) for times in profiles.values()}) > 1:
+        reason = 'grid'
+    elif len(universe) < 2:
+        reason = 'insufficient_points'
+    else:
+        reason = 'ok'
+    output = []
+    for (role, lot, unit), times in sorted(profiles.items()):
+        output.append({'role': role, 'lot': lot, 'unit': unit, 'observed': sorted(times),
+                       'missing_count': len(universe) - len(times),
+                       'missing_examples': list(islice((hour for hour in universe if hour not in times), 20))})
+    return {'reason': reason, 'profiles': output}
 
 def compare(rows, method, condition, run, reference_lot, test_lot):
     groups = {}

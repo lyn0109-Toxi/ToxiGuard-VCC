@@ -2160,6 +2160,9 @@ def localize_note(text: str, lang: str) -> str:
         "Intercept is greater than 2% of the 100% response. Check blank, impurity/water contribution, and calibration range.": "Intercept가 100% response의 2%를 초과합니다. Blank, 불순물/수분 영향, 검량선 범위를 확인하세요.",
         "Intercept is greater than 5% of the LOQ response. Low-level validation can be biased even when R2 is high.": "Intercept가 LOQ response의 5%를 초과합니다. R2가 높아도 저농도 밸리데이션에 bias가 생길 수 있습니다.",
         "LOQ is higher than the lowest linearity level. Recheck range design.": "LOQ가 가장 낮은 직선성 level보다 높습니다. Range 설계를 다시 확인하세요.",
+        "LOD or LOQ is zero. Check the values, units, and evidence that both apply to the same method; zero may indicate missing input or rounding.": "LOD 또는 LOQ가 0입니다. 값과 단위, 두 값이 같은 시험법에 적용되는 근거를 확인하세요. 0은 미입력 또는 반올림을 나타낼 수 있습니다.",
+        "LOD and LOQ are equal. Check the values, units, and evidence that both apply to the same method; rounding may affect the displayed values.": "LOD와 LOQ가 같습니다. 값과 단위, 두 값이 같은 시험법에 적용되는 근거를 확인하세요. 표시값은 반올림의 영향을 받을 수 있습니다.",
+        "LOD is greater than LOQ. Check the values, units, and evidence that both apply to the same method.": "LOD가 LOQ보다 큽니다. 값과 단위, 두 값이 같은 시험법에 적용되는 근거를 확인하세요.",
         "LOD/LOQ and intercept risk are acceptable for the current reference concentration.": "현재 기준농도에서 LOD/LOQ와 intercept 리스크는 허용 가능한 수준입니다.",
         "Run Calculation / Validation tab to generate LOD/LOQ and intercept notes.": "계산 / 밸리데이션 탭을 실행하면 LOD/LOQ와 intercept note가 생성됩니다.",
     }
@@ -2695,6 +2698,12 @@ def evaluate_lod_linearity(
     intercept_loq_pct = abs(intercept) / response_loq * 100.0
 
     notes: list[str] = []
+    if lod == 0 or loq == 0:
+        notes.append("LOD or LOQ is zero. Check the values, units, and evidence that both apply to the same method; zero may indicate missing input or rounding.")
+    if lod > loq:
+        notes.append("LOD is greater than LOQ. Check the values, units, and evidence that both apply to the same method.")
+    elif lod == loq and lod != 0:
+        notes.append("LOD and LOQ are equal. Check the values, units, and evidence that both apply to the same method; rounding may affect the displayed values.")
     if r2 < 0.99:
         notes.append("Linearity R2 is below 0.99. Regression suitability is high risk.")
     if intercept_100_pct > 2.0:

@@ -5,7 +5,7 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
-from dissolution_graphs import DISSOLUTION, VALIDATION, compare, parse_csv, validation
+from dissolution_graphs import DISSOLUTION, VALIDATION, compare, diagnose_grid, parse_csv, validation
 
 Q2 = "https://www.fda.gov/regulatory-information/search-fda-guidance-documents/q2r2-validation-analytical-procedures"
 DEMO_D = ",".join(DISSOLUTION) + "\n" + "\n".join(
@@ -19,6 +19,35 @@ DEMO_V = ",".join(VALIDATION) + "\n" + "\n".join(
     for level, target in (("Low", 5), ("Mid", 10), ("High", 15))
     for run in ("01", "02")
     for i, measured in enumerate((target*0.985, target, target*(1.015 if run=="01" else 1.045)), 1))
+
+def show_grid_issue(rows, method, condition, run, ref, test, lang):
+    """Explain why no comparison is calculated without inferring a protocol."""
+    ko = lang == 'ko'
+    diagnostic = diagnose_grid(rows, method, condition, run, ref, test)
+    reason = diagnostic['reason']
+    if reason == 'missing_group':
+        st.warning('선택한 대조약 또는 시험약 로트의 자료가 없습니다. 비교를 보류합니다.' if ko else
+                   'The selected reference or test lot has no data. Comparison is withheld.')
+    elif reason == 'insufficient_points':
+        st.warning('모든 프로필에 같은 관측 시점이 하나뿐입니다. 비교에는 두 시점 이상이 필요합니다.' if ko else
+                   'All profiles have the same single observed time point. At least two are required for comparison.')
+    elif reason == 'grid':
+        st.warning('프로필의 관측 시점이 일치하지 않습니다. 보간하거나 차이를 계산하지 않습니다.' if ko else
+                   'Observed time points differ across profiles. No interpolation or difference is calculated.')
+    else:
+        raise ValueError('Unexpected comparison failure: ' + reason)
+    if reason != 'grid':
+        return
+    st.caption('아래 미관측 시점은 선택한 모든 프로필에서 실제 관측된 시점의 합집합과 비교한 것입니다. 계획된 시점의 누락이라고 판단하지 않습니다. 최대 20개 예시를 표시하며 건수는 전체입니다.' if ko else
+               'Not observed is relative to the union of time points actually observed across the selected profiles; it does not establish a missing planned sample. Up to 20 examples are shown; counts are complete.')
+    labels = (['구분','로트','단위체','관측 시점 (h)','합집합 대비 미관측 건수','합집합 대비 미관측 시점 예시 (h)'] if ko else
+              ['Role','Lot','Unit','Observed time points (h)','Not observed vs union (count)','Not observed vs union: examples (h)'])
+    values = []
+    for profile in diagnostic['profiles']:
+        role = ({'reference':'대조약','test':'시험약'} if ko else {'reference':'Reference','test':'Test'})[profile['role']]
+        values.append([role, profile['lot'], profile['unit'], ', '.join(map(str, profile['observed'])),
+                       profile['missing_count'], ', '.join(map(str, profile['missing_examples'])) or '—'])
+    st.dataframe(pd.DataFrame(values, columns=labels), hide_index=True, width='stretch')
 
 def render(lang, scope):
     def t(ko,en):
@@ -104,9 +133,10 @@ def render(lang, scope):
                 test=st.selectbox(t("시험약 로트","Test lot"),sorted({r["lot"] for r in rows if r["run"]==run and r["role"]=="test"}),key=prefix+"_test")
                 try:
                     vals,counts=compare(rows,method,condition,run,ref,test)
-                except ValueError:
-                    st.warning(t("채취 시점이 일치하지 않거나 자료가 부족합니다. 보간하거나 차이를 계산하지 않습니다.",
-                                 "Sampling grids differ or data are incomplete. No interpolation or difference is calculated."))
+                except ValueError as exc:
+                    if str(exc) not in ('grid', 'missing_group'):
+                        raise
+                    show_grid_issue(rows,method,condition,run,ref,test,lang)
                 else:
                     frame=pd.DataFrame(vals)
                     st.caption(f'{names["reference"]} n={counts["reference"]} · {names["test"]} n={counts["test"]}')
