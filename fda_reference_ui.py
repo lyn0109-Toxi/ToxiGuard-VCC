@@ -551,7 +551,7 @@ def _remember_comparison() -> None:
     st.session_state.reference_kept_selection = bool(st.session_state.reference_choices)
 
 
-def _render_review_results(catalog: tuple[ProductReference, ...], lang: str) -> None:
+def _render_review_results(catalog: tuple[ProductReference, ...], lang: str, go_to_page=None) -> None:
     ko = lang == "ko"
     query = st.session_state.get("reference_review_query", "")
     if not query:
@@ -593,6 +593,8 @@ def _render_review_results(catalog: tuple[ProductReference, ...], lang: str) -> 
 
     if not shown_by_key:
         return
+    from method_reference_ui import render_comparison as render_material_comparison
+    render_material_comparison(query, lang)
     def option_label(key: str) -> str:
         record = shown_by_key[key]
         context = ("원료 참고 · " if ko else "Drug substance reference · ") if key in related_keys else ""
@@ -610,7 +612,10 @@ def _render_review_results(catalog: tuple[ProductReference, ...], lang: str) -> 
         if ko else "Choose references manually to keep them selected while searching again.",
     )
     if selected:
-        _render_comparison([shown_by_key[key] for key in selected], lang)
+        chosen = [shown_by_key[key] for key in selected]
+        from method_reference_ui import render_start_buttons
+        render_start_buttons(chosen, lang, go_to_page)
+        _render_comparison(chosen, lang)
 
 
 @st.cache_data(ttl=24 * 3600, max_entries=2, show_spinner=False)
@@ -934,7 +939,7 @@ def render(
         _render_official_sources(lang)
         _render_import(lang)
         with results:
-            _render_review_results(_reference_catalog(), lang)
+            _render_review_results(_reference_catalog(), lang, go_to_page)
             links = st.container(horizontal=True)
             links.link_button("Drugs@FDA 원문 검색" if ko else "Search Drugs@FDA", FDA_SEARCH_URL, icon=":material/open_in_new:")
             links.link_button("FDA 공개 용출 시험법" if ko else "FDA public dissolution methods", FDA_DISSOLUTION_URL,

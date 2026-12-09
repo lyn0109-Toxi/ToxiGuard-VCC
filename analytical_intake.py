@@ -41,7 +41,8 @@ class GuidedPlan:
     @property
     def context(self) -> dict[str, str]:
         if self.kind == "finished_product":
-            return {"material_type": self.kind, "name": self.product_name, "manufacturer": self.manufacturer, "market": self.market}
+            return {"material_type": self.kind, "name": self.product_name, "manufacturer": self.manufacturer,
+                    "market": self.market, "dosage_form": "" if self.form == "unknown" else self.form}
         fields = {"material_type": self.kind, "name": self.chemical_name, "market": self.market}
         if self.kind == "api":
             fields["api_name"] = self.chemical_name

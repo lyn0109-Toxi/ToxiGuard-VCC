@@ -637,7 +637,14 @@ MODULES = [
 ]
 
 
+TEXT["ko"]["sokcheong_review"] = "속청 기시법 근거 검토"
+TEXT["en"]["sokcheong_review"] = "Sokcheong source review"
+TEXT["ko"]["review_studio"] = "검토 스튜디오"
+TEXT["en"]["review_studio"] = "Review studio"
+
 NAV_ITEMS = [
+    {"key": "studio", "label_key": "review_studio", "description": "Source-to-cause investigation workspace", "description_ko": "항목 선택, 근거 연결, 원인 가설과 조사 기록", "icon": "network", "tone": "teal"},
+    {"key": "sokcheong_review", "label_key": "sokcheong_review", "description": "Private source-grounded method review", "description_ko": "비공개 원문 기반 항목·기준·MV 검토", "icon": "clipboard_check", "tone": "teal"},
     {"key": "reference", "label_key": "reference_compare", "description": "Public method and criterion references", "description_ko": "공개 기시법·기준 자료", "icon": "target", "tone": "teal"},
     {"key": "reference_review", "label_key": "reference_review", "description": "Detailed method review", "description_ko": "기시법 세부 검토", "icon": "clipboard_check", "tone": "teal"},
     {"key": "extract", "label_key": "document_extract", "description": "Extract text from a document", "description_ko": "문서 원문 추출", "icon": "file_pen", "tone": "blue"},
@@ -2815,7 +2822,7 @@ def render_landing() -> None:
 
 
 def render_header(lang: str) -> None:
-    background = "background: #143642;"
+    from vcc_design import workspace_header
     st.markdown(
         f"""
         <style>
@@ -3590,13 +3597,7 @@ def render_header(lang: str) -> None:
             }}
           }}
         </style>
-        <section class="tg-app-hero" style='{background}'>
-          <div class="tg-app-hero-inner">
-            <div class="tg-eyebrow">{escape(tr(lang, "subtitle"))}</div>
-            <h1>ToxiGuard-VCC</h1>
-            <p>{escape(tr(lang, "positioning"))}</p>
-          </div>
-        </section>
+        {workspace_header(lang)}
         """,
         unsafe_allow_html=True,
     )
@@ -3626,7 +3627,7 @@ def remember_profile(field: str) -> None:
 
 def render_sidebar(lang: str) -> dict[str, Any]:
     if st.session_state.get("active_page") == "method":
-        st.sidebar.caption("분석법 대상 제품은 본문의 제품·시험 탭에 입력합니다." if lang == "ko" else "Enter the analytical product in Product & tests.")
+        st.sidebar.caption("본문에서 분석 대상을 입력하면 약전 기본 설정을 불러올 수 있습니다." if lang == "ko" else "Enter the analysis target in the main workspace to load compendial settings.")
         profile_ui = st.sidebar.expander("별도 문서 검토 프로필 · 예시" if lang == "ko" else "Separate document profile · example")
         profile_ui.caption("기존 문서 검토의 별도 프로필이며 분석법 제품과 다릅니다." if lang == "ko" else "This separate profile belongs to document review, not the analytical product.")
     else:
@@ -3725,132 +3726,25 @@ def update_subset_frame(state_key: str, edited_subset: pd.DataFrame, filter_colu
     st.session_state[state_key] = pd.concat([remaining, edited_subset], ignore_index=True)
 
 
-WORKFLOW_ICON_STYLE = """
-<style>
-  .st-key-vcc_workflow [data-testid="stHorizontalBlock"] {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 116px), 1fr));
-    gap: 12px;
-    align-items: stretch;
-  }
-  .st-key-vcc_workflow [data-testid="stColumn"] {
-    width: 100% !important;
-    min-width: 0 !important;
-  }
-  .st-key-workflow_method     { --nav-ink: #174b85; --nav-tint: #edf5ff; }
-  .st-key-workflow_intake     { --nav-ink: #006b67; --nav-tint: #e8f7f4; }
-  .st-key-workflow_validation { --nav-ink: #85420d; --nav-tint: #fff5e7; }
-  .st-key-workflow_dashboard  { --nav-ink: #57438c; --nav-tint: #f5efff; }
-  .st-key-workflow_response   { --nav-ink: #21603e; --nav-tint: #edf7e9; }
-  .st-key-vcc_workflow .stButton button {
-    width: 100%;
-    min-height: 94px;
-    position: relative;
-    display: grid;
-    justify-items: center;
-    grid-template-rows: 46px auto;
-    align-content: center;
-    align-items: center;
-    gap: 7px;
-    padding: 11px 8px;
-    border: 1px solid #d5dfe7;
-    border-radius: 16px;
-    background: linear-gradient(150deg, #fff, #f8fbfc);
-    color: #173542;
-    box-shadow: 0 3px 9px #1735420a;
-    white-space: normal;
-    text-align: center;
-  }
-  .st-key-vcc_workflow .stButton button::before {
-    content: "";
-    display: block;
-    width: 46px;
-    height: 46px;
-    background: var(--nav-art, none) center / contain no-repeat;
-  }
-  .st-key-vcc_workflow .stButton button p {
-    color: #173542;
-    font-size: .82rem;
-    font-weight: 660;
-    line-height: 1.22;
-    margin: 0;
-    overflow-wrap: anywhere;
-    word-break: keep-all;
-  }
-  .st-key-vcc_workflow .stButton button:hover {
-    border-color: var(--nav-ink, #174b85);
-    color: #173542;
-    box-shadow: 0 5px 15px #17354218;
-  }
-  .st-key-vcc_workflow button[data-testid="stBaseButton-primary"] {
-    border-color: var(--nav-ink, #174b85);
-    box-shadow: inset 0 0 0 1px var(--nav-ink, #174b85), 0 4px 12px #17354212;
-    background: linear-gradient(155deg, var(--nav-tint, #edf5ff), #fff);
-  }
-  .st-key-vcc_workflow button[data-testid="stBaseButton-primary"]::after {
-    content: "";
-    position: absolute;
-    top: 10px;
-    right: 12px;
-    width: 15px;
-    height: 4px;
-    border-radius: 50%;
-    background: var(--nav-ink, #174b85);
-    transform-origin: right center;
-  }
-  .st-key-vcc_workflow .stButton button:focus-visible {
-    outline: 2px solid #153f64;
-    outline-offset: 2px;
-  }
-  @media (max-width: 640px) {
-    .st-key-vcc_workflow [data-testid="stHorizontalBlock"] {
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 8px;
-    }
-    .st-key-vcc_workflow .stButton button {
-      min-height: 78px;
-      grid-template-rows: 32px auto;
-      gap: 4px;
-      padding: 7px 4px;
-    }
-    .st-key-vcc_workflow .stButton button::before { width: 32px; height: 32px; }
-    .st-key-vcc_workflow .stButton button p { font-size: .74rem; }
-  }
-  @media (prefers-reduced-motion: no-preference) {
-    @keyframes tg-nav-active { from { transform: scaleX(0); } to { transform: scaleX(1); } }
-    .st-key-vcc_workflow button[data-testid="stBaseButton-primary"]::after { animation: tg-nav-active 240ms ease-out both; }
-    .st-key-vcc_workflow .stButton button {
-      transition: box-shadow 150ms ease, border-color 150ms ease;
-    }
-  }
-  @media (hover: hover) and (prefers-reduced-motion: no-preference) {
-    .st-key-vcc_workflow .stButton button::before { transition: transform 180ms ease-out; }
-    .st-key-vcc_workflow .stButton button:hover::before { transform: translateY(-3px); }
-  }
-</style>
-"""
+from vcc_design import NAV_STYLE as WORKFLOW_ICON_STYLE
 
 
 def render_icon_nav(lang: str, current_page: str) -> None:
     # Styled native buttons preserve keyboard navigation and the current session.
     steps = [
-        ("method", "분석법 작업공간", "Analytical methods", {"method"}),
-        ("intake", "자료 입력", "Document input", {"intake", "documents"}),
-        ("validation", "계산·밸리데이션", "Calculation / validation", {"validation"}),
-        ("dashboard", "문서·근거 검토", "Document / evidence review", {"dashboard", "evidence", "spec", "dmf"}),
-        ("response", "검토 메모", "Review memo", {"response"}),
+        ("studio", "검토 스튜디오", "Review studio", {"studio"}, "account_tree"),
+        ("method", "분석법 작업공간", "Analytical methods", {"method"}, "science"),
+        ("intake", "자료 입력", "Document input", {"intake", "documents"}, "folder_open"),
+        ("validation", "계산·밸리데이션", "Calculation / validation", {"validation"}, "calculate"),
+        ("dashboard", "문서·근거 검토", "Document / evidence", {"dashboard", "evidence", "spec", "dmf"}, "fact_check"),
+        ("trace", "근거·변경 추적", "Evidence trace", {"trace"}, "hub"),
+        ("response", "검토 메모", "Review memo", {"response"}, "description"),
     ]
-    images_css = []
-    for page, *_ in steps:
-        asset = ASSET_DIR / "workflow" / f"{page}.png"
-        if asset.is_file():
-            encoded = base64.b64encode(asset.read_bytes()).decode("ascii")
-            images_css.append(f'.st-key-workflow_{page}{{--nav-art:url("data:image/png;base64,{encoded}")}}')
-    st.html(WORKFLOW_ICON_STYLE + "<style>" + "".join(images_css) + "</style>")
+    st.html(WORKFLOW_ICON_STYLE)
     with st.container(key="vcc_workflow"):
-        for column, (page, ko, en, members) in zip(st.columns(len(steps)), steps):
+        for column, (page, ko, en, members, icon) in zip(st.columns(len(steps)), steps):
             column.button(ko if lang == "ko" else en, key="workflow_"+page,
-                          width="stretch", type="primary" if current_page in members else "secondary",
+                          icon=f":material/{icon}:", width="stretch", type="primary" if current_page in members else "secondary",
                           on_click=go_to_page, args=(page,))
     render_detail_nav(lang, current_page)
 
@@ -5307,6 +5201,13 @@ def main() -> None:
     from analytical_visuals import STYLE as WORKSPACE_STYLE
     st.set_page_config(page_title="ToxiGuard VCC · Validation & CMC Review", page_icon="📋",
                        layout="wide", initial_sidebar_state="auto")
+    if not should_show_landing() and current_page_key() == "studio":
+        # Keep the private case isolated from the legacy illustrative profiles.
+        lang = requested_language_key()
+        st.session_state.lang = lang
+        from review_studio_ui import render as render_review_studio
+        render_review_studio(lang, go_to_page=go_to_page, go_home=go_to_landing)
+        return
     if should_show_landing():
         render_landing()
         return
@@ -5316,6 +5217,7 @@ def main() -> None:
     st.session_state.lang = lang
     with st.sidebar:
         st.markdown("### ToxiGuard VCC")
+        st.button("시작 화면" if lang == "ko" else "Home", key="workspace_home", icon=":material/home:", on_click=go_to_landing, width="stretch")
         render_language_selector(lang)
         from feedback import render_feedback
         with st.expander("도움말 · 의견 보내기" if lang == "ko" else "Help · send feedback"):
@@ -5340,6 +5242,11 @@ def main() -> None:
     render_header(lang)
     st.markdown(STYLE, unsafe_allow_html=True)
     st.markdown(WORKSPACE_STYLE, unsafe_allow_html=True)
+    if page_key == "sokcheong_review":
+        render_detail_nav(lang, page_key)
+        from sokcheong_review_ui import render as render_sokcheong_review
+        render_sokcheong_review(lang, section_header=section_header)
+        return
     if page_key == "case":
         render_detail_nav(lang, page_key)
         from vcc_telmisartan import render as render_case
@@ -5347,11 +5254,15 @@ def main() -> None:
         st.caption(COPY[lang]["session"])
         return
     render_icon_nav(lang, page_key)
-    profile = render_sidebar(lang)
+    if page_key == "trace":
+        profile = dict(st.session_state.get("profile_values", PROFILE_DEFAULTS))
+        st.sidebar.caption("각 기록의 제품·배치·방법 범위는 본문에서 입력합니다." if lang == "ko" else "Enter product, batch and method scope on each record.")
+    else:
+        profile = render_sidebar(lang)
     if page_key in {"intake", "documents"}:
         st.caption("제품 정보·기존 검토표는 예시로 시작합니다. 고객 파일 접수 현황에는 직접 등록한 자료만 표시됩니다."
                    if lang == "ko" else "Product context and existing review tables start from examples. Customer file receipt shows only your registered documents.")
-    elif page_key != "method":
+    elif page_key not in {"method", "trace"}:
         st.caption(COPY[lang]["sample_banner"])
     if page_key == "method":
         st.button(tr(lang, "reference_compare"), key="reference_from_method", icon=":material/search:",

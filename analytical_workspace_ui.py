@@ -63,7 +63,7 @@ def _demo() -> None:
     st.session_state[STATE_KEY] = demo_workspace()
     # Data editors hold frontend deltas; remove them when an explicit demo replaces this workspace.
     for key in list(st.session_state):
-        if key.startswith("am_"):
+        if key.startswith("am_") and key != "am_advanced_mode":
             del st.session_state[key]
 
 def _select() -> None:
@@ -93,7 +93,8 @@ def _provenance(record: dict[str, Any], fields: list[str], key: str, lang: str, 
         with st.expander("기록된 출처 전체 보기" if lang == "ko" else "View all recorded sources"):
             rows = record.get(stored_field, [])
             if rows:
-                frame = pd.DataFrame(rows).fillna("")
+                frame = pd.DataFrame(rows).astype(object)
+                frame = frame.where(pd.notna(frame), "").map(str)
                 for field in ("field", "value_kind"):
                     frame[field] = frame[field].map(lambda v: label(v, lang))
                 st.dataframe(frame.rename(columns={f: label(f, lang) for f in frame.columns}), hide_index=True, width="stretch")
@@ -241,7 +242,7 @@ def _guided_method_start(lang: str) -> None:
                 c1, c2 = st.columns([1, 2])
                 kind = c1.selectbox(pick("Material type", "원료 구분"), kinds, index=initial_material, format_func=lambda v: label(v, lang), key="am_guide_material")
                 chemical_name = c2.text_input(pick("Substance name (chemical name)", "물질명 (화학명)"), value=(p["name"] or p["api_name"]) if p["material_type"] != "finished_product" else "", key="am_guide_chemical")
-            market = st.text_input(pick("Target market (optional)", "대상 시장 (선택)"), value=p["market"], key="am_guide_market")
+            market = st.text_input(pick("Target market (default: KR)", "대상 시장 (기본 KR · 한국)"), value=p["market"] or "KR", key="am_guide_market")
             submitted = st.form_submit_button(pick("Find ingredients", "원료 검색"), type="primary")
         if submitted:
             st.session_state.pop("am_reference_ingredient", None)
@@ -262,6 +263,8 @@ def _guided_method_start(lang: str) -> None:
             ))
         render_ingredient_lookup(plan.product_name if is_finished else plan.chemical_name, lang,
                                  from_product=bool(is_finished), selection_key="am_reference_ingredient")
+        from method_reference_ui import render_comparison as render_reference_comparison
+        render_reference_comparison(plan, lang)
         with st.expander(pick("Plan tests and create a review record", "검토 계획 및 시험 기록 작성")):
             caption = " · ".join(v for v in (plan.chemical_name or plan.product_name, plan.manufacturer,
                                              FORM_LABELS[plan.form][int(ko)] if plan.kind == "finished_product" else label(plan.kind, lang), plan.market) if v)
@@ -305,7 +308,7 @@ def _guided_method_start(lang: str) -> None:
                     for key in (*keys, "q6a", "q14", "q2"):
                         label_text, url = CASE_LINKS[key]
                         st.markdown(f"- [{label_text}]({url})")
-                    st.caption(pick("References only; no specification or method has been accepted or copied into the record.", "출처 안내용입니다. 적용 판본·시행일과 품목별 허가 규격을 대조하기 전에는 시험조건·수치 기준을 자동 입력하지 않습니다."))
+                    st.caption(pick("When opening a test, matched reference defaults fill empty fields as a draft. Confirm edition and product applicability separately.", "시험 기록을 열면 대상과 일치하는 원문 기본값을 빈 항목에 초안으로 채웁니다. 적용 판본과 품목별 허가 규격은 별도로 대조하세요."))
             if plan.kind in {"api", "finished_product"} and not example:
                 st.link_button(pick("ICH Q6A · chemical new drugs; check scope", "ICH Q6A · 화학물질 신약, 적용 범위 확인"), Q6A_URL)
             if conflict:
@@ -459,11 +462,24 @@ def _product(lang: str) -> None:
 
 def _test_record(key: str, lang: str) -> None:
     s = state()
+    from method_reference_defaults import resolve_catalog, seed_defaults
+    profile = resolve_catalog(s["product"], lang=lang)
+    if key in CATALOG:
+        updated = seed_defaults(s, key, profile, lang=lang)
+        if updated is not s:
+            s.clear()
+            s.update(updated)
+    refresh_reviews(s)
     record = s["tests"][key]
     path = ("tests", key)
     title = test_label(key, s, lang)
     if key in CATALOG:
         _section(title, title, lang, CATALOG[key][2], CATALOG[key][3])
+    if record.get("reference_default_markers"):
+        st.caption("출처가 연결된 기본 초안입니다. 기존 입력값은 유지하며, 입력 내용은 아래에서 수정할 수 있습니다."
+                   if lang == "ko" else "Cited draft defaults are populated below. Existing entries are retained and all fields remain editable.")
+    if record.get("reference_default_scope_changed") or record.get("reference_default_profile_mismatch"):
+        st.warning(record["reference_default_scope_warning"])
     fields = ("purpose", "rationale", "specification", "procedure", "preparation", "sst", "verification_plan", "validation_plan")
     missing = [label(f, lang) for f in fields if not record[f].strip()]
     st.markdown(status_html(len(fields) - len(missing), len(fields), bool(record.get("evidence_review")),
@@ -480,7 +496,7 @@ def _test_record(key: str, lang: str) -> None:
             _input(path, "source_type", lang, ["compendial", "manufacturer_source", "approved", "proposal", "experimental"])
         _input(path, "rationale", lang, area=True)
     _section("Source and method record", "출처와 시험법 기록", lang,
-             "Record the current source and scope; the selected catalog does not supply a method.", "현행 원문과 적용 범위를 기록합니다. 선택한 시험 목록이 시험법을 제공하지 않습니다.")
+             "Review cited draft defaults, source scope and any unpublished conditions.", "출처가 연결된 기본 초안과 적용 범위를 확인하고, 원문에 없는 조건은 별도로 기록합니다.")
     with st.expander("원문 · 버전 · 적용 범위" if lang == "ko" else "Source · version · application scope", expanded=True):
         for col, fields in zip(st.columns(2), (("source", "version", "location"), ("scope", "excerpt"))):
             with col:
@@ -619,12 +635,25 @@ def _limit(lang: str) -> None:
         except (ValueError, TypeError, OverflowError) as exc:
             st.info(label(str(exc), lang))
 
+def _remember_display_mode() -> None:
+    st.session_state["analytical_workspace_advanced"] = st.session_state.am_advanced_mode
+
+
 def render(lang: str) -> None:
+    advanced = st.toggle("상세 작업공간" if lang == "ko" else "Advanced workspace",
+                         value=st.session_state.get("analytical_workspace_advanced", False), key="am_advanced_mode",
+                         on_change=_remember_display_mode)
+    if not advanced:
+        from analytical_compact_ui import render as render_compact
+        render_compact(lang)
+        return
     s = state()
     st.markdown(STYLE, unsafe_allow_html=True)
     title = "분석법 작업공간" if lang == "ko" else "Analytical method workspace"
     description = "시험법 근거와 조제 계산을 각각 검토합니다." if lang == "ko" else "Review method evidence and preparation calculations separately."
     st.markdown(f'<section class="am-heading">{icon_html("workspace")}<div><h2>{title}</h2><p>{description}</p></div></section>', unsafe_allow_html=True)
+    from method_reference_ui import render_archives
+    render_archives(lang)
     if s["example"]:
         st.warning(label("example", lang))
     titles = tuple(f":material/{icon}: {title}" for icon, title in zip(TAB_ICONS, TAB_NAMES[lang]))

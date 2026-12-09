@@ -2,6 +2,43 @@
 
 VCC connects reference concentrations with actual sample preparation values and brings guideline-based validation checks together with CMC document review. Review calculations, adjust rules and acceptance limits, inspect document evidence, and download a combined review memo.
 
+## Evidence and change tracking / 근거·변경 추적
+
+Open **Evidence trace / 근거·변경 추적** from the landing page, workflow navigation,
+or `?enter=1&page=trace&lang=ko`. This separate workspace starts blank and keeps
+records in the current session. It does not turn the existing example tables
+or extracted document candidates into confirmed evidence.
+
+- **Method history:** record the method document, version, management system,
+  effective date, laboratory/site, product, batch scope, development stage and
+  previous version. Version links cannot form a cycle.
+- **Analytical runs:** assign independent run IDs even for the same batch. Keep
+  the reporting organization, laboratory, date, result basis and the method
+  snapshot captured for that run. ND/BDL/BQL remain qualified observations with
+  no numerical zero; a below-LOQ estimate is stored separately.
+- **Conflict review:** retain each source's original excerpt, candidate value,
+  units and applicability. Differences in the same subject/field/scope are
+  linked to an explicit reviewer decision with cited source claims and a reason.
+  Changing a linked method, run or source invalidates dependent reviews and
+  decisions. Previous snapshots and decisions stay in the exported history.
+
+Source confirmation is separate from the reviewer's recorded calculation check.
+A changed method snapshot must be compared and explicitly updated before a new
+linked confirmation or conflict decision. Source review is not method validation
+or authorization for QC use. Download JSON and a bilingual Markdown memo; the
+evidence section is also included in the combined review memo when records exist.
+Only synthetic records are used by the regression checks.
+
+The refreshed interface shares a navy/teal design, responsive navigation, and
+finite entrance/connector animations. It honors `prefers-reduced-motion`, keeps
+native keyboard-operable controls, and uses an embedded vector illustration
+without external image requests. Narrow screens prioritize the workspace actions.
+
+```bash
+python scripts/validate_evidence_workbench.py
+python scripts/validate_evidence_workbench_ui.py
+```
+
 **입력:** 시료 제조값, 시험 결과, 검토 기준, 제품 정보, DMF·CTD 원문·확인값
 
 **결과:** 농도 계산, 밸리데이션 점검, 부족한 근거, 고객 질문, CTD 보완사항, 검토 메모
@@ -343,3 +380,68 @@ sample and 99.5 ug/mL reference, mass/volume units, density, serial dilutions,
 invalid inputs, independent/stale reviews, bilingual navigation, repeated custom
 tests, partially filled dilutions, text-formula protection and independent
 evaluation of exported Excel formulas.
+
+## Review studio / 검토 스튜디오
+
+Open **Review studio** or `?enter=1&page=studio&lang=ko`. The studio has four
+topic cards and five focused steps: observe, connect sources, test hypotheses,
+assess impact and keep the review record. Presentation mode reduces visual
+clutter; evidence connections have a finite replay and respect reduced motion.
+
+Configure a local case packet outside the repository:
+
+```bash
+VCC_REVIEW_CASE_PATH="/absolute/private/case_data.json" python -m streamlit run streamlit_app.py
+```
+
+Case data, optional story/causal-review JSON and source preview images stay
+outside the code bundle. With no configured case, the studio starts empty. It
+does not create fictional product results. Reported cells and actual analytical
+runs remain distinct. The studio bypasses legacy illustrative product profiles.
+
+Value choices, verification evidence, impact assessments and investigation
+closure have separate states. Provisional selection never closes an inquiry.
+Changed packet inputs make dependent records stale. Download a memo or JSON
+packet to retain work; a packet can be resumed against the same case version.
+Reviewer entries record a review and do not authenticate QA approval.
+
+The workspace overview shows saved checks, stale evidence and the next review
+step for each topic. Topic navigation remembers its last step; hypothesis,
+source-page and batch filters stay selected when returning. Add competing
+hypotheses with their own discriminating evidence. Closed investigations can
+be reopened with a reason while retaining their closure history. Memo exports
+support all topics or the current topic and use readable review language.
+
+```bash
+python scripts/validate_review_case_data.py
+python scripts/validate_review_investigations.py
+python scripts/validate_review_report.py
+python scripts/validate_review_workspace.py
+python scripts/validate_review_studio_ui.py
+```
+
+## Cited method defaults and validation Excel import
+
+The analytical workspace opens in a compact setup view. Enter Telmisartan and
+choose KP to load identification, assay, related substances and loss on drying
+together. The setup keeps titrimetric assay preparation separate from the LC
+impurity procedure and retains cited conditions, nominal calculations and
+per-value provenance. Detailed editing, preparation calculations and source
+review are expandable; the Advanced workspace toggle retains the complete
+editor and its existing workflows. User edits and deliberately cleared values
+survive setup reloads.
+
+Method search includes a drug-substance / finished-product criteria comparison.
+Starting a review from a selected reference keeps its material, jurisdiction,
+edition and reporting basis. Matched source values populate empty method fields
+as draft defaults. Existing entries and reviewer applicability decisions remain
+separate from those defaults. A different review target opens a new workspace
+and retains the previous workspace in the session archive.
+
+The validation page accepts `.xlsx` and `.xls` result tables. Select the sheet,
+header and column mapping, inspect the preview, then apply it to the selected
+test. Import retains the original cells, units, file hash and scope. Missing
+criteria are not inherited from the app's example values. Formula caches are
+snapshots requiring review; the app does not execute workbook formulas or
+macros. Imported criteria become informational when the product/batch context
+changes.

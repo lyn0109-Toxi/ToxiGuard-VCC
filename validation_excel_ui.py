@@ -1,0 +1,206 @@
+"""Preview/map/apply local Excel cells to one active validation result table."""
+from __future__ import annotations
+
+from copy import deepcopy
+from datetime import datetime, timezone
+from hashlib import sha256
+import json
+
+import pandas as pd
+import streamlit as st
+
+import validation_excel_import as excel
+
+IMPORTS_KEY = "validation_excel_imports"
+HISTORY_KEY = "validation_excel_import_history"
+
+
+def _t(lang: str, ko: str, en: str) -> str:
+    return ko if lang == "ko" else en
+
+
+def refresh_import_context(context: dict) -> list[str]:
+    """Downgrade stale import criteria even when visiting a report directly.
+
+    Call from app initialization/report refresh as well as this import panel.
+    Raw rows, limits and cell evidence remain in the immutable source packet.
+    """
+    imports = deepcopy(st.session_state.get(IMPORTS_KEY, {}))
+    tables = dict(st.session_state.get("validation_ext_tables", {}))
+    stale = []
+    for profile_key, record in imports.items():
+        expected = excel.context_fingerprint(profile_key, context)
+        if not record.get("stale") and record["packet"]["context_fingerprint"] != expected:
+            record["stale"] = True
+            record["stale_reason"] = "Product/batch/profile context changed; applicability must be reviewed again"
+            if profile_key in tables:
+                frame = tables[profile_key].copy(deep=True)
+                frame["Rule"] = "info"
+                frame["Import status"] = "Context changed · Info only · source applicability unconfirmed"
+                tables[profile_key] = frame
+            st.session_state.pop(f"vcc_ext_editor_{profile_key}", None)
+            stale.append(profile_key)
+    if stale:
+        st.session_state[IMPORTS_KEY] = imports
+        st.session_state["validation_ext_tables"] = tables
+    return stale
+
+
+def apply_packet(packet: dict, profile_key: str, context: dict) -> dict:
+    """Explicit application only; active context cannot be replaced by preview."""
+    if st.session_state.get("validation_test_item", profile_key) != profile_key:
+        raise excel.ExcelImportError("The active validation test changed; preview the mapping again")
+    tables = excel.apply_to_tables(st.session_state.get("validation_ext_tables", {}), packet, profile_key, context)
+    imports = deepcopy(st.session_state.get(IMPORTS_KEY, {}))
+    previous = imports.get(profile_key)
+    record = {"packet": deepcopy(packet), "stale": False,
+              "applied_at": datetime.now(timezone.utc).isoformat(), "review_status": "Unconfirmed source snapshot"}
+    if previous and previous["packet"]["import_id"] == packet["import_id"] and not previous.get("stale"):
+        raise excel.ExcelImportError("This exact preview is already applied; change the mapping or select a new workbook")
+    history = list(st.session_state.get(HISTORY_KEY, []))
+    if previous:
+        history.append(previous)
+    st.session_state[HISTORY_KEY] = history[-10:]
+    imports[profile_key] = record
+    st.session_state[IMPORTS_KEY] = imports
+    st.session_state["validation_ext_tables"] = tables
+    st.session_state.pop(f"vcc_ext_editor_{profile_key}", None)
+    return record
+
+
+def _preview_frame(sheet: dict, headers: list[dict], header_row: int) -> pd.DataFrame:
+    rows = []
+    for number, cells in enumerate(sheet["rows"][header_row:header_row + 50], header_row + 1):
+        row = {"Excel row": number}
+        for header in headers:
+            cell = cells[header["index"]]
+            raw = cell["raw"]
+            if cell["kind"] == "formula" and raw is None:
+                raw = cell.get("formula")
+            row[f"{header['column']} · {header['header']}"] = "" if raw is None else str(raw)
+        rows.append(row)
+    return pd.DataFrame(rows)
+
+
+def provenance_rows(packet: dict) -> list[dict]:
+    result = []
+    for row in packet["provenance"]:
+        for field, cell in row["source_cells"].items():
+            result.append({"Field": field, "Sheet": cell["sheet"], "Cell": cell["coordinate"],
+                           "Type": cell["kind"], "Raw": cell["raw"], "Number format": cell["number_format"],
+                           "Formula": cell.get("formula"), "Cached snapshot": cell.get("cached"),
+                           "Cache status": cell.get("cache_status"), "Cell SHA256": cell["cell_hash"]})
+    return result
+
+
+def _display_frame(records) -> pd.DataFrame:
+    """Display mixed source types consistently without mutating typed records."""
+    frame = pd.DataFrame(records)
+    for column in frame.columns:
+        if frame[column].dtype == object:
+            present = [value for value in frame[column] if value is not None]
+            if any(isinstance(value, str) for value in present) and any(not isinstance(value, str) for value in present):
+                frame[column] = frame[column].map(lambda value: "" if value is None else str(value))
+    return frame
+
+
+def render(lang: str, profile_key: str, context: dict) -> dict | None:
+    """Called before validation result widgets; applies only after explicit click."""
+    refresh_import_context(context)
+    scope = excel.context_fingerprint(profile_key, context)
+    prefix = "vex_" + scope[:16]
+    with st.expander(_t(lang, "Excel 결과 가져오기 · 미리보기 후 적용", "Import Excel results · preview then apply"), icon=":material/upload_file:"):
+        st.caption(_t(lang, "현재 시험 항목의 결과표만 교체합니다. 수식·통계 계산·단위 환산은 실행하지 않으며, 기존 예시 규격을 이어받지 않습니다.",
+                           "Replaces only this test's result table. Formulas/statistics/unit conversions are not executed; example criteria are never inherited."))
+        st.caption(_t(lang, "파일 10 MB · 최대 20시트 / 시트당 2,000행·64열 / 전체 60,000셀", "10 MB · 20 sheets · 2,000 rows/64 columns per sheet · 60,000 cells total"))
+        active = st.session_state.get(IMPORTS_KEY, {}).get(profile_key)
+        if active:
+            source = active["packet"]["source"]
+            st.caption(f"{source['filename']} · {source['sheet']} · SHA256 {source['sha256']}")
+            if active.get("stale"):
+                st.warning(_t(lang, "제품·배치 맥락이 바뀐 가져오기입니다. 원수치는 보존하고 판정은 Info로 돌렸습니다. 현재 적용 근거를 다시 확인하세요.",
+                                   "Imported context changed. Source values are retained and rules downgraded to Info. Review applicability again."))
+            with st.expander(_t(lang, "적용된 원문 셀과 수식·캐시 확인", "Applied cell, formula and cache provenance")):
+                st.dataframe(_display_frame(provenance_rows(active["packet"])), hide_index=True, width="stretch")
+                st.download_button(_t(lang, "가져오기 근거 JSON", "Import provenance JSON"),
+                                   json.dumps(active, ensure_ascii=False, indent=2), file_name="validation_import_provenance.json",
+                                   mime="application/json", key=prefix + "_download")
+        uploaded = st.file_uploader(_t(lang, "Excel 파일 (.xlsx / .xls)", "Excel workbook (.xlsx / .xls)"),
+                                    type=["xlsx", "xls"], max_upload_size=10, key=prefix + "_file")
+        if uploaded is None:
+            return None
+        blob = uploaded.getvalue()
+        digest = sha256(blob).hexdigest()
+        try:
+            cached = st.session_state.get("_validation_excel_preview", {})
+            if cached.get("sha256") != digest or cached.get("scope") != scope:
+                workbook = excel.read_workbook(blob, uploaded.name)
+                st.session_state["_validation_excel_preview"] = {"sha256": digest, "scope": scope, "workbook": workbook}
+            else:
+                workbook = cached["workbook"]
+            # Mapping widget identity follows the file, not just the profile.
+            key = prefix + "_" + digest[:12]
+            sheet_name = st.selectbox(_t(lang, "시트", "Sheet"), [s["name"] for s in workbook["sheets"]], key=key + "_sheet")
+            sheet = next(s for s in workbook["sheets"] if s["name"] == sheet_name)
+            if not sheet["rows"]:
+                st.info(_t(lang, "이 시트는 비어 있습니다.", "This sheet is empty."))
+                return None
+            # Sheet-specific keys prevent mapping a previous sheet accidentally.
+            key += "_" + sha256(sheet_name.encode()).hexdigest()[:8]
+            header = st.number_input(_t(lang, "헤더 행 (Excel 1부터)", "Header row (Excel starts at 1)"),
+                                     min_value=1, max_value=len(sheet["rows"]), value=1, step=1, key=key + "_header")
+            headers = excel.sheet_headers(workbook, sheet_name, int(header))
+            if int(header) >= len(sheet["rows"]):
+                st.info(_t(lang, "헤더 다음에 데이터 행이 없습니다.", "There are no data rows after this header."))
+                return None
+            end_row = st.number_input(_t(lang, "마지막 데이터 행 (서명·주석 행 제외)", "Last data row (exclude signatures/footnotes)"),
+                                      min_value=int(header) + 1, max_value=len(sheet["rows"]), value=len(sheet["rows"]), step=1,
+                                      key=key + f"_h{header}_end")
+            st.dataframe(_preview_frame(sheet, headers, int(header)), hide_index=True, width="stretch")
+            st.caption(_t(lang, "미리보기는 원문 셀 값입니다. 퍼센트 서식의 저장 소수와 표시 백분율을 구분하세요. 첫 50행만 표시합니다.",
+                               "Preview shows raw cells, including stored percent fractions. First 50 rows only."))
+            key += f"_h{header}"
+            options = ["", *[h["column"] for h in headers]]
+            names = {h["column"]: f"{h['column']} · {h['header'] or '(blank header)'}" for h in headers}
+            labels = {"Item": ("항목/행 식별자", "Item / row identifier"), "Result": ("결과", "Result"), "Unit": ("단위", "Unit"),
+                      "Rule": ("비교 규칙", "Rule"), "Lower": ("하한", "Lower limit"), "Upper": ("상한", "Upper limit"), "Note": ("비고", "Note")}
+            mapping = {}
+            suggested = excel.suggest_mapping(headers)
+            st.caption(_t(lang, "정확히 일치하는 고유 헤더만 매핑을 제안합니다. 사용자 선택을 덮지 않으며 아래 미리보기와 적용 확인이 필요합니다.",
+                               "Only exact unique header aliases are suggested. User choices are retained; preview and explicit confirmation are still required."))
+            columns = st.columns(2)
+            for index, field in enumerate(excel.FIELDS):
+                mapping[field] = columns[index % 2].selectbox(_t(lang, *labels[field]), options,
+                    index=options.index(suggested.get(field, "")),
+                    format_func=lambda col: names.get(col, _t(lang, "매핑 안 함", "Not mapped")), key=key + "_map_" + field)
+            unit_mode = st.selectbox(_t(lang, "단위 근거", "Unit basis"), ["column", "constant", "unitless"],
+                                    format_func=lambda mode: _t(lang, {"column": "단위 열 매핑", "constant": "일정 단위 명시", "unitless": "전체 행 무차원 명시"}[mode],
+                                                               {"column": "Mapped unit column", "constant": "Declared constant unit", "unitless": "All rows declared dimensionless"}[mode]), key=key + "_unit_mode")
+            unit_constant = st.text_input(_t(lang, "일정 단위", "Constant unit"), key=key + "_unit_constant") if unit_mode == "constant" else ""
+            unitless_blanks = st.checkbox(_t(lang, "매핑된 단위 열의 공란은 무차원으로 명시", "Declare blanks in the mapped unit column dimensionless"), key=key + "_unitless")
+            numeric_text = st.checkbox(_t(lang, "숫자 텍스트를 숫자로 변환 (쉼표·단위 포함 문자는 제외)", "Explicitly convert numeric text (no commas or embedded units)"), key=key + "_numeric_text")
+            cached_formulas = st.checkbox(_t(lang, "수식의 저장 캐시를 미검증 스냅샷으로 가져오기 (판정 Info 유지)", "Import formula caches as unverified snapshots (Info only)"), key=key + "_cached")
+            percent_mode = st.selectbox(_t(lang, "퍼센트 서식 숫자의 기준", "Percent-formatted number basis"), ["reject", "stored", "display"],
+                                       format_func=lambda mode: _t(lang, {"reject": "미선택 · % 서식 적용 보류", "stored": "저장된 소수 그대로", "display": "표시 백분율 (×100)"}[mode],
+                                                                  {"reject": "Not selected · block percent formatting", "stored": "Stored fraction", "display": "Displayed percent (×100)"}[mode]), key=key + "_percent")
+            if unit_mode != "column":
+                mapping["Unit"] = ""
+            packet = excel.map_sheet(workbook, sheet_name, int(header), mapping, profile_key=profile_key, context=context,
+                                     unit_mode=unit_mode, unit_constant=unit_constant, unitless_blanks=unitless_blanks,
+                                     numeric_text=numeric_text, cached_formulas=cached_formulas, percent_mode=percent_mode, end_row=int(end_row))
+            st.markdown("**" + _t(lang, "적용할 결과표", "Result table to apply") + "**")
+            st.dataframe(_display_frame(packet["rows"]), hide_index=True, width="stretch")
+            st.caption(_t(lang, "누락 규칙은 info, 한도는 공란입니다. 수식·공란·대시·정성 결과는 Info로 남습니다. 실제 시험 실행·밸리데이션 승인과 구분합니다.",
+                               "Missing rules remain info and limits blank. Formulas, blanks, dashes and qualitative results stay Info; no run or validation approval is created."))
+            with st.expander(_t(lang, "적용 전 셀 출처·원문 타입 확인", "Cell provenance and original types before apply")):
+                st.dataframe(_display_frame(provenance_rows(packet)), hide_index=True, width="stretch")
+            confirmed = st.checkbox(_t(lang, "매핑·단위·기준과 현재 제품/배치 범위를 확인하고 이 시험 결과표를 교체합니다", "Confirm mapping, units, criteria and current product/batch scope; replace this test table"), key=key + "_confirm")
+            already = active and not active.get("stale") and active["packet"]["import_id"] == packet["import_id"]
+            if st.button(_t(lang, "현재 시험 결과표에 적용", "Apply to this validation test"), disabled=not confirmed or bool(already), type="primary", key=key + "_apply"):
+                record = apply_packet(packet, profile_key, context)
+                st.success(_t(lang, "현재 시험의 결과표와 셀 출처를 저장했습니다. 출처 적용 근거와 승인 여부는 별도 검토하세요.",
+                                  "Result table and cell provenance saved for this test. Review applicability and approval separately."))
+                return record
+        except excel.ExcelImportError as exc:
+            st.info(_t(lang, "가져오기 전 확인: ", "Before importing: ") + str(exc))
+    return None
