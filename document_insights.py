@@ -9,6 +9,7 @@ import posixpath
 import re
 import subprocess
 import sys
+import time
 import zipfile
 
 MAX_CHARS = 300_000
@@ -21,6 +22,9 @@ MAX_XML_BYTES = 20 * 1024 * 1024
 MAX_XLSX_SHEETS = 32
 MAX_XLSX_CELLS = 20_000
 MAX_SHARED_STRINGS = 30_000
+WORKER_MEMORY_BYTES = 1024 * 1024 * 1024
+WORKER_CPU_SECONDS = 12
+WORKER_TIMEOUT_SECONDS = 18
 
 
 class _ExtractionLimit(Exception):
@@ -334,6 +338,74 @@ def _extract(name: str, content: bytes) -> dict:
     return analyse_units(units, truncated)
 
 
+def _cap_resource(resource, kind: int, ceiling: int) -> None:
+    """Tighten both limits without raising an inherited soft or hard limit."""
+    current = resource.getrlimit(kind)
+    limits = tuple(ceiling if value == resource.RLIM_INFINITY else min(value, ceiling) for value in current)
+    resource.setrlimit(kind, limits)
+
+
+def _configure_worker_limits(resource, platform: str, *, rss_guarded: bool = False) -> None:
+    _cap_resource(resource, resource.RLIMIT_CPU, WORKER_CPU_SECONDS)
+    if platform == "darwin":
+        # Darwin exposes RLIMIT_AS as RLIMIT_RSS and may reject both it and
+        # RLIMIT_DATA. The parent enforces resident memory in that case.
+        try:
+            _cap_resource(resource, resource.RLIMIT_DATA, WORKER_MEMORY_BYTES)
+        except (OSError, ValueError):
+            if not rss_guarded:
+                raise
+    else:
+        # Linux production keeps the address-space and CPU hard ceilings.
+        _cap_resource(resource, resource.RLIMIT_AS, WORKER_MEMORY_BYTES)
+
+
+def _worker_rss_bytes(pid: int, timeout: float) -> int:
+    """Read only this worker's resident size; Darwin ps reports KiB."""
+    result = subprocess.run(["/bin/ps", "-o", "rss=", "-p", str(pid)],
+                            capture_output=True, text=True, timeout=timeout)
+    value = result.stdout.strip()
+    if result.returncode or not value.isdecimal():
+        raise ProcessLookupError("Worker memory usage is unavailable.")
+    return int(value) * 1024
+
+
+def _run_rss_guarded_worker(command: list[str], payload: str):
+    """Darwin fallback: stop excessive resident memory, retaining wall timeout."""
+    import resource
+    inherited = resource.getrlimit(resource.RLIMIT_DATA)
+    memory_ceiling = min([WORKER_MEMORY_BYTES, *(value for value in inherited if value != resource.RLIM_INFINITY)])
+    deadline = time.monotonic() + WORKER_TIMEOUT_SECONDS
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, text=True) as worker:
+        first = True
+        try:
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired(command, WORKER_TIMEOUT_SECONDS)
+                try:
+                    output, error = worker.communicate(payload if first else None, timeout=min(.1, remaining))
+                    return subprocess.CompletedProcess(command, worker.returncode, output, error)
+                except subprocess.TimeoutExpired:
+                    first = False
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired(command, WORKER_TIMEOUT_SECONDS)
+                try:
+                    resident = _worker_rss_bytes(worker.pid, min(1, remaining))
+                except ProcessLookupError:
+                    if worker.poll() is not None:
+                        continue
+                    raise  # Do not parse without the promised memory guard.
+                if resident > memory_ceiling:
+                    raise _ExtractionLimit
+        except BaseException:
+            worker.kill()
+            worker.communicate()
+            raise
+
+
 def extract_document(name: str, content: bytes) -> dict:
     """Parse in a disposable bounded process; return only safe status messages."""
     if Path(name).suffix.lower() not in {".txt", ".pdf", ".docx", ".xlsx"}:
@@ -341,12 +413,18 @@ def extract_document(name: str, content: bytes) -> dict:
     if not content or len(content) > MAX_FILE_BYTES:
         return {"status": "limit"}
     payload = json.dumps({"name": name, "content": base64.b64encode(content).decode("ascii")})
+    command = [sys.executable, str(Path(__file__).resolve()), "--worker"]
     try:
-        result = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--worker"],
-                                input=payload, capture_output=True, text=True, timeout=18)
+        if sys.platform == "darwin":
+            result = _run_rss_guarded_worker(command + ["--rss-guarded"], payload)
+        else:
+            result = subprocess.run(command, input=payload, capture_output=True, text=True,
+                                    timeout=WORKER_TIMEOUT_SECONDS)
         if result.returncode != 0:
             return {"status": "error"}
         return json.loads(result.stdout)
+    except _ExtractionLimit:
+        return {"status": "limit"}
     except subprocess.TimeoutExpired:
         return {"status": "timeout"}
     except (OSError, ValueError):
@@ -355,9 +433,8 @@ def extract_document(name: str, content: bytes) -> dict:
 
 if __name__ == "__main__":
     import resource
-    resource.setrlimit(resource.RLIMIT_AS, (1024 * 1024 * 1024, 1024 * 1024 * 1024))
-    resource.setrlimit(resource.RLIMIT_CPU, (12, 12))
     try:
+        _configure_worker_limits(resource, sys.platform, rss_guarded="--rss-guarded" in sys.argv)
         request = json.load(sys.stdin)
         output = _extract(request["name"], base64.b64decode(request["content"]))
     except _ExtractionLimit:

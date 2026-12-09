@@ -23,3 +23,17 @@ jobs:
       - run: python scripts/validate_calculation_basis.py
       - run: python scripts/validate_dosage_checklist.py
       - run: python scripts/validate_analytical_workspace.py
+      - run: python scripts/validate_evidence_workbench.py
+      - run: python scripts/validate_evidence_workbench_ui.py
+      - run: python scripts/validate_review_case_data.py
+      - run: python scripts/validate_review_investigations.py
+      - run: python scripts/validate_review_report.py
+      - run: python scripts/validate_review_workspace.py
+      - run: python scripts/validate_review_studio_ui.py
+      - run: python scripts/validate_method_reference_defaults.py
+      - run: python scripts/validate_method_reference_ui.py
+      - run: python scripts/validate_validation_excel_import.py
+      - run: python scripts/validate_validation_excel_ui.py
+      - run: python scripts/validate_analytical_compendial_setup.py
+      - run: python scripts/validate_analytical_setup_visuals.py
+      - run: python scripts/validate_analytical_compact_ui.py

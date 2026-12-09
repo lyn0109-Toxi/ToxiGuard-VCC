@@ -2,13 +2,20 @@
 import copy
 import io
 from pathlib import Path
+import subprocess
 import sys
+from types import SimpleNamespace
 import unittest
+from unittest.mock import MagicMock, patch
 import zipfile
 from xml.sax.saxutils import quoteattr
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from document_insights import MAX_ARCHIVE_MEMBERS, MAX_CHARS, MAX_XLSX_CELLS, MAX_XML_BYTES, extract_document
+from document_insights import (
+    MAX_ARCHIVE_MEMBERS, MAX_CHARS, MAX_XLSX_CELLS, MAX_XML_BYTES,
+    WORKER_CPU_SECONDS, WORKER_MEMORY_BYTES, WORKER_TIMEOUT_SECONDS,
+    _ExtractionLimit, _configure_worker_limits, _run_rss_guarded_worker, extract_document,
+)
 from document_intake import add_file, new_intake
 from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
@@ -68,6 +75,71 @@ def column_name(number):
         number, remainder = divmod(number - 1, 26)
         name = chr(65 + remainder) + name
     return name
+
+
+class WorkerLimitTests(unittest.TestCase):
+    def resource(self, limits=None, unavailable=()):
+        values = {0: (-1, -1), 1: (-1, -1), 2: (-1, -1), **(limits or {})}
+        def set_limit(kind, pair):
+            if kind in unavailable:
+                raise ValueError('Resource limit unsupported on fixture platform')
+            values[kind] = pair
+        return SimpleNamespace(RLIM_INFINITY=-1, RLIMIT_CPU=0, RLIMIT_AS=1, RLIMIT_DATA=2,
+                               getrlimit=lambda kind: values[kind], setrlimit=set_limit), values
+
+    def test_linux_keeps_hard_ceilings_and_inherited_stricter_limits(self):
+        resource, values = self.resource()
+        _configure_worker_limits(resource, 'linux')
+        self.assertEqual(values[resource.RLIMIT_AS], (WORKER_MEMORY_BYTES, WORKER_MEMORY_BYTES))
+        self.assertEqual(values[resource.RLIMIT_CPU], (WORKER_CPU_SECONDS, WORKER_CPU_SECONDS))
+        resource, values = self.resource({0: (3, 8), 1: (256 * 1024**2, 512 * 1024**2)})
+        _configure_worker_limits(resource, 'linux')
+        self.assertEqual(values[resource.RLIMIT_CPU], (3, 8))
+        self.assertEqual(values[resource.RLIMIT_AS], (256 * 1024**2, 512 * 1024**2))
+        resource, _ = self.resource(unavailable=(1,))
+        with self.assertRaises(ValueError):
+            _configure_worker_limits(resource, 'linux', rss_guarded=True)
+
+    def test_darwin_requires_guard_if_data_limit_is_unavailable(self):
+        resource, values = self.resource(unavailable=(2,))
+        with self.assertRaises(ValueError):
+            _configure_worker_limits(resource, 'darwin')
+        _configure_worker_limits(resource, 'darwin', rss_guarded=True)
+        self.assertEqual(values[resource.RLIMIT_CPU], (WORKER_CPU_SECONDS, WORKER_CPU_SECONDS))
+        self.assertEqual(values[resource.RLIMIT_AS], (-1, -1))
+        resource, values = self.resource()
+        _configure_worker_limits(resource, 'darwin', rss_guarded=True)
+        self.assertEqual(values[resource.RLIMIT_DATA], (WORKER_MEMORY_BYTES, WORKER_MEMORY_BYTES))
+
+    def test_memory_guard_kills_oversized_or_unobservable_worker(self):
+        for sample in (WORKER_MEMORY_BYTES + 1, ProcessLookupError('Memory sample unavailable')):
+            with self.subTest(sample=sample):
+                worker = MagicMock(pid=123, returncode=None)
+                worker.__enter__.return_value = worker
+                worker.communicate.side_effect = [subprocess.TimeoutExpired(['fixture'], .1), ('', '')]
+                worker.poll.return_value = None
+                samples = dict(side_effect=sample) if isinstance(sample, Exception) else dict(return_value=sample)
+                with patch('document_insights.subprocess.Popen', return_value=worker), patch('document_insights._worker_rss_bytes', **samples):
+                    with self.assertRaises(_ExtractionLimit if isinstance(sample, int) else ProcessLookupError):
+                        _run_rss_guarded_worker(['fixture'], '{}')
+                worker.kill.assert_called_once()
+
+    def test_memory_guard_retains_wall_timeout_and_cleanup(self):
+        worker = MagicMock()
+        worker.__enter__.return_value = worker
+        with patch('document_insights.subprocess.Popen', return_value=worker), patch('document_insights.time.monotonic', side_effect=[0, WORKER_TIMEOUT_SECONDS + 1]):
+            with self.assertRaises(subprocess.TimeoutExpired):
+                _run_rss_guarded_worker(['fixture'], '{}')
+        worker.kill.assert_called_once()
+
+    def test_memory_guard_honors_inherited_lower_memory_limit(self):
+        worker = MagicMock(pid=123, returncode=None)
+        worker.__enter__.return_value = worker
+        worker.communicate.side_effect = [subprocess.TimeoutExpired(['fixture'], .1), ('', '')]
+        with patch('document_insights.subprocess.Popen', return_value=worker), patch('resource.getrlimit', return_value=(64 * 1024**2, 128 * 1024**2)), patch('document_insights._worker_rss_bytes', return_value=65 * 1024**2):
+            with self.assertRaises(_ExtractionLimit):
+                _run_rss_guarded_worker(['fixture'], '{}')
+        worker.kill.assert_called_once()
 
 
 class InsightsTests(unittest.TestCase):

@@ -87,7 +87,12 @@ def assert_current_page(page: AppTest, expected: str) -> None:
         raise AssertionError(f"Expected active page {expected}, got {page.session_state['active_page']}")
     if query_param(page, "page") != expected:
         raise AssertionError(f"Navigation did not synchronize the URL to {expected}")
-    if page.selectbox(key="detail_page_widget").value != expected:
+    if expected == "studio":
+        if any(item.key == "detail_page_widget" for item in page.selectbox):
+            raise AssertionError("The independent studio must not show the legacy detail selector")
+        if page.button(key="rvs_home").disabled:
+            raise AssertionError("The studio must provide a working route back to the landing")
+    elif page.selectbox(key="detail_page_widget").value != expected:
         raise AssertionError(f"Detailed page selector did not synchronize to {expected}")
 
 
@@ -244,6 +249,9 @@ def assert_workspace_ingredient_lookup() -> None:
     page.query_params.update({"enter": "1", "page": "method", "lang": "ko"})
     page.session_state["analytical_method_workspace"] = workspace
     page.session_state["reference_imported"] = imported
+    # Exercise the full search/editor workflow explicitly; compact setup is the
+    # default entry and has its own input-to-defaults integration tests.
+    page.session_state["analytical_workspace_advanced"] = True
     page.run(timeout=30)
     assert_current_page(page, "method")
     before = deepcopy(page.session_state["analytical_method_workspace"])
@@ -490,6 +498,8 @@ def assert_navigation_and_session_persistence(page: AppTest) -> None:
     import app as app_module
 
     expected_pages = {str(item["key"]) for item in app_module.NAV_ITEMS}
+    if "studio" not in expected_pages:
+        raise AssertionError("The review studio must remain reachable through native navigation")
     detail = page.selectbox(key="detail_page_widget")
     if len(detail.options) != len(expected_pages):
         raise AssertionError("All existing review pages must remain reachable from the detail selector")
@@ -515,16 +525,27 @@ def assert_navigation_and_session_persistence(page: AppTest) -> None:
     intake = page.session_state["intake_df"].copy(deep=True)
     if intake.iloc[0]["Received"] != "Received" or intake.iloc[0]["Client question"] != intake_question:
         raise AssertionError("An intake edit was not saved in canonical form")
+    profile = deepcopy(page.session_state["profile_values"])
 
     def assert_saved() -> None:
         assert_no_exception(page)
         if page.session_state["profile_values"]["product"] != product:
             raise AssertionError("Navigation or language change reset the product profile")
-        if page.session_state["active_page"] not in {"case", "reference", "reference_review", "extract"} and page.text_input(key="profile_product").value != product:
+        if page.session_state["profile_values"] != profile:
+            raise AssertionError("Navigation or language change altered the saved product context")
+        active = page.session_state["active_page"]
+        if active not in {"case", "reference", "reference_review", "extract", "trace", "studio", "sokcheong_review"} and page.text_input(key="profile_product").value != product:
             raise AssertionError("Visible workbench profile diverged from saved project")
+        if active in {"trace", "studio", "sokcheong_review"}:
+            if "profile_product" in {item.key for item in page.text_input}:
+                raise AssertionError(f"The independent {active} page must not edit the example profile")
+            from vcc_experience import COPY
+            captions = {item.value for item in page.caption}
+            if any(copy["sample_banner"] in captions for copy in COPY.values()):
+                raise AssertionError(f"The independent {active} page must not be labelled as an example-based project")
         pd.testing.assert_frame_equal(page.session_state["intake_df"], intake, obj="Saved intake table")
 
-    for destination in ("dashboard", "validation", "response", "intake"):
+    for destination in ("dashboard", "validation", "trace", "response", "intake"):
         page.button(key=f"workflow_{destination}").click().run(timeout=30)
         assert_current_page(page, destination)
         assert_saved()
@@ -565,6 +586,16 @@ def assert_navigation_and_session_persistence(page: AppTest) -> None:
         assert_saved()
         pd.testing.assert_frame_equal(page.session_state["dmf_source_df"], source, obj="Saved source table")
         pd.testing.assert_frame_equal(page.session_state["ctd_document_df"], ctd, obj="Saved CTD table")
+        if destination == "studio":
+            if not page.toggle(key="rvs_presentation").value:
+                raise AssertionError("The studio must initially open in presentation mode")
+            page.button(key="rvs_home").click().run(timeout=30)
+            assert_no_exception(page)
+            page.button(key="landing_enter_button").click().run(timeout=30)
+            assert_current_page(page, "intake")
+            assert_saved()
+            pd.testing.assert_frame_equal(page.session_state["dmf_source_df"], source, obj="Saved source table after studio")
+            pd.testing.assert_frame_equal(page.session_state["ctd_document_df"], ctd, obj="Saved CTD table after studio")
 
 
 def assert_calculation_inputs_survive_navigation() -> None:

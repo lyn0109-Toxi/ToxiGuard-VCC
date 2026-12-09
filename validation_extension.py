@@ -660,6 +660,8 @@ def apply_validation_extension(app: Any) -> None:
 
     def refresh_calculation_context() -> None:
         context = current_calculation_context()
+        from validation_excel_ui import refresh_import_context
+        refresh_import_context(context)
         prior = st.session_state.get("q14_evidence_context")
         if prior is not None and prior != context:
             for frame in st.session_state.get("q14_development_tables", {}).values():
@@ -1236,6 +1238,8 @@ def apply_validation_extension(app: Any) -> None:
                 )
 
         profile = _profile(str(current))
+        from validation_excel_ui import render as render_excel_import
+        render_excel_import(lang, str(profile["key"]), current_calculation_context())
         preparation, results, evidence = st.tabs(
             [":material/science: 제조·농도", ":material/fact_check: 결과 판정", ":material/folder_open: 규제 근거"]
             if ko else [":material/science: Preparation", ":material/fact_check: Result checks", ":material/folder_open: Regulatory evidence"]

@@ -235,6 +235,7 @@ def validate_visual_contract() -> None:
 def validate_immediate_dilution_reviews() -> None:
     page = AppTest.from_file(str(ROOT / "streamlit_app.py")).run(timeout=30)
     page.button(key="landing_method_button").click().run(timeout=30)
+    page.toggle(key="am_advanced_mode").set_value(True).run(timeout=30)
     page.button(key="am_demo").click().run(timeout=30)
     page.selectbox(key="am_active_method_test").set_value("assay").run(timeout=30)
     page.selectbox(key="am_active_calculation_test").set_value("assay").run(timeout=30)
@@ -277,6 +278,7 @@ def validate_ui() -> None:
     page.button(key="landing_method_button").click().run(timeout=30)
     assert not page.exception and page.session_state["active_page"] == "method"
     assert not page.session_state["analytical_method_workspace"]["selected"]
+    page.toggle(key="am_advanced_mode").set_value(True).run(timeout=30)
     page.button(key="am_demo").click().run(timeout=30)
     page.selectbox(key="am_active_method_test").set_value("assay").run(timeout=30)
     page.selectbox(key="am_active_calculation_test").set_value("assay").run(timeout=30)
