@@ -399,6 +399,7 @@ def _identity_is_table_header(candidate: dict, value_key: str = "value") -> bool
 
 
 def _compositions(report: dict, sections: list[dict], limitations: list[str]) -> list[dict]:
+    from ctd_composition_tables import extract_composition_matrices
     existing = report.get("composition") if isinstance(report.get("composition"), list) else []
     output = [deepcopy(item) for item in existing[:MAX_COMPOSITION] if isinstance(item, dict) and not _identity_is_table_header(item, "component")]
     seen = {(item.get("document_id"), item.get("location"), item.get("component"), item.get("amount"), item.get("function")) for item in output if isinstance(item, dict)}
@@ -428,6 +429,11 @@ def _compositions(report: dict, sections: list[dict], limitations: list[str]) ->
                            "document_id": section.get("document_id", ""), "document_name": section.get("document_name", ""),
                            "section_code": section.get("code", ""), "section_id": section.get("id", ""), "location": row["location"],
                            "source_ref": _refs(row["source_ref"]), "excerpt": row["text"], "entity_scope_evidence": deepcopy(_quality_scope(section))})
+    for item in extract_composition_matrices(sections):
+        token = (item.get("document_id"), item.get("location"), item.get("component"), item.get("amount"), item.get("function"))
+        if token not in seen and len(output) < MAX_COMPOSITION:
+            seen.add(token)
+            output.append(item)
     return output
 
 
