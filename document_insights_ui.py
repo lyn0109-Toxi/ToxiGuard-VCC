@@ -216,6 +216,14 @@ def render_insights(state: dict, lang: str) -> None:
     if file_id not in cache:
         with st.spinner(bi("문서의 텍스트와 검토 항목을 추출하고 있습니다…", "Extracting text and review topics…")):
             cache[file_id] = extract_document(item["name"], item["content"])
+    def open_ctd():
+        from app import go_to_page
+        from ctd_review_ui import STATE_KEY
+        st.session_state[STATE_KEY] = [{"file_id": file_id, "name": item["name"],
+                                       "content": item["content"], "result": cache[file_id]}]
+        go_to_page("ctd")
+    st.button(bi("CTD 섹션 요약·누락 검토로 열기", "Open CTD summaries and evidence gaps"),
+              key="doc_insights_ctd", icon=":material/auto_stories:", on_click=open_ctd)
     render_insight_result(file_id, item["name"], cache[file_id], lang, intake_state=state)
 
 

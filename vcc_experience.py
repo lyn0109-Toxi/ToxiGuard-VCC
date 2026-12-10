@@ -123,6 +123,8 @@ def render_landing(lang: str, go_to_page: Callable, language_selector: Callable)
                              placeholder=c["reference_example"], max_chars=150, key="landing_reference_query")
             compare.form_submit_button(c["reference_action"], type="primary", width="stretch",
                                        icon=":material/compare_arrows:", on_click=open_reference)
+        tools.button("CTD 요약·누락 검토" if lang == "ko" else "CTD summaries and gaps", key="landing_ctd_button",
+                     icon=":material/auto_stories:", width="stretch", on_click=go_to_page, args=("ctd",))
         tools.button(c["extract"], key="landing_extract_button", icon=":material/document_scanner:",
                      width="stretch", on_click=go_to_page, args=("extract",))
     st.markdown(f'<ol class="vcc-flow" role="list">{steps}</ol>', unsafe_allow_html=True)

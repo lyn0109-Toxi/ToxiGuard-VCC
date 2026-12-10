@@ -534,7 +534,7 @@ def assert_navigation_and_session_persistence(page: AppTest) -> None:
         if page.session_state["profile_values"] != profile:
             raise AssertionError("Navigation or language change altered the saved product context")
         active = page.session_state["active_page"]
-        if active not in {"case", "reference", "reference_review", "extract", "trace", "studio", "sokcheong_review"} and page.text_input(key="profile_product").value != product:
+        if active not in {"case", "reference", "reference_review", "extract", "ctd", "trace", "studio", "sokcheong_review"} and page.text_input(key="profile_product").value != product:
             raise AssertionError("Visible workbench profile diverged from saved project")
         if active in {"trace", "studio", "sokcheong_review"}:
             if "profile_product" in {item.key for item in page.text_input}:

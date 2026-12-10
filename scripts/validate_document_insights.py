@@ -17,7 +17,7 @@ from document_insights import (
     _ExtractionLimit, _configure_worker_limits, _run_rss_guarded_worker, extract_document,
 )
 from document_intake import add_file, new_intake
-from pypdf import PdfWriter
+from pypdf import PdfReader, PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 from streamlit.testing.v1 import AppTest
 
@@ -170,6 +170,19 @@ class InsightsTests(unittest.TestCase):
     def test_scan_and_encryption(self):
         self.assertEqual(extract_document('scan.pdf', pdf_bytes())['status'], 'empty')
         self.assertEqual(extract_document('locked.pdf', pdf_bytes(encrypted=True))['status'], 'encrypted')
+
+    def test_ctd_layout_reports_textless_pages_separately(self):
+        writer = PdfWriter()
+        writer.add_page(PdfReader(io.BytesIO(pdf_bytes('Product name: Synthetic fixture'))).pages[0])
+        writer.add_blank_page(width=595, height=842)
+        output = io.BytesIO()
+        writer.write(output)
+        result = extract_document('mixed.pdf', output.getvalue(), pdf_layout=True)
+        self.assertEqual(result['status'], 'ok')
+        self.assertEqual(result['pdf_pages'], 2)
+        self.assertEqual(result['textless_pages'], [2])
+        self.assertFalse(result['truncated'])
+        self.assertEqual(result['units'][0]['source_ref'], {'format': 'pdf', 'page': 1, 'text_mode': 'layout'})
 
     def test_docx_table(self):
         xml = '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:tbl><w:tr><w:tc><w:p><w:r><w:t>Drug substance</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Telmisartan</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p><w:r><w:t>3.2.S.7 Stability</w:t></w:r></w:p></w:body></w:document>'
