@@ -26,10 +26,22 @@ STYLE = """<style>
 .ctd-range-band{position:absolute;height:100%;background:#b5ded1;border-radius:8px}
 .ctd-range-pin{position:absolute;top:-5px;width:5px;height:22px;border-radius:3px;background:#176d62;transform:translateX(-50%)}
 .ctd-range-pin.outside{background:#bb5b3e}.ctd-range-labels{display:flex;justify-content:space-between;gap:12px;font-size:.8rem;color:#526f77}
+.ctd-digest{border:1px solid #d3e4e5;border-radius:17px;background:linear-gradient(130deg,#fff,#f2f8f6);padding:23px 25px;margin:14px 0}
+.ctd-digest-kicker{font-size:.71rem;color:#5e827e;letter-spacing:.08em;margin-bottom:8px}.ctd-digest h3{font-size:1.2rem!important;line-height:1.5;color:#214d58;margin:0 0 10px!important;padding:0!important}
+.ctd-digest p{font-size:.92rem;color:#44656e;line-height:1.85;margin:5px 0 12px}.ctd-digest ul{padding-left:19px!important;color:#48666f;font-size:.86rem;line-height:1.9;margin-bottom:0}
+.ctd-facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:9px;margin:14px 0 8px}.ctd-fact{border:1px solid #dce9e8;border-radius:11px;background:#fff;padding:13px 15px;min-width:0}
+.ctd-fact small{display:block;font-size:.71rem;color:#70868c;margin-bottom:6px}.ctd-fact strong{font-size:.95rem;color:#285c62;overflow-wrap:anywhere;line-height:1.6}
+.ctd-topics{display:flex;flex-wrap:wrap;gap:7px;margin-top:15px}.ctd-topic{border:1px solid #ccdfdc;border-radius:20px;padding:5px 10px;font-size:.73rem;color:#46766f;background:#f3faf7}.ctd-topic b{margin-left:6px}
+.ctd-lane{display:flex;list-style:none!important;gap:7px;padding:0!important;margin:14px 0!important;overflow-x:auto}.ctd-lane li{flex:1;min-width:84px;border:1px solid #dce7e9;padding:10px 12px;border-radius:10px;color:#68828a;font-size:.72rem;background:#fafcfc;line-height:1.6}.ctd-lane li[aria-current=step]{border-color:#64a99e;color:#1d655c;background:#e9f6ef}.ctd-lane b{display:block;font-size:.78rem;white-space:nowrap}
+.ctd-data-board{display:grid;grid-template-columns:155px 1fr;gap:25px;align-items:center;padding:22px 25px;border:1px solid #d7e7e7;background:#fff;border-radius:17px;margin:14px 0 18px}
+.ctd-donut{width:132px;height:132px;border-radius:50%;display:grid;place-items:center}.ctd-donut-inner{width:96px;height:96px;border-radius:50%;background:#fff;display:grid;place-content:center;text-align:center;color:#6a828a;font-size:.67rem}.ctd-donut-inner b{display:block;font-size:2rem;line-height:1.2;color:#224f59;font-weight:650}
+.ctd-data-board h4{font-size:.96rem;color:#2b5560;margin:0 0 13px!important;padding:0!important}.ctd-legend{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}.ctd-legend-item{border-left:3px solid var(--tone);padding-left:10px;color:#6c8087;font-size:.72rem;line-height:1.7}.ctd-legend-item b{display:block;color:#335b64;font-size:1.35rem}
+.ctd-overview-note{font-size:.72rem!important;color:#73878e!important;line-height:1.7!important;margin:14px 0 0!important}
+.ctd-action-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px;margin:14px 0}.ctd-action{border:1px solid #e5dfd0;border-radius:13px;padding:17px;background:#fffcf5;color:#6d5a35}.ctd-action strong{display:block;font-size:1.55rem;line-height:1.4}.ctd-action p{font-size:.78rem;margin:5px 0;line-height:1.7}
 @keyframes ctd-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
 @keyframes ctd-band{from{transform:scaleX(0)}to{transform:scaleX(1)}}
-@media(prefers-reduced-motion:no-preference){.ctd-card,.ctd-evidence,.ctd-node{animation:ctd-in .35s ease-out both}.ctd-range-band{transform-origin:left;animation:ctd-band .5s ease-out both}}
-@media(max-width:650px){.ctd-cards{grid-template-columns:repeat(2,minmax(0,1fr))}.ctd-hero{padding:22px}.ctd-hero h2{font-size:1.5rem!important}}
+@media(prefers-reduced-motion:no-preference){.ctd-card,.ctd-evidence,.ctd-node,.ctd-digest,.ctd-data-board,.ctd-fact,.ctd-action{animation:ctd-in .35s ease-out both}.ctd-range-band{transform-origin:left;animation:ctd-band .5s ease-out both}}
+@media(max-width:650px){.ctd-cards{grid-template-columns:repeat(2,minmax(0,1fr))}.ctd-hero{padding:22px}.ctd-hero h2{font-size:1.5rem!important}.ctd-data-board{grid-template-columns:1fr;gap:14px}.ctd-donut{margin:auto}.ctd-digest{padding:20px}.ctd-legend{gap:9px}}
 </style>"""
 
 
@@ -74,7 +86,7 @@ def metric_range(metric: dict, lang: str = "ko") -> str:
     position = lambda n: max(0, min(100, 100 * (n-lo)/(hi-lo)))
     start = position(lower) if lower is not None else 0
     end = position(upper) if upper is not None else 100
-    title = "원문 기준과 수치 대조" if lang == "ko" else "Numeric comparison with source criterion"
+    title = "기준 대비 결과" if lang == "ko" else "Result against criterion"
     result_label = "결과" if lang == "ko" else "Result"
     basis = {"dry": ("건조물 기준", "Dried basis"), "as_is": ("현물 기준", "As-is basis"),
              "anhydrous": ("무수물 기준", "Anhydrous basis"), "label": ("표시량 대비", "Label claim")}.get(metric.get("basis"), ("", ""))[lang != "ko"]
@@ -85,3 +97,56 @@ def metric_range(metric: dict, lang: str = "ko") -> str:
             f'<span class="ctd-range-pin {escape(metric["comparison"])}" style="left:{position(value):.3f}%"></span></div>'
             f'<div class="ctd-range-labels"><span>{escape(str(metric.get("criterion", "")))}</span>'
             f'<strong>{result_label}: {escape(str(metric.get("result", "")))}</strong></div></figure>')
+
+
+def section_summary(digest: dict, lang: str = "ko") -> str:
+    """Render generated summary fields; source paragraphs never enter this view."""
+    kicker = "섹션 인사이트" if lang == "ko" else "SECTION INSIGHTS"
+    items = ''.join(f'<li>{escape(str(point))}</li>' for point in digest.get("points", [])[:4])
+    facts = ''.join(f'<div class="ctd-fact"><small>{escape(str(fact.get("label", "")))}</small><strong>{escape(str(fact.get("value", "")))}</strong></div>'
+                    for fact in digest.get("facts", [])[:6])
+    topics = ''.join(f'<span class="ctd-topic">{escape(str(topic.get("label", "")))}<b>{int(topic.get("count", 0))}</b></span>'
+                     for topic in digest.get("topics", [])[:6])
+    topic_note = ("주제별 숫자는 관련 표현이 식별된 줄 수입니다." if lang == "ko" else "Topic counts show lines containing related expressions.") if topics else ""
+    return (f'<article class="ctd-digest"><div class="ctd-digest-kicker">{kicker} · {escape(str(digest.get("status_label", "")))}</div>'
+            f'<h3>{escape(str(digest.get("title", "")))}</h3><p>{escape(str(digest.get("overview", "")))}</p>'
+            f'<div class="ctd-facts">{facts}</div><ul>{items}</ul><div class="ctd-topics">{topics}</div><p class="ctd-overview-note">{topic_note}</p></article>')
+
+
+def section_lane(sections: list[dict], selected_id: str, lang: str = "ko") -> str:
+    index = next((i for i, section in enumerate(sections) if section["id"] == selected_id), 0)
+    start = max(0, index - 3)
+    window = sections[start:start+7]
+    parts = []
+    for position, section in enumerate(window, start+1):
+        active = ' aria-current="step"' if section["id"] == selected_id else ''
+        code = section.get("code") or ("기본 정보" if lang == "ko" else "Overview")
+        parts.append(f'<li{active}>{position:02d}<b>{escape(str(code))}</b></li>')
+    label = "문서 안의 섹션 순서" if lang == "ko" else "Section order in document"
+    return f'<ol class="ctd-lane" aria-label="{label}">' + ''.join(parts) + '</ol>'
+
+
+def results_overview(metrics: list[dict], lang: str = "ko") -> str:
+    counts = [sum(metric.get("comparison") == status for metric in metrics) for status in ("within", "outside", "unassessed")]
+    colors = ["#62aa98", "#ce805d", "#cad8df"]
+    labels = ("범위 안", "우선 확인", "대조 보류") if lang == "ko" else ("Within range", "Review first", "Pending")
+    denominator = sum(counts) or 1
+    stop = 0
+    gradients = []
+    for color, count in zip(colors, counts):
+        end = stop + count * 100 / denominator
+        gradients.append(f'{color} {stop:.3f}% {end:.3f}%')
+        stop = end
+    legend = ''.join(f'<div class="ctd-legend-item" style="--tone:{color}"><b>{count}</b>{label}</div>' for count, label, color in zip(counts, labels, colors))
+    total_label = "표에서 읽은 결과" if lang == "ko" else "Table results"
+    title = "기준·결과 한눈에 보기" if lang == "ko" else "Criteria and results at a glance"
+    note = "추출한 표 결과의 건수입니다. 범위 안·밖은 단위와 환산 기준을 확인해 대조했으며, 비교 조건이나 결과 형태를 확인할 항목은 보류합니다." if lang == "ko" else "Counts cover extracted table results. Within/outside comparisons require matching units and basis; results needing condition or result-form checks remain pending."
+    return (f'<figure class="ctd-data-board" aria-label="{title}"><div class="ctd-donut" style="background:conic-gradient({",".join(gradients)})">'
+            f'<div class="ctd-donut-inner"><b>{sum(counts)}</b>{total_label}</div></div><div><h4>{title}</h4><div class="ctd-legend">{legend}</div><p class="ctd-overview-note">{note}</p></div></figure>')
+
+
+def risk_overview(risks: list[dict], lang: str = "ko") -> str:
+    counts = [sum(str(risk.get("id", "")).startswith(prefix) for risk in risks) for prefix in ("reported_gap_", "identity_", "extraction_", "coverage_")]
+    labels = ("미제출·후속 제출 언급", "식별 정보 대조", "추출 범위 확인", "미식별·부분 확인 항목") if lang == "ko" else ("Mentions of missing / forthcoming evidence", "Identity discrepancies", "Extraction scope checks", "Unidentified / partial checks")
+    notes = ("원문에서 확인된 표현", "제품·성분·함량 적용 범위", "나머지 파일·OCR 점검", "선택 범위의 구조 체크항목") if lang == "ko" else ("Statements located in source", "Product, ingredient and strength context", "Remaining files and OCR", "Checklist entries in selected scope")
+    return '<div class="ctd-action-grid">' + ''.join(f'<article class="ctd-action"><strong>{count}</strong><p>{label}</p><p>{note}</p></article>' for count, label, note in zip(counts, labels, notes)) + '</div>'

@@ -10,7 +10,8 @@ import streamlit as st
 
 from ctd_metrics import extract_ctd_metrics
 from ctd_review import build_ctd_review
-from ctd_visuals import STYLE, checklist_map, identity_cards, metric_range
+from ctd_digest import build_section_digest
+from ctd_visuals import STYLE, checklist_map, identity_cards, metric_range, results_overview, risk_overview, section_lane, section_summary
 from document_insights import MAX_FILE_BYTES, extract_document
 
 
@@ -73,6 +74,18 @@ def _source(item: dict) -> None:
         st.code(json.dumps(item["source_ref"], ensure_ascii=False), language=None, wrap_lines=True)
 
 
+def _risk_brief(risk: dict, lang: str) -> str:
+    key = str(risk.get("id", ""))
+    messages = (
+        ("reported_gap_", "미제출 또는 후속 제출을 언급한 내용이 확인되었습니다. 해당 자료의 적용 범위와 제출 계획을 확인하세요.", "The source mentions missing or forthcoming evidence. Confirm its applicability and submission plan."),
+        ("identity_", "문서의 명시된 식별 정보에 서로 다른 표기가 있습니다. 제품·성분·함량과 문서 판본의 적용 범위를 대조하세요.", "Explicit identity wording differs. Compare product, ingredient, strength and document-version scope."),
+        ("extraction_", "일부 내용을 읽지 못했거나 분석 범위가 제한되었습니다. 원본과 나머지 파일을 확인하세요.", "Some content was unreadable or outside analysis limits. Check the original and remaining files."),
+        ("coverage_", "선택한 범위에서 이 항목의 본문이 미식별이거나 일부만 확인되었습니다. 다른 파일과 상호참조를 함께 확인하세요.", "Body evidence is unidentified or partial in this scope. Check other files and cross-references."),
+    )
+    return next((ko if lang == "ko" else en for prefix, ko, en in messages if key.startswith(prefix)),
+                "자료의 적용 범위와 분석 결과를 추가로 확인할 항목입니다." if lang == "ko" else "Review the applicability and analysis scope for this item.")
+
+
 def import_documents(files: list[dict], progress=None) -> list[dict]:
     """Validate the whole set before extraction; return records in input order."""
     if not files or len(files) > MAX_DOCUMENTS:
@@ -95,24 +108,26 @@ def import_documents(files: list[dict], progress=None) -> list[dict]:
 
 
 def summary_memo(report: dict, metrics: list[dict], lang: str = "ko") -> str:
-    """Readable export in source order; every summary retains its locator."""
+    """Readable structured summaries in source order, with source locators."""
     bi = lambda ko, en: ko if lang == "ko" else en
-    lines = ["# VCC · CTD", bi("원문 발췌 요약 · 검토 전", "Extractive source summary · unconfirmed"), ""]
+    lines = ["# VCC · CTD", bi("핵심 정보 요약 · 검토 전", "Structured information summary · unconfirmed"), ""]
     for field, candidates in report.get("identity", {}).items():
         if isinstance(candidates, list):
             for candidate in candidates:
                 if isinstance(candidate, dict):
                     lines.append(f"- {field}: {candidate.get('value', '')} [{candidate.get('document_name', '')} · {candidate.get('location', '')}]")
     for section in report.get("sections", []):
-        lines += ["", f"## {section.get('code', '')} {section.get('title', '')}",
+        digest = build_section_digest(section, metrics, lang)
+        lines += ["", f"## {section.get('code', '')} {digest['title']}",
                   f"{section.get('document_name', '')} · {section.get('location', '')} · {section.get('kind', '')}"]
-        lines += [f"- {text}" for text in section.get("summary", [])]
+        lines += [digest["overview"], *[f"- {point}" for point in digest.get("points", [])],
+                  *[f"- {fact['label']}: {fact['value']}" for fact in digest.get("facts", [])]]
     lines += ["", "## " + bi("기준·결과 원문", "Source criteria and results")]
     for metric in metrics:
         lines.append(f"- {metric.get('test', '')} · {metric.get('batch', '')}: {metric.get('criterion', '')} / {metric.get('result', '')} [{metric.get('document_name', '')} · {metric.get('location', '')}]")
     lines += ["", "## " + bi("다음 확인", "Next checks")]
     for risk in report.get("risks", []):
-        lines += [f"- {risk.get('title', '')}: {risk.get('reason', '')}", f"  {risk.get('action', '')}"]
+        lines += [f"- {risk.get('title', '')}: {_risk_brief(risk, lang)}", f"  {risk.get('action', '')}"]
         code = risk.get("id", "").removeprefix("coverage_")
         if _follow_up(code):
             lines.append("  " + _follow_up(code))
@@ -156,11 +171,11 @@ def _import_panel(lang: str, *, expanded: bool) -> None:
                 st.rerun()
             except ValueError as exc:
                 st.error(str(exc))
-        st.caption(bi("파일과 분석 내용은 VCC 서버의 현재 세션에만 보관됩니다. 원문 발췌를 짧게 정리하는 방식이며, 외부 AI 서비스로 전송하지 않습니다.",
-                      "Files and analysis remain in this VCC server session. Summaries use selected source excerpts; no external AI service receives the documents."))
+        st.caption(bi("파일과 분석 내용은 현재 세션에만 보관됩니다. 문서에서 식별한 정보를 요약·시각화하며, 외부 AI 서비스로 전송하지 않습니다.",
+                      "Files and analysis remain in this session. Identified source information is summarised and visualised without sending documents to external AI services."))
 
 
-def _outline(report: dict, records: list[dict], lang: str) -> None:
+def _outline(report: dict, records: list[dict], metrics: list[dict], lang: str) -> None:
     bi = lambda ko, en: ko if lang == "ko" else en
     sections = report.get("sections", [])
     if not sections:
@@ -174,32 +189,30 @@ def _outline(report: dict, records: list[dict], lang: str) -> None:
     if not document_sections:
         st.warning(bi("이 파일에서 읽을 수 있는 텍스트를 찾지 못했습니다.", "No readable text was found in this file."))
         return
-    rows = [{bi("순서", "Order"): i, "CTD": section.get("code") or "—", bi("제목", "Heading"): section.get("title", ""),
-             bi("원문 위치", "Location"): section.get("location", ""),
-             bi("주요 내용 · 원문 발췌", "Key source excerpts"): " / ".join(section.get("summary", [])[:2])}
+    digests = {section["id"]: build_section_digest(section, metrics, lang) for section in document_sections}
+    rows = [{bi("순서", "Order"): i, "CTD": section.get("code") or "—", bi("내용", "Content"): digests[section["id"]]["title"],
+             bi("핵심 요약", "Summary"): digests[section["id"]]["overview"]}
             for i, section in enumerate(document_sections, 1)]
     with st.expander(bi(f"문서 순서대로 전체 요약 보기 · {len(rows)}개 구간", f"All summaries in source order · {len(rows)} sections")):
         st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
     by_id = {section["id"]: section for section in document_sections}
-    labels = {section["id"]: f"{i:02d}  {section.get('code') or '—'}  {section.get('title', '')[:100]}"
+    labels = {section["id"]: f"{i:02d}  {digests[section['id']]['title']}"
               for i, section in enumerate(document_sections, 1)}
     section_id = st.selectbox(bi("섹션을 선택해 내용 불러오기", "Choose a section to read"), list(by_id),
-                              format_func=labels.get, key=f"ctd_section_{file_id}")
+                              format_func=labels.get, key=f"ctd_section_{file_id}",
+                              index=next((i for i, section in enumerate(document_sections) if section.get("code") and section.get("kind") == "content"), 0))
     section = by_id[section_id]
-    st.html(f'<div class="ctd-trace">{escape(names[file_id])} → {escape(str(section.get("code") or "미분류"))} → {escape(str(section.get("location", "")))}</div>')
-    if section.get("kind") == "toc":
-        st.info(bi("목차 구간입니다. 본문이 확보된 것으로 계산하지 않습니다.", "This is a contents entry; it does not establish body evidence."))
-    evidence = section.get("summary_evidence", [])
-    if evidence:
-        for item in evidence:
-            st.html(f'<div class="ctd-evidence">{escape(item.get("text", ""))}</div>')
-            st.html(f'<div class="ctd-trace">{escape(str(item.get("location", "")))}</div>')
-    else:
-        for text in section.get("summary", []):
-            st.html(f'<div class="ctd-evidence">{escape(text)}</div>')
-    st.caption(bi("주요 문장 발췌 요약입니다. 조건·예외와 표의 맥락은 아래 원문에서 확인하세요.",
-                  "These are selected source sentences. Check conditions, exceptions and table context below."))
-    with st.expander(bi("이 섹션 원문·근거 펼치기", "Expand section source and evidence")):
+    st.html(section_lane(document_sections, section_id, lang))
+    st.html(section_summary(digests[section_id], lang))
+    section_metrics = [metric for metric in metrics if metric.get("section_id") == section_id]
+    if section_metrics:
+        st.html(results_overview(section_metrics, lang))
+        graph = next((metric_range(metric, lang) for metric in section_metrics if metric.get("comparison") in {"within", "outside"}), "")
+        if graph:
+            st.html(graph)
+    st.caption(bi("식별한 주제·조건·표 데이터를 구조화한 요약입니다. 식별하지 못한 정보는 추정하지 않습니다.",
+                  "The summary structures identified topics, conditions and table data. Unidentified information is not inferred."))
+    with st.expander(bi("이 섹션의 근거 원문·출처 상세", "Section source and evidence details"), expanded=False):
         if section.get("source_units"):
             for item in section["source_units"]:
                 _source({**item, "document_name": names[file_id]})
@@ -216,17 +229,15 @@ def _data(metrics: list[dict], lang: str) -> None:
         st.info(bi("기준·결과 열이 함께 있는 표를 아직 인식하지 못했습니다. 문서 순서 탭에서 원문 표를 확인하세요. 표가 인식되지 않아도 데이터가 없는 것은 아닙니다.",
                    "No table with explicit criterion and result columns was recognised. Inspect source tables in Document order; unrecognised does not mean absent."))
         return
-    counters = ((len(metrics), bi("추출한 결과", "Extracted results")),
-                (sum(m["comparison"] == "outside" for m in metrics), bi("범위 밖 · 우선 확인", "Outside range · review first")),
-                (sum(m["comparison"] == "unassessed" for m in metrics), bi("수치 대조 보류", "Comparison pending")))
-    st.html('<div class="ctd-stats">' + ''.join(f'<span><b>{count}</b>{escape(label)}</span>' for count, label in counters) + '</div>')
+    st.html(results_overview(metrics, lang))
     labels = {"within": bi("기준 범위 안", "Within range"), "outside": bi("기준 범위 밖 · 우선 확인", "Outside range · review first"),
               "unassessed": bi("수치 대조 보류", "Numeric comparison pending")}
     rows = [{"CTD": m.get("section_code", ""), bi("시험항목", "Test"): m.get("test", ""),
-             bi("배치", "Batch"): m.get("batch", ""), bi("원문 기준", "Source criterion"): m.get("criterion", ""),
-             bi("원문 결과", "Source result"): m.get("result", ""), bi("수치 대조", "Comparison"): labels[m["comparison"]],
+             bi("배치", "Batch"): m.get("batch", ""), bi("기준", "Criterion"): m.get("criterion", ""),
+             bi("결과", "Result"): m.get("result", ""), bi("수치 대조", "Comparison"): labels[m["comparison"]],
              bi("출처", "Source"): f"{m.get('document_name', '')} · {m.get('location', '')}"} for m in metrics]
-    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+    with st.expander(bi("기준·결과 전체표", "All criteria and results"), expanded=False):
+        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
     metric = metrics[st.selectbox(bi("근거와 그래프로 볼 항목", "Choose a result to inspect"), list(range(len(metrics))),
                                   format_func=lambda i: f"{i+1}. {metrics[i].get('test', '')} · {metrics[i].get('batch', '')}", key="ctd_metric")]
     if metric.get("comparison") == "outside":
@@ -236,11 +247,23 @@ def _data(metrics: list[dict], lang: str) -> None:
     if graph:
         st.html(graph)
     else:
+        facts = []
+        for key, ko, en in (("criterion", "기준", "Criterion"), ("result", "결과", "Result"), ("batch", "배치", "Batch")):
+            value = str(metric.get(key, ""))
+            if not value:
+                value = bi("미기재", "Not stated")
+            elif len(value) > 100:
+                value = bi("설명형 정보 · 상세 확인", "Narrative information · inspect details")
+            facts.append({"label": bi(ko, en), "value": value})
+        st.html(section_summary({"title": metric.get("test", ""), "status_label": labels["unassessed"],
+                                 "overview": bi("조건을 먼저 확인할 결과입니다. 값의 의미를 유지해 요약했습니다.", "Review the conditions before comparison; reported values keep their meaning."),
+                                 "facts": facts, "points": [], "topics": []}, lang))
         st.info(bi("단위·환산 기준 또는 결과 형태가 충분하지 않아 범위 그래프를 만들지 않았습니다.",
                    "Units, calculation basis or result form are insufficient for a range chart."))
     if metric.get("reason"):
         st.caption(REASONS.get(metric["reason"], ("원문과 조건을 확인하세요.", "Check the source and conditions."))[lang != "ko"])
-    _source(metric)
+    with st.expander(bi("이 결과의 근거 원문·출처 상세", "Result source and evidence details"), expanded=False):
+        _source(metric)
     st.caption(bi("원문 표의 숫자를 대조한 참고 결과입니다. 출하 적합 판정이나 OOS 확정은 아닙니다. 최대 100개 결과를 표시하며, 비정형·이미지 표는 원문 확인이 필요합니다.",
                   "A numeric comparison of source-table values; release suitability and OOS require review. At most 100 results are shown. Inspect unstructured and image tables in the original."))
 
@@ -261,24 +284,29 @@ def _gaps(report: dict, metrics: list[dict], lang: str) -> None:
                       f"{len(outside)} numeric results outside source ranges. Review source and basis in Criteria and results."))
     risks = report.get("risks", [])
     if risks:
-        for index, risk in enumerate(risks[:10], 1):
-            with st.expander(f"{index:02d} · {risk.get('title', '')}", expanded=index <= 2):
+        st.html(risk_overview(risks, lang))
+        risk_index = st.selectbox(bi("확인할 항목", "Choose a review item"), list(range(len(risks))),
+                                  format_func=lambda i: f"{i+1:02d} · {risks[i].get('title', '')}", key="ctd_risk_select")
+        risk = risks[risk_index]
+        points = [risk.get("action", "")]
+        focus = _follow_up(risk.get("id", "").removeprefix("coverage_"))
+        if focus and lang == "ko":
+            points.append(focus)
+        st.html(section_summary({"title": risk.get("title", ""), "status_label": bi("다음 확인", "Next check"),
+                                 "overview": _risk_brief(risk, lang), "points": points, "facts": [], "topics": []}, lang))
+        with st.expander(bi("이 확인 항목의 근거 원문·출처 상세", "Review-item source and evidence details"), expanded=False):
+            if risk.get("excerpt"):
+                _source(risk)
+            else:
                 st.text(risk.get("reason", ""))
-                st.markdown("**" + bi("다음 확인", "Next check") + "**")
-                st.text(risk.get("action", ""))
-                focus = _follow_up(risk.get("id", "").removeprefix("coverage_"))
-                if focus and lang == "ko":
-                    st.info(focus)
-                if risk.get("section_ids"):
-                    linked = [section for section in report.get("sections", []) if section["id"] in risk["section_ids"]]
-                    for section in linked[:5]:
-                        st.text(f"{section['document_name']} · {section.get('code', '')} · {section.get('location', '')}")
-        if len(risks) > 10:
-            with st.expander(bi(f"나머지 확인 항목 {len(risks)-10}개", f"Remaining review items · {len(risks)-10}")):
-                st.dataframe(pd.DataFrame([{bi("확인 항목", "Item"): risk.get("title", ""),
-                                            bi("근거", "Reason"): risk.get("reason", ""),
-                                            bi("다음 확인", "Next check"): risk.get("action", "")} for risk in risks[10:]]),
-                             hide_index=True, width="stretch")
+            linked = [section for section in report.get("sections", []) if section["id"] in risk.get("section_ids", [])]
+            for section in linked[:5]:
+                st.text(f"{section['document_name']} · {section.get('code', '')} · {section.get('location', '')}")
+        with st.expander(bi(f"확인할 항목 전체 · {len(risks)}개", f"All review items · {len(risks)}"), expanded=False):
+            st.dataframe(pd.DataFrame([{bi("확인 항목", "Item"): risk.get("title", ""),
+                                        bi("요약", "Summary"): _risk_brief(risk, lang),
+                                        bi("다음 확인", "Next check"): risk.get("action", "")} for risk in risks]),
+                         hide_index=True, width="stretch")
     st.info(bi("누락·모순·범위 밖 수치는 보완 지연이나 판단 오류로 이어질 수 있는 검토 신호입니다. 발생 확률이나 허가 가능성은 계산하지 않습니다.",
                "Missing evidence, conflicts and out-of-range values flag possible review delays or decision errors. No event probability or approval likelihood is calculated."))
     with st.expander(bi("적용 지침과 구조", "Guidelines and structure")):
@@ -345,14 +373,15 @@ def render(lang: str = "ko") -> None:
                           "Only explicitly stated functions are used to identify active ingredients."))
     tabs = st.tabs([bi("문서 순서 · 섹션 요약", "Document order · summaries"), bi("기준 · 결과", "Criteria · results"), bi("누락 · 검토 신호", "Gaps · review signals")])
     with tabs[0]:
-        _outline(report, records, lang)
+        _outline(report, records, metrics, lang)
     with tabs[1]:
         _data(metrics, lang)
     with tabs[2]:
         _gaps(report, metrics, lang)
     st.divider()
     download, clear = st.columns([3, 1])
-    snapshot = {**report, "metrics": metrics, "summary_method": "extractive_source_sentences", "review_status": "unconfirmed"}
+    snapshot = {**report, "metrics": metrics, "section_digests": [build_section_digest(section, metrics, lang) for section in report.get("sections", [])],
+                "summary_method": "structured_source_digest", "review_status": "unconfirmed"}
     download.download_button(bi("섹션 요약·확인 메모 받기", "Download summaries and review memo"),
                              summary_memo(report, metrics, lang), file_name="VCC_CTD_summary.md",
                              mime="text/markdown", key="ctd_memo_download", icon=":material/download:")

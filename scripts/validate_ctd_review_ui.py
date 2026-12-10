@@ -1,5 +1,6 @@
 """Exercise real CTD imports, source order, navigation and isolation. Synthetic inputs only."""
 from copy import deepcopy
+from collections import Counter
 from hashlib import sha256
 from pathlib import Path
 import io
@@ -86,7 +87,41 @@ def start():
     return clean(page)
 
 
+def assert_sources_closed(test, page):
+    """No source code block may exist outside an initially closed expander."""
+    all_codes = Counter(block.value for block in page.code)
+    closed_codes = Counter()
+    for expander in page.expander:
+        if not expander.proto.expanded:
+            closed_codes.update(block.value for block in expander.code)
+    test.assertFalse(all_codes - closed_codes, "Source blocks leaked into the default view")
+
+
 class CTDReadingUI(unittest.TestCase):
+    def test_summary_graphics_replace_default_excerpts_without_losing_sources(self):
+        page = start()
+        records = import_documents([{"name": "visual-summary.txt", "content": FIRST}])
+        page.session_state[STATE_KEY] = deepcopy(records)
+        clean(page)
+        original_sentence = "Long-term stability evidence has not been submitted for this synthetic test."
+        html = "\n".join(element.value for element in page.get("html"))
+        self.assertIn('class="ctd-digest"', html)
+        self.assertIn('class="ctd-lane"', html)
+        self.assertNotIn(original_sentence, html)
+        self.assertTrue(any(original_sentence in block.value for block in page.code))
+        assert_sources_closed(self, page)
+        report = build_ctd_review(records, "quality")
+        batch_section = next(section for section in report["sections"] if section["code"] == "3.2.P.5.4")
+        page.selectbox(key=f"ctd_section_{records[0]['file_id']}").set_value(batch_section["id"])
+        clean(page)
+        html = "\n".join(element.value for element in page.get("html"))
+        self.assertIn('class="ctd-data-board"', html)
+        self.assertIn('class="ctd-range"', html)
+        self.assertIn("99.2", html)
+        self.assertNotIn("Test\tAcceptance criteria", html)
+        assert_sources_closed(self, page)
+        self.assertEqual(page.session_state[STATE_KEY], records)
+
     def test_real_pdf_layout_and_docx_rows_keep_result_sources(self):
         for name, content, expected_value in (("layout.pdf", pdf_fixture(), 99.2), ("table.docx", docx_fixture(), 99)):
             with self.subTest(name=name):
@@ -134,7 +169,8 @@ class CTDReadingUI(unittest.TestCase):
         report = build_ctd_review(records, "product")
         self.assertTrue(report["risks"][0]["id"].startswith("reported_gap_"))
         memo = summary_memo(report, extract_ctd_metrics(report["sections"]))
-        self.assertIn("has not been submitted", memo)
+        self.assertIn("미제출", memo)
+        self.assertNotIn("Long-term stability evidence has not been submitted for this synthetic test.", memo)
         self.assertIn("fixture-product.txt", memo)
         headings = next(item for item in page.selectbox if item.label == "섹션을 선택해 내용 불러오기")
         self.assertLess(next(i for i, label in enumerate(headings.options) if "3.2.P.8.1" in label),
