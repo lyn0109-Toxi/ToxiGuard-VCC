@@ -10,7 +10,7 @@ import re
 import pandas as pd
 import streamlit as st
 
-from ctd_visuals import identity_cards, metric_range
+from ctd_visuals import identity_cards, metric_range, observation_timeline
 from document_intelligence import build_document_intelligence
 
 
@@ -79,7 +79,7 @@ def _control_panel(controls, entity, lang, prefix):
         st.info(_t(lang, "관리항목을 아직 식별하지 못했습니다. 해당 규격·시험법 자료와 가져온 범위를 확인하세요.", "No control item identified yet. Check specifications, methods and the imported scope."))
         return
     index = st.selectbox(_t(lang, "원료 관리항목", "Substance control item") if entity == "substance" else _t(lang, "완제품 관리항목", "Product control item"),
-                         list(range(len(rows))), format_func=lambda i: f"{i+1:02d} · {rows[i].get('test', '')} · {rows[i].get('batch', '')}", key=f"{prefix}_{entity}")
+                         list(range(len(rows))), format_func=lambda i: f"{i+1:02d} · {rows[i].get('test', '')} · {rows[i].get('batch', '')} · {rows[i].get('timepoint', '')}", key=f"{prefix}_{entity}")
     row = rows[index]
     statuses = {"within": (_t(lang, "기준 범위 안 · 수치 대조", "Within range · numeric comparison"), ""),
                 "outside": (_t(lang, "기준 범위 밖 · 우선 확인", "Outside range · review first"), "attention"),
@@ -93,6 +93,9 @@ def _control_panel(controls, entity, lang, prefix):
     graph = metric_range(row, lang)
     if graph:
         st.html(graph)
+    timeline = observation_timeline(rows, row, lang)
+    if timeline:
+        st.html(timeline)
     _evidence(row, lang, _t(lang, "관리항목 근거·출처", "Control-item evidence"))
     with st.expander(_t(lang, f"관리항목 전체 {len(rows)}건", f"All control items · {len(rows)}")):
         st.dataframe(pd.DataFrame([{_t(lang, "시험", "Test"): item.get("test", ""), _t(lang, "기준", "Criterion"): item.get("criterion", ""),
@@ -159,14 +162,17 @@ def dose_graph(study, lang):
 
 
 def _nonclinical(data, lang, prefix):
-    studies = data.get("studies", [])
+    studies = sorted(data.get("studies", []), key=lambda row: row.get("record_kind") == "summary_row")
     if not studies:
         st.info(_t(lang, "구조화할 전임상 독성시험을 아직 식별하지 못했습니다. 비임상 요약·독성시험 보고서와 가져온 범위를 확인하세요.",
                    "No structured nonclinical toxicology study identified yet. Check nonclinical summaries, toxicology reports and the imported scope."))
         return
     index = st.selectbox(_t(lang, "전임상 독성시험", "Nonclinical toxicology study"), list(range(len(studies))),
-                         format_func=lambda i: f"{i+1:02d} · {studies[i].get('study_id') or studies[i].get('study_type') or 'Study'} · {studies[i].get('species', '')}", key=f"{prefix}_study")
+                         format_func=lambda i: f"{i+1:02d} · {studies[i].get('study_id') or studies[i].get('study_type') or 'Study'} · {studies[i].get('species', '')} · " + (_t(lang, "목록", "Summary") if studies[i].get("record_kind") == "summary_row" else _t(lang, "상세 근거", "Study evidence")), key=f"{prefix}_study")
     study = studies[index]
+    if any(row.get("record_kind") == "summary_row" for row in studies):
+        st.caption(_t(lang, "목록 행과 상세표는 별도 근거 기록입니다. 같은 시험이 반복될 수 있어 표시 건수를 독립 시험 수로 보지 않습니다.",
+                          "Summary rows and detailed tables are separate evidence records. The same study can recur; record counts are not independent study counts."))
     states = {"reported": _t(lang, "문서상 시험 정보 기재", "Study information reported"), "planned": _t(lang, "계획 자료", "Planned study"),
               "not_provided": _t(lang, "미수행·미제공 언급", "Not performed/provided mentioned"), "partial": _t(lang, "일부 정보 · 추가 확인", "Partial information · review")}
     status = states.get(study.get("status"), _t(lang, "보고 상태 확인", "Check reporting status"))
@@ -231,7 +237,7 @@ def render(report, metrics, lang="ko", *, prefix="document_intelligence", intell
     counts = intelligence["counts"]
     cards = [(counts["substance_controls"], _t(lang, "원료 관리항목", "Substance controls"), _t(lang, "규격·시험법·기재 결과", "Specifications, methods and reported values")),
              (counts["product_controls"], _t(lang, "완제품 관리항목", "Product controls"), _t(lang, "완제 기준과 배치 결과", "Product criteria and batch results")),
-             (counts["studies"], _t(lang, "전임상 독성시험", "Nonclinical studies"), _t(lang, "계획·보고 상태 별도 표시", "Planned/reported status kept separate")),
+             (counts["studies"], _t(lang, "독성 근거 기록", "Toxicology records"), _t(lang, "목록·상세 및 계획·보고 구분", "Summary/detail and planned/reported kept separate")),
              (counts["issues"], _t(lang, "이슈·해결 전략", "Issues and resolution strategies"), _t(lang, "원인·대응·보완 근거", "Cause, action and supporting evidence"))]
     st.html('<div class="vcc-domain-grid">' + ''.join(f'<article class="vcc-domain"><b>{value}</b>{label}<small>{note}</small></article>' for value, label, note in cards) + '</div>')
     choice = st.radio(_t(lang, "핵심 정보", "Key information"), ["quality", "nonclinical", "resolution"],

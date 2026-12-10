@@ -142,6 +142,26 @@ class WorkerLimitTests(unittest.TestCase):
         worker.kill.assert_called_once()
 
 
+class WordStructureTests(unittest.TestCase):
+    def test_empty_edge_cells_and_explicit_grid_merges_are_preserved(self):
+        from document_insights import _extract
+        xml = '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:tbl><w:tr>'
+        xml += '<w:tc><w:tcPr><w:vMerge/></w:tcPr><w:p/></w:tc>'
+        xml += '<w:tc><w:tcPr><w:gridSpan w:val="2"/></w:tcPr><w:p><w:r><w:t>AS</w:t></w:r></w:p></w:tc>'
+        xml += '<w:tc><w:p/></w:tc></w:tr></w:tbl></w:body></w:document>'
+        output = _extract("synthetic.docx",docx_bytes(xml))
+        row=output["units"][0]
+        self.assertEqual(row["text"],"\tAS\t")
+        self.assertEqual(row["source_ref"]["grid_cells"],[{"column":1,"span":1,"vertical_merge":"continue"},{"column":2,"span":2,"vertical_merge":""},{"column":4,"span":1,"vertical_merge":""}])
+
+    def test_word_heading_level_is_source_metadata_without_invented_text(self):
+        from document_insights import _extract
+        xml = '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:pPr><w:outlineLvl w:val="2"/></w:pPr><w:r><w:t>Specifications</w:t></w:r></w:p></w:body></w:document>'
+        output=_extract("synthetic.docx",docx_bytes(xml))
+        self.assertEqual(output["units"][0]["source_ref"]["heading_level"],2)
+        self.assertEqual(output["units"][0]["text"],"Specifications")
+
+
 class InsightsTests(unittest.TestCase):
     def test_text_evidence_and_topics(self):
         result = extract_document('ctd.txt', SOURCE.encode())
@@ -190,14 +210,14 @@ class InsightsTests(unittest.TestCase):
         self.assertEqual(result['status'], 'ok')
         self.assertEqual(result['drugs'][0]['name'], 'Telmisartan')
         self.assertTrue(result['drugs'][0]['location'].startswith('Table row'))
-        self.assertEqual(result['drugs'][0]['source_ref'], {'format': 'docx', 'table': 1, 'row': 1, 'cells': [1, 2]})
+        self.assertEqual(result['drugs'][0]['source_ref'], {'format': 'docx', 'table': 1, 'row': 1, 'cells': [1, 2], 'grid_cells': [{'column': 1, 'span': 1, 'vertical_merge': ''}, {'column': 2, 'span': 1, 'vertical_merge': ''}]})
         self.assertEqual(result['sections'][0]['location'], 'Paragraph 2')
         self.assertEqual(result['sections'][0]['source_ref'], {'format': 'docx', 'paragraph': 1})
 
     def test_docx_nested_table_has_its_own_source(self):
         xml = '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:tbl><w:tr><w:tc><w:p><w:r><w:t>Outer row</w:t></w:r></w:p><w:tbl><w:tr><w:tc><w:p><w:r><w:t>3.2.S.7 Stability</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:tc></w:tr></w:tbl></w:body></w:document>'
         result = extract_document('nested.docx', docx_bytes(xml))
-        self.assertEqual(result['sections'][0]['source_ref'], {'format': 'docx', 'table': 2, 'row': 1, 'cells': [1]})
+        self.assertEqual(result['sections'][0]['source_ref'], {'format': 'docx', 'table': 2, 'row': 1, 'cells': [1], 'grid_cells': [{'column': 1, 'span': 1, 'vertical_merge': ''}]})
         self.assertEqual(result['units'][0]['text'], 'Outer row')
 
     def test_xlsx_shared_inline_and_numeric_cells(self):

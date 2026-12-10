@@ -46,3 +46,5 @@ jobs:
       - run: python scripts/validate_ctd_nonclinical.py
       - run: python scripts/validate_ctd_resolution.py
       - run: python scripts/validate_document_intelligence.py
+      - run: python scripts/validate_document_comparison_ui.py
+      - run: python scripts/validate_sokcheong_review_ui.py

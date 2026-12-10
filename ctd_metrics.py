@@ -13,7 +13,7 @@ import json
 import re
 import unicodedata
 
-MAX_ENTRIES = 100
+MAX_ENTRIES = 1000
 MAX_SECTIONS = 2000
 MAX_SECTION_CHARS = 300000
 MAX_CELL_CHARS = 4000
@@ -269,8 +269,149 @@ def _line_complete(section: dict, start: int, end: int) -> bool:
     return True
 
 
+_TIMEPOINT = re.compile(r"^(?:initial|baseline|t\s*0|0\s*(?:m|개월)|\d+(?:\.\d+)?\s*(?:m|months?|개월))(?:\s*\([^\n]{0,80}\))?$", re.I)
+
+
+def _grid_row(source):
+    """Read exact Word grid positions; spans are structural, never guessed."""
+    ref = source.get("source_ref", {})
+    geometry = ref.get("grid_cells")
+    cells = source.get("text", "").split("\t")
+    if not isinstance(geometry, list) or len(geometry) != len(cells) or len(cells) > 64:
+        return None
+    result, end = [], 0
+    for index, (raw, grid) in enumerate(zip(cells, geometry), 1):
+        column, span = grid.get("column"), grid.get("span")
+        if type(column) is not int or type(span) is not int or column <= end or not 1 <= span <= 64 or column + span > 130:
+            return None
+        end = column + span - 1
+        result.append({"column": column, "span": span, "merge": grid.get("vertical_merge", ""), "text": raw,
+                       "cell": index})
+    return result
+
+
+def _timepoint_observations(section):
+    """Native Word stability rows, with explicit merged-header provenance.
+
+    Results without a same-row criterion stay unassessed. Context captions are
+    retained separately; their limits are never joined to a different analyte.
+    """
+    sources = section.get("source_units", [])
+    output, cursor = [], 0
+    while cursor < len(sources):
+        source = sources[cursor]
+        ref = source.get("source_ref", {})
+        if ref.get("format") != "docx" or type(ref.get("table")) is not int:
+            cursor += 1
+            continue
+        table = ref["table"]
+        rows = []
+        start = cursor
+        while cursor < len(sources) and sources[cursor].get("source_ref", {}).get("table") == table:
+            rows.append(sources[cursor])
+            cursor += 1
+        header = _grid_row(rows[0])
+        if not header or rows[0].get("truncated"):
+            continue
+        batches = [cell for cell in header if _norm(cell["text"]) in _ALIASES["batch"]]
+        times = [cell for cell in header if _TIMEPOINT.fullmatch(cell["text"].strip())]
+        if len(batches) != 1 or len(times) < 2:
+            continue
+        batch_column = batches[0]["column"]
+        batch_span = batches[0]["span"]
+        item_headers = [cell for cell in header if _norm(cell["text"]) in _ALIASES["test"]]
+        item_column = item_headers[0]["column"] if len(item_headers) == 1 else None
+        if batch_span == 2 and not item_column:
+            item_column = batch_column + 1
+        time_columns = {column: cell for cell in times for column in range(cell["column"], cell["column"]+cell["span"])}
+        if item_column is None:
+            unnamed = [cell for cell in header if not cell["text"].strip() and cell["span"] == 1
+                       and batch_column < cell["column"] < min(time_columns)]
+            if len(unnamed) == 1:
+                item_column = unnamed[0]["column"]
+        if batch_column in time_columns or item_column in time_columns:
+            continue
+        context = sources[start-1] if start > 0 and not sources[start-1].get("source_ref", {}).get("table") else None
+        context_text = context.get("text", "") if context else ""
+        caption = context_text.split("(",1)[0].strip()
+        if len(caption) > 160:
+            caption = ""
+        subheaders, first_data = {}, 1
+        if any(cell["span"] > 1 for cell in times):
+            second = _grid_row(rows[1]) if len(rows) > 1 else None
+            if not second or any(cell["span"] != 1 for cell in second):
+                continue
+            subheaders = {cell["column"]:cell["text"].strip() for cell in second if cell["column"] in time_columns}
+            if set(subheaders) != set(time_columns) or not all(subheaders.values()) or any(re.search(r"\d\s*%", value) for value in subheaders.values()):
+                continue
+            # Every spanned parent must have distinct explicitly named leaves.
+            if any(len({subheaders[c] for c in range(cell["column"],cell["column"]+cell["span"])}) != cell["span"] for cell in times):
+                continue
+            first_data = 2
+        active_batch = None
+        for row in rows[first_data:]:
+            grid = _grid_row(row)
+            if not grid or row.get("truncated"):
+                active_batch = None
+                continue
+            cells = {cell["column"]:cell for cell in grid}
+            required = {batch_column, *time_columns}
+            if item_column:
+                required.add(item_column)
+            if not required.issubset(cells) or any(cells[column]["span"] != 1 for column in required):
+                active_batch = None
+                continue
+            batch_cell = cells[batch_column]
+            raw_batch = batch_cell["text"].strip()
+            merge_source = None
+            if batch_cell["merge"] == "continue":
+                if raw_batch or not active_batch:
+                    active_batch = None
+                    continue
+                batch, merge_source = active_batch
+            else:
+                batch = raw_batch
+                active_batch = (batch, deepcopy(row["source_ref"])) if batch and batch_cell["merge"] == "restart" else None
+            if not batch:
+                continue
+            row_test = cells[item_column]["text"].strip() if item_column else ""
+            if item_column and not row_test:
+                continue
+            for column, time_header in time_columns.items():
+                subheader = subheaders.get(column, "")
+                analyte = subheader or (row_test if re.fullmatch(r"AS|S|Antisense|Sense", row_test, re.I) else "")
+                test = " · ".join(value for value in (caption, row_test, subheader) if value) or "Stability observation"
+                result = cells[column]["text"].strip()
+                value = _number(_without_declarations(result))
+                units = _units(result)
+                identifier = sha256(json.dumps([section.get("id"), table, row["source_ref"].get("row"), column, test, result], ensure_ascii=False).encode()).hexdigest()[:24]
+                row_ref = deepcopy(row["source_ref"])
+                row_ref["result_cell"] = cells[column]["cell"]
+                record = {"id":"ctdm_"+identifier, "section_id":section.get("id"), "section_code":section.get("code", ""),
+                          "document_id":section.get("document_id"), "document_name":section.get("document_name", ""),
+                          "test":test, "criterion":"", "result":result, "batch":batch,
+                          "timepoint":time_header["text"].strip(), "analyte":analyte, "record_kind":"timepoint_observation",
+                          "location":row.get("location", ""), "source_ref":row_ref,
+                          "header_source_ref":deepcopy(rows[0]["source_ref"]),
+                          "excerpt":rows[0]["text"]+'\n'+row["text"], "status":"source_table_observation",
+                          "comparison":"unassessed", "reason":"criterion_not_linked_to_observation",
+                          "lower":None, "upper":None, "value":float(value) if value is not None else None,
+                          "unit":next(iter(units)) if len(units)==1 else "", "basis":"unspecified",
+                          "comparison_note":"Source observation only; no criterion link, release decision or unreported-value imputation"}
+                if merge_source:
+                    record["batch_merge_source_ref"] = merge_source
+                if subheaders:
+                    record["subheader_source_ref"] = deepcopy(rows[1]["source_ref"])
+                if context:
+                    record["context_evidence"] = {"text":context_text, "location":context.get("location", ""), "source_ref":deepcopy(context.get("source_ref", {}))}
+                output.append(record)
+                if len(output) >= MAX_ENTRIES:
+                    return output
+    return output
+
+
 def extract_ctd_metrics(sections: list[dict]) -> list[dict]:
-    """Return at most 100 evidence records; inputs and source refs stay unchanged."""
+    """Return bounded evidence records; inputs and source refs stay unchanged."""
     if not isinstance(sections, list):
         return []
     output = []
@@ -347,6 +488,12 @@ def extract_ctd_metrics(sections: list[dict]) -> list[dict]:
                                                 "row_complete": row_complete, "header_complete": header["complete"]},
                                "status": "source_table_evidence" if row_complete and header["complete"] else "truncated_source_table_evidence",
                                "comparison_note": "Computation only; not a release, validation or approval judgement", **comparison})
+                if len(output) >= MAX_ENTRIES:
+                    return output
+    for section in sections[:MAX_SECTIONS]:
+        if isinstance(section, dict) and section.get("kind") in {"content", "unclassified"}:
+            for row in _timepoint_observations(section):
+                output.append(row)
                 if len(output) >= MAX_ENTRIES:
                     return output
     return output

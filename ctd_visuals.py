@@ -26,6 +26,7 @@ STYLE = """<style>
 .ctd-range-band{position:absolute;height:100%;background:#b5ded1;border-radius:8px}
 .ctd-range-pin{position:absolute;top:-5px;width:5px;height:22px;border-radius:3px;background:#176d62;transform:translateX(-50%)}
 .ctd-range-pin.outside{background:#bb5b3e}.ctd-range-labels{display:flex;justify-content:space-between;gap:12px;font-size:.8rem;color:#526f77}
+.ctd-observation-series{display:flex;gap:9px;overflow-x:auto;margin:12px 0}.ctd-observation-point{min-width:130px;flex:1;padding:13px;border:1px solid #d6e4e7;border-radius:11px;background:#f5fafb;line-height:1.7}.ctd-observation-point small{display:block;color:#6d8991;font-size:.7rem}.ctd-observation-point b{display:block;color:#315e6d;font-size:.9rem}.ctd-observation-point.missing{border-style:dashed;background:#faf8f1}.ctd-observation-bar{height:5px;background:#c0dadd;border-radius:4px;margin-top:10px}.ctd-observation-bar span{display:block;height:100%;border-radius:4px;background:#5d97a3}
 .ctd-digest{border:1px solid #d3e4e5;border-radius:17px;background:linear-gradient(130deg,#fff,#f2f8f6);padding:23px 25px;margin:14px 0}
 .ctd-digest-kicker{font-size:.71rem;color:#5e827e;letter-spacing:.08em;margin-bottom:8px}.ctd-digest h3{font-size:1.2rem!important;line-height:1.5;color:#214d58;margin:0 0 10px!important;padding:0!important}
 .ctd-digest p{font-size:.92rem;color:#44656e;line-height:1.85;margin:5px 0 12px}.ctd-digest ul{padding-left:19px!important;color:#48666f;font-size:.86rem;line-height:1.9;margin-bottom:0}
@@ -58,6 +59,40 @@ def identity_cards(identity: dict, lang: str = "ko") -> str:
             note += f" · +{len(values)-3}"
         cards.append(f'<div class="ctd-card"><dt>{escape(ko if lang == "ko" else en)}</dt><dd>{escape(value)}<small>{escape(note)}</small></dd></div>')
     return '<dl class="ctd-cards">' + "".join(cards) + '</dl>'
+
+
+def observation_timeline(rows: list[dict], selected: dict, lang: str = "ko") -> str:
+    """Keep raw time-point values and blanks in one explicit table series."""
+    if selected.get("record_kind") != "timepoint_observation":
+        return ""
+    reference = selected.get("source_ref", {})
+    table = reference.get("table")
+    if table is None:
+        return ""
+    series = [row for row in rows if row.get("record_kind") == "timepoint_observation"
+              and row.get("document_id") == selected.get("document_id")
+              and row.get("source_ref", {}).get("table") == table
+              and row.get("test") == selected.get("test") and row.get("batch") == selected.get("batch")]
+    if not 2 <= len(series) <= 24:
+        return ""
+    numeric = [row for row in series if isinstance(row.get("value"), (int,float)) and math.isfinite(row["value"]) and row.get("unit")]
+    units = {row["unit"] for row in numeric}
+    bases = {row.get("basis", "unspecified") for row in numeric}
+    maximum = max([row["value"] for row in numeric] or [0])
+    can_scale = len(units) == 1 and len(bases) == 1 and "ambiguous" not in bases and maximum > 0 and all(row["value"] >= 0 for row in numeric)
+    points = []
+    for row in series:
+        missing = not str(row.get("result", "")).strip()
+        raw = row.get("result") or ("미기재" if lang == "ko" else "Not reported")
+        bar = ""
+        if can_scale and row in numeric:
+            width = 100 * row["value"] / maximum
+            bar = f'<div class="ctd-observation-bar"><span style="width:{width:.4f}%"></span></div>'
+        points.append(f'<div class="ctd-observation-point {"missing" if missing else ""}"><small>{escape(str(row.get("timepoint", "")))}</small><b>{escape(str(raw))}</b>{bar}</div>')
+    title = "같은 표·배치·항목의 기재값" if lang == "ko" else "Reported values in the same table, batch and test"
+    note = ("막대 길이는 같은 단위의 기재값을 상대 비교합니다. 미기재는 보간하지 않으며, 규격 적합·안정성 결론을 뜻하지 않습니다." if lang == "ko" else
+            "Bars compare stated values with matching units. Missing values are not interpolated; no specification or stability conclusion is made.")
+    return '<div class="ctd-range"><strong>'+title+'</strong><div class="ctd-observation-series">'+''.join(points)+'</div><small>'+note+'</small></div>'
 
 
 def checklist_map(rows: list[dict], lang: str = "ko") -> str:

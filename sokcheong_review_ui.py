@@ -4,12 +4,64 @@ from __future__ import annotations
 import os
 import re
 import math
+from copy import deepcopy
+from hashlib import sha256
 from html import escape
 from urllib.parse import quote
 import streamlit as st
 from sokcheong_dossier import DossierError, MAX_BYTES, compare_validation, label, load_live, load_private_path, load_snapshot_bytes
 
 STATE_PREFIX = "sokcheong_method_review_"
+SESSION_KEY = STATE_PREFIX + "session"
+MAX_SESSION_PACKETS = 16
+
+
+def _session():
+    return st.session_state.setdefault(SESSION_KEY, {"entries": {}, "active": "", "upload": "", "mode": ""})
+
+
+def _remember_note(fingerprint, variant_id, widget_key):
+    entry = _session()["entries"].get(fingerprint)
+    if entry is not None:
+        entry["notes"][variant_id] = str(st.session_state.get(widget_key, ""))
+
+
+def _remember_variant(fingerprint):
+    entry = _session()["entries"].get(fingerprint)
+    if entry is not None:
+        entry["variant"] = st.session_state.get(STATE_PREFIX + "variant", entry["variant"])
+
+
+def _clear_session():
+    """Clear only this desk, including uploaded-widget state, before rerender."""
+    epoch_key = STATE_PREFIX + "upload_epoch"
+    epoch = st.session_state.get(epoch_key, 0)
+    for key in list(st.session_state):
+        if str(key).startswith(STATE_PREFIX):
+            del st.session_state[key]
+    st.session_state[epoch_key] = epoch + 1
+    st.session_state[SESSION_KEY] = {"entries": {}, "active": "", "upload": "", "mode": "upload"}
+
+
+def _activate_package(package, mode):
+    """A validated package is cached inertly; no verification is inferred."""
+    state = _session()
+    fingerprint = sha256((mode + ":" + package["contentHash"]).encode()).hexdigest()
+    if fingerprint not in state["entries"]:
+        if len(state["entries"]) >= MAX_SESSION_PACKETS:
+            raise DossierError("Session packet limit reached. Clear this review desk before importing more packets.")
+        state["entries"][fingerprint] = {"package": deepcopy(package), "variant": package["dossier"]["variants"][0]["id"], "notes": {}}
+    entry = state["entries"][fingerprint]
+    # Live/file modes still execute their original loader on every run. Their
+    # current verification is retained exactly; only upload snapshots fall back
+    # to an already validated cached package when the upload widget is absent.
+    entry["package"] = deepcopy(package)
+    if state["active"] != fingerprint:
+        st.session_state[STATE_PREFIX + "variant"] = entry["variant"]
+    state["active"] = fingerprint
+    if mode == "upload":
+        state["upload"] = fingerprint
+    return fingerprint, entry
 
 
 def _md(value):
@@ -266,11 +318,18 @@ def render(lang="ko", section_header=None):
         st.caption(subtitle)
     live_url, private_path = os.environ.get("VCC_NORA_REVIEW_URL", "").strip(), os.environ.get("VCC_METHOD_REVIEW_PATH", "").strip()
     choices = (["live-api"] if live_url else []) + (["private-file"] if private_path else []) + ["upload"]
+    session = _session()
+    clear_rendered = bool(session["entries"])
+    if clear_rendered:
+        st.button(_t(lang, "이 세션의 검토자료·메모 지우기", "Clear this session's dossier and notes"),
+                  key=STATE_PREFIX + "clear", on_click=_clear_session)
     choice_labels = {"live-api": _t(lang, "NORA 로컬 API · 현재 원문 확인", "NORA local API · current-source check"), "private-file": _t(lang, "설정된 비공개 JSON · 미검증 스냅샷", "Configured private JSON · unverified snapshot"), "upload": _t(lang, "로컬 JSON 직접 불러오기 · 미검증 스냅샷", "Open local JSON · unverified snapshot")}
     if not live_url and not private_path:
         st.info(_t(lang, "현재 연결 설정이 없습니다. 로컬 실행 환경에 VCC_NORA_REVIEW_URL(허용된 loopback API) 또는 VCC_METHOD_REVIEW_PATH(비공개 JSON 절대 경로)를 설정하거나 아래에서 검토 JSON을 선택하세요. 자료는 공개 앱 폴더에 복사하지 마세요.", "No source is configured. Set VCC_NORA_REVIEW_URL (an allowed loopback API) or VCC_METHOD_REVIEW_PATH (an absolute private JSON path) in the local runtime, or select a review JSON below. Keep materials outside public app assets."))
     with st.expander(_t(lang,"자료 연결 설정","Dossier connection")):
-        choice = st.radio(_t(lang, "자료 연결 방식", "Dossier source"), choices, format_func=lambda key: choice_labels[key], horizontal=True, key=STATE_PREFIX + "source")
+        choice = st.radio(_t(lang, "자료 연결 방식", "Dossier source"), choices, index=choices.index(session["mode"]) if session["mode"] in choices else 0,
+                          format_func=lambda key: choice_labels[key], horizontal=True, key=STATE_PREFIX + "source")
+    session["mode"] = choice
     try:
         if choice == "live-api":
             with st.spinner(_t(lang, "원문 해시와 근거를 다시 확인합니다…", "Rechecking source hashes and evidence…")):
@@ -279,17 +338,29 @@ def render(lang="ko", section_header=None):
             package = load_private_path(private_path)
         else:
             st.caption(_t(lang, "이 기능은 로컬 VCC 서버에서 사용하세요. 선택한 JSON은 현재 세션에서만 읽으며 원문이나 다른 서버로 전송하지 않습니다.", "Use this feature on the local VCC server. The selected JSON is read in the current session; it is not forwarded with original documents to another server."))
-            uploaded = st.file_uploader(_t(lang, "NORA 비공개 검토 JSON", "NORA private review JSON"), type=["json"], key=STATE_PREFIX + "upload", max_upload_size=2)
+            epoch = st.session_state.get(STATE_PREFIX + "upload_epoch", 0)
+            upload_key = STATE_PREFIX + "upload" + ("_" + str(epoch) if epoch else "")
+            uploaded = st.file_uploader(_t(lang, "NORA 비공개 검토 JSON", "NORA private review JSON"), type=["json"], key=upload_key, max_upload_size=2)
             if uploaded is None:
-                return
-            if uploaded.size > MAX_BYTES:
-                raise DossierError("Dossier exceeds the 2 MiB input limit")
-            package = load_snapshot_bytes(uploaded.getvalue())
+                cached = session["entries"].get(session["upload"])
+                if cached is None:
+                    return
+                package = cached["package"]
+                st.caption(_t(lang, "이 세션에 불러온 미검증 스냅샷을 표시합니다. 다른 자료를 선택하면 별도로 보관합니다.",
+                              "Showing the unverified snapshot loaded in this session. Selecting different material keeps its notes separate."))
+            else:
+                if uploaded.size > MAX_BYTES:
+                    raise DossierError("Dossier exceeds the 2 MiB input limit")
+                package = load_snapshot_bytes(uploaded.getvalue())
+        fingerprint, entry = _activate_package(package, choice)
     except (DossierError, ValueError, TypeError) as exc:
         st.error(_t(lang, "검토 자료를 확인하지 못했습니다. 경로·API 실행 상태·JSON 형식을 확인하세요. 기존 프로파일과 검토 자료는 바꾸지 않았습니다.", "The review dossier could not be read. Check the path, local API and JSON format. Existing profiles and review data were not changed."))
         with st.expander(_t(lang, "오류 정보", "Error details")):
             st.code(str(exc))
         return
+    if not clear_rendered:
+        st.button(_t(lang, "이 세션의 검토자료·메모 지우기", "Clear this session's dossier and notes"),
+                  key=STATE_PREFIX + "clear", on_click=_clear_session)
     dossier = package["dossier"]
     with st.expander(_t(lang,"검토 범위와 설명","Review scope and explanation")):
         st.subheader(safe_label(dossier["title"], lang))
@@ -308,7 +379,12 @@ def render(lang="ko", section_header=None):
         if package["evidenceIssues"]:
             st.warning(_t(lang, "근거 인용 해시와 dossier의 원문 버전이 다릅니다. 재확인해야 합니다.", "Some cited hashes differ from the dossier source version and need rechecking."))
     variants = dossier["variants"]
-    selected_id = st.radio(_t(lang, "제품 변형별 검토", "Review by product variant"), [variant["id"] for variant in variants], format_func=lambda key: safe_label(next(variant["title"] for variant in variants if variant["id"] == key), lang), horizontal=True, key=STATE_PREFIX + "variant")
+    variant_ids = [variant["id"] for variant in variants]
+    selected_id = st.radio(_t(lang, "제품 변형별 검토", "Review by product variant"), variant_ids,
+                           index=variant_ids.index(entry["variant"]) if entry["variant"] in variant_ids else 0,
+                           format_func=lambda key: safe_label(next(variant["title"] for variant in variants if variant["id"] == key), lang),
+                           horizontal=True, key=STATE_PREFIX + "variant", on_change=_remember_variant, args=(fingerprint,))
+    entry["variant"] = selected_id
     variant = next(item for item in variants if item["id"] == selected_id)
     identity = variant["identity"]
     st.caption(_t(lang,"제품명 매핑 미확인 · 미승인 검토 초안","Product-name mapping unconfirmed · unapproved review draft"))
@@ -330,5 +406,9 @@ def render(lang="ko", section_header=None):
         for guidance in dossier.get("guidance", []):
             st.link_button(safe_label(guidance["title"], lang), guidance["url"])
             st.write(safe_label(guidance.get("scopeNote"), lang))
-    st.text_area(_t(lang, "이 세션의 검토 메모 · 원문 사실을 변경하지 않음", "Session review note · does not change source facts"), key=STATE_PREFIX + package["contentHash"] + "_" + selected_id + "_note", max_chars=12000)
+    note_key = STATE_PREFIX + fingerprint + "_" + selected_id + "_note"
+    entry["notes"][selected_id] = st.text_area(
+        _t(lang, "이 세션의 검토 메모 · 원문 사실을 변경하지 않음", "Session review note · does not change source facts"),
+        value=entry["notes"].get(selected_id, ""), key=note_key, max_chars=12000,
+        on_change=_remember_note, args=(fingerprint, selected_id, note_key))
     st.caption(_t(lang, "독립적인 세션 검토 화면입니다. 기존 VCC 예시 결과·제품 프로파일을 채우거나 수정하지 않습니다. 자동 공유·공개·원문 저장은 수행하지 않습니다.", "An isolated session review. Existing VCC examples and product profiles are not populated or edited. No automatic sharing, publication or original-document storage is performed."))

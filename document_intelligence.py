@@ -12,6 +12,7 @@ import unicodedata
 from ctd_nonclinical import extract_nonclinical_insights
 from ctd_quality_insights import extract_quality_insights
 from ctd_resolution import extract_resolution_insights
+from ctd_metrics import MAX_ENTRIES
 
 
 def _filename(value) -> str:
@@ -50,6 +51,8 @@ def build_document_intelligence(report: dict, metrics: list[dict]) -> dict:
     issues = resolution.get("issues", [])
     limitations = list(dict.fromkeys(str(item) for bundle in (quality, nonclinical, resolution)
                                     for item in bundle.get("limitations", [])))
+    if len(metrics) >= MAX_ENTRIES:
+        limitations.append(f"표 결과가 {MAX_ENTRIES}건 표시 상한에 도달했습니다. 문서별로 나눠 추가 결과를 확인하세요.")
     # Capability notes and "nothing identified" notices are not truncation.
     limit_terms = ("bound", "truncat", "partial", "incomplete", "clipped", "상한", "일부", "제한", "불완전")
     scope_limits = [note for note in limitations if any(term in note.casefold() for term in limit_terms)]
@@ -60,6 +63,8 @@ def build_document_intelligence(report: dict, metrics: list[dict]) -> dict:
                        "product_controls": sum(row.get("entity") == "product" for row in controls),
                        "unassigned_controls": sum(row.get("entity") not in {"substance", "product"} for row in controls),
                        "studies": len(studies), "reported_studies": sum(row.get("status") == "reported" for row in studies),
+                       "detailed_study_records": sum(row.get("record_kind") == "detailed_study" for row in studies),
+                       "study_summary_records": sum(row.get("record_kind") == "summary_row" for row in studies),
                        "issues": len(issues), "reference_only_issues": sum(row.get("evidence_type") == "reference_only" for row in issues)},
             "limited": bool(report.get("limited") or scope_limits), "limitations": scope_limits,
             "notes": [note for note in limitations if note not in scope_limits]}

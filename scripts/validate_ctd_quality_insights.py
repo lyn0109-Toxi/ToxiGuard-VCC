@@ -24,6 +24,10 @@ def inspect_sections(*sections, metrics=None):
     return extract_quality_insights(report, extract_ctd_metrics(list(sections)) if metrics is None else metrics)
 
 
+def quality_scope(entity):
+    return {"entity": entity, "status": "explicit_heading", "evidence": {"text": "Drug " + entity + " specification", "location": "Paragraph 1", "source_ref": {"format": "docx", "paragraph": 1}}}
+
+
 class QualityInsightsChecks(unittest.TestCase):
     def test_substance_and_product_controls_remain_separate(self):
         ds = section("Test|Specification|Method\nAssay|98–102% dried basis|LC-DS", id="ds")
@@ -33,6 +37,91 @@ class QualityInsightsChecks(unittest.TestCase):
         self.assertEqual([row["method"] for row in rows], ["LC-DS", "LC-DP"])
         self.assertEqual([row["basis"] for row in rows], ["dry", "label"])
         self.assertNotEqual(rows[0]["section_id"], rows[1]["section_id"])
+
+    def test_source_qualified_legacy_scope_routes_controls_without_rewriting_code(self):
+        ds = section("Test|Specification|Method\nAssay|97–103%|LC-DS", id="ds", code="", quality_scope=quality_scope("substance"))
+        dp = section("Test|Specification|Method\nAssay|96–104%|LC-DP", id="dp", code="", quality_scope=quality_scope("product"))
+        rows = inspect_sections(ds, dp)["controls"]
+        self.assertEqual([row["entity"] for row in rows], ["substance", "product"])
+        self.assertEqual([row["section_code"] for row in rows], ["", ""])
+        self.assertEqual(rows[0]["entity_scope_evidence"], quality_scope("substance"))
+        rows[0]["entity_scope_evidence"]["evidence"]["text"] = "Independent copy"
+        self.assertEqual(ds["quality_scope"], quality_scope("substance"))
+
+    def test_unconfirmed_or_untraceable_scope_does_not_assign_an_entity(self):
+        for scope in ({"entity": "product"}, {"entity": "substance", "status": "explicit_heading", "evidence": {"text": "raw materials"}}, {**quality_scope("product"), "status": "candidate"}):
+            row = inspect_sections(section("Test|Specification|Method\nWater|≤1%|KF", code="", quality_scope=scope))["controls"][0]
+            self.assertEqual(row["entity"], "unassigned")
+
+    def test_long_explicit_product_name_keeps_its_literal_short_name_and_source(self):
+        full = "Aurora-X (" + "Long chemical descriptor " * 25 + ")"
+        result = inspect_sections(section("Product Name : " + full, code="", title=""))
+        candidate = result["identity"]["product"][0]
+        self.assertEqual(candidate["value"], "Aurora-X")
+        self.assertEqual(candidate["source_name_detail"], full)
+        self.assertIn(full, candidate["excerpt"])
+
+    def test_layout_product_label_preserves_short_name_before_a_wrapped_descriptor(self):
+        row = "Product  Name  :    Aurora-X  (A long descriptor starts on this line"
+        candidate = inspect_sections(section(row, code="", title=""))["identity"]["product"][0]
+        self.assertEqual(candidate["value"], "Aurora-X")
+        self.assertIn("descriptor", candidate["source_name_detail"])
+
+    def test_wide_pdf_single_line_specifications_preserve_internal_spaces(self):
+        text = "    Test                Acceptance  criteria                        Method\n    Water               NMT 0.8%                                   Karl  Fischer\n    Identity            Conforms                                   IR comparison\n    Related substances  Impurity A: NMT 0.3%                        HPLC"
+        source = section(text, code="", quality_scope=quality_scope("substance"), source_ref={"format": "pdf", "page": 4, "text_mode": "layout"})
+        rows = inspect_sections(source)["controls"]
+        self.assertEqual([row["test"] for row in rows], ["Water", "Identity"])
+        self.assertEqual(rows[0]["method"], "Karl  Fischer")
+        self.assertTrue(all(row["evidence_status"] == "criterion_only" and row["result"] == "" and row["comparison"] == "unassessed" for row in rows))
+        self.assertEqual(rows[0]["source_ref"]["page"], 4)
+
+    def test_layout_pdf_specification_does_not_join_clipped_or_multiline_criteria(self):
+        text = "Test                 Specification                       Method\nWater                NMT 0.8%                            KF"
+        source = section(text, source_ref={"format": "pdf", "page": 4, "text_mode": "layout"}, source_units=[{"offset": 0, "length": len(text), "text": text, "truncated": True, "location": "p4", "source_ref": {"format": "pdf", "page": 4, "text_mode": "layout"}}])
+        self.assertEqual(inspect_sections(source)["controls"], [])
+
+    def test_timepoint_records_keep_actual_nd_dash_blank_and_do_not_acquire_criteria(self):
+        source = section("Stability observations", code="", quality_scope=quality_scope("product"))
+        metrics = [{"id": "metric-" + str(i), "section_id": source["id"], "document_id": source["document_id"], "location": "Table 1 row 2", "source_ref": {"format": "docx", "table": 1, "row": 2}, "test": "Assay", "criterion": "", "result": value, "comparison": "unassessed", "record_kind": "timepoint_observation", "timepoint": point, "qualifier": qualifier, "batch": "LOT-X", "unit": "%", "basis": "unspecified"} for i, (value, point, qualifier) in enumerate((("99.1", "Initial", "exact"), ("ND", "3M", "not_detected"), ("-", "6M", "not_reported"), ("", "9M", "not_reported")))]
+        metrics[0].update(analyte="AS", context_evidence={"text": "Assay heading", "location": "Paragraph 1", "source_ref": {"paragraph": 1}})
+        rows = inspect_sections(source, metrics=metrics)["controls"]
+        self.assertEqual([row["result"] for row in rows], ["99.1", "ND", "-", ""])
+        self.assertEqual([row["timepoint"] for row in rows], ["Initial", "3M", "6M", "9M"])
+        self.assertTrue(all(row["comparison"] == "unassessed" and row["criterion"] == "" and row["record_kind"] == "timepoint_observation" for row in rows))
+        self.assertEqual(rows[0]["analyte"], "AS")
+        self.assertEqual(rows[0]["context_evidence"], metrics[0]["context_evidence"])
+
+    def test_headerless_role_name_standard_amount_recipe_is_product_composition(self):
+        text = "주성분\tAlphex\t별규\t7.0 mg\n부형제\tFiller-X\tEP\t92 mg\n항산화제\tStabilizer-X\tUSP\t0.2 mg"
+        source = section(text, code="", title="Composition", quality_scope=quality_scope("product"))
+        saved = deepcopy(source)
+        result = inspect_sections(source)
+        self.assertEqual(len(result["composition"]), 3)
+        self.assertEqual([(row["component"], row["amount"], row["function"]) for row in result["composition"]], [("Alphex", "7.0 mg", "주성분"), ("Filler-X", "92 mg", "부형제"), ("Stabilizer-X", "0.2 mg", "항산화제")])
+        self.assertEqual([row["value"] for row in result["identity"]["ingredient"]], ["Alphex"])
+        self.assertEqual([row["value"] for row in result["identity"]["strength"]], ["7.0 mg"])
+        self.assertEqual(result["identity"]["strength"][0]["entity_context"], "Alphex")
+        self.assertEqual(result["composition"][0]["source_ref"], source["source_ref"])
+        self.assertEqual(source, saved)
+
+    def test_recipe_does_not_assign_a_product_from_raw_material_study_or_unknown_roles(self):
+        text = "주성분\tAlphex\t별규\t7.0 mg"
+        for scope in ({}, quality_scope("substance")):
+            result = inspect_sections(section(text, code="", title="Raw material", quality_scope=scope))
+            self.assertEqual(result["composition"], [])
+        result = inspect_sections(section(text, code="4.2.3.2", title="Toxicity study", quality_scope=quality_scope("product")))
+        self.assertEqual(result["composition"], [])
+        for row in ("Reference standard\tAlphex\tUSP\t7 mg", "Unknown role\tAlphex\tUSP\t7 mg", "주성분\tAlphex\tUnknown standard\t7 mg"):
+            self.assertEqual(inspect_sections(section(row, code="", quality_scope=quality_scope("product")))["composition"], [])
+
+    def test_clipped_recipe_line_is_not_used_and_components_are_not_mixed(self):
+        text = "주성분\tAlphex\t별규\t7 mg\n주성분\tBethex\tEP\t2 mg"
+        source = section(text, code="", quality_scope=quality_scope("product"), source_units=[{"offset": 0, "length": len(text), "text": text, "truncated": True, "location": "p4", "source_ref": {"page": 4}}])
+        result = inspect_sections(source)
+        self.assertEqual([row["component"] for row in result["composition"]], ["Alphex"])
+        complete = inspect_sections(section(text, code="", quality_scope=quality_scope("product")))
+        self.assertEqual([(item["entity_context"], item["value"]) for item in complete["identity"]["strength"]], [("Alphex", "7 mg"), ("Bethex", "2 mg")])
 
     def test_criterion_only_is_not_zero_result_or_pass(self):
         row = inspect_sections(section("Test\tSpecification\tMethod\nAssay\t98–102% dried basis\tHPLC-001"))["controls"][0]
@@ -186,6 +275,29 @@ class QualityInsightsChecks(unittest.TestCase):
         empty = inspect_sections(section("General introductory text.", document_name="ImaginedProduct50mg.pdf"))
         self.assertTrue(all(not values for values in empty["identity"].values()))
 
+    def test_multi_column_study_header_never_becomes_an_ingredient(self):
+        text = "4.2.3.2 Toxicity study\nTest substance\tIngredient name\tBatch No.\tPurity\nTest article\tAlphex\tLOT-X\t99%"
+        report = build_ctd_review([{"file_id": "fixture", "name": "synthetic.txt", "result": {"status": "ok", "units": [{"text": text, "location": "Table 1"}]}}], "full")
+        self.assertFalse(any(item["value"] == "Batch No." for item in report["identity"]["ingredient"]))
+        # Older exported candidates still need the downstream defensive guard.
+        report["identity"]["ingredient"].append({"value":"Batch No.","document_id":"fixture","document_name":"synthetic.txt",
+                                                   "section_code":"4.2.3.2","section_id":report["sections"][0]["id"],
+                                                   "location":"Table 1","excerpt":"Test substance\tIngredient name\tBatch No.\tPurity","source_ref":{}})
+        saved = deepcopy(report)
+        identity = extract_quality_insights(report, [])["identity"]
+        self.assertFalse(any(item["value"] == "Batch No." for item in identity["ingredient"]))
+        self.assertEqual(report, saved)
+
+    def test_korean_study_header_is_excluded_and_explicit_active_name_is_retained(self):
+        text = "시험물질\t성분명\tBatch No.\t순도\n주성분\tAlphex\t별규\t7 mg"
+        report = build_ctd_review([{"file_id": "fixture", "name": "synthetic.txt", "result": {"status": "ok", "units": [{"text": text, "location": "Table 1"}]}}], "full")
+        identity = extract_quality_insights(report, [])["identity"]
+        self.assertEqual([item["value"] for item in identity["ingredient"]], ["Alphex"])
+
+    def test_header_tokens_are_not_a_blanket_ban_on_explicit_label_values(self):
+        identity = inspect_sections(section("Active ingredient: Batch No.", code="3.2.P.1"))["identity"]
+        self.assertEqual([item["value"] for item in identity["ingredient"]], ["Batch No."])
+
     def test_explicit_tablet_content_sentence_is_narrowly_extracted(self):
         result = inspect_sections(section("Orion tablets contain 5 mg of Alphex.", code="3.2.P.1"))
         self.assertEqual(result["identity"]["product"][0]["value"], "Orion tablets")
@@ -288,7 +400,7 @@ Route: Intravenous
         self.assertNotIn("summary", row)
 
     def test_control_and_identity_limits_are_explicit(self):
-        text = "Test|Specification|Method\n" + "\n".join(f"Test-{i}|≤1%|LC-{i}" for i in range(130))
+        text = "Test|Specification|Method\n" + "\n".join(f"Test-{i}|≤1%|LC-{i}" for i in range(MAX_CONTROLS + 30))
         result = inspect_sections(section(text))
         self.assertEqual(len(result["controls"]), MAX_CONTROLS)
         self.assertTrue(result["limitations"])

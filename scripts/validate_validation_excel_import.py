@@ -237,6 +237,53 @@ class ExcelImportChecks(unittest.TestCase):
         with self.assertRaises(x.ExcelImportError):
             x.read_workbook(many_parts.getvalue(), "fixture.xlsx")
 
+    def test_headerless_block_ignores_unselected_header_merges_only(self):
+        book = Workbook();sheet = book.active
+        sheet.append(["Synthetic merged title"]);sheet.merge_cells("A1:C1")
+        sheet.append(["Synthetic explanation"])
+        sheet.append(["Observed source value", 12.5, "ug/mL"])
+        output = BytesIO();book.save(output)
+        workbook = x.read_workbook(output.getvalue(), "fixture.xlsx")
+        with self.assertRaises(x.ExcelImportError):
+            x.map_sheet(workbook, "Sheet", 1, {"Item": "A", "Result": "B", "Unit": "C"}, profile_key="assay", context=CONTEXT)
+        before = deepcopy(workbook)
+        packet = x.map_sheet(workbook, "Sheet", None, {"Item": "A", "Result": "B", "Unit": "C"},
+                             profile_key="assay", context=CONTEXT, start_row=3, end_row=3)
+        self.assertEqual(packet["rows"][0]["Result"], 12.5)
+        self.assertEqual(packet["source"]["start_row"], 3)
+        self.assertEqual(packet["source"]["layout"], "cell_block")
+        self.assertEqual(workbook, before)
+        with self.assertRaises(x.ExcelImportError):
+            x.map_sheet(workbook, "Sheet", None, {"Item": "A", "Result": "B"}, profile_key="assay", context=CONTEXT,
+                        start_row=1, end_row=1, unit_mode="unitless")
+
+    def test_coordinate_identifiers_preserve_explicit_blank_zero_dash_and_sources(self):
+        workbook = x.read_workbook(xlsx([["Title", "Values"], ["Merged sample", 0], [None, None], [None, "-"]]), "fixture.xlsx")
+        packet = x.map_sheet(workbook, "Fixture results", None, {"Result": "B"}, profile_key="assay", context=CONTEXT,
+                             start_row=2, end_row=4, item_mode="coordinate", unit_mode="unitless")
+        self.assertEqual([row["Item"] for row in packet["rows"]], ["Fixture results!B2", "Fixture results!B3", "Fixture results!B4"])
+        self.assertEqual([row["Result"] for row in packet["rows"]], [0, None, "-"])
+        self.assertEqual([row["Rule"] for row in packet["rows"]], ["info"] * 3)
+        self.assertEqual(packet["provenance"][1]["source_cells"]["Result"]["kind"], "blank")
+        self.assertNotIn("Item", packet["provenance"][0]["source_cells"])
+        self.assertIn("not a sample/run ID", packet["rows"][0]["Row identifier basis"])
+        with self.assertRaises(x.ExcelImportError):
+            x.map_sheet(workbook, "Fixture results", None, {"Item": "A", "Result": "B"}, profile_key="assay", context=CONTEXT,
+                        start_row=2, end_row=4, item_mode="coordinate", unit_mode="unitless")
+
+    def test_block_formula_cache_remains_opt_in_info_and_bounds_are_explicit(self):
+        workbook = x.read_workbook(cached_formula(), "fixture.xlsx")
+        args = dict(profile_key="assay", context=CONTEXT, start_row=2, end_row=2, item_mode="coordinate", unit_mode="unitless")
+        off = x.map_sheet(workbook, "Fixture results", None, {"Result": "B"}, **args)
+        on = x.map_sheet(workbook, "Fixture results", None, {"Result": "B"}, cached_formulas=True, **args)
+        self.assertIsNone(off["rows"][0]["Result"])
+        self.assertEqual(on["rows"][0]["Result"], 2)
+        self.assertEqual(on["rows"][0]["Rule"], "info")
+        self.assertEqual(on["provenance"][0]["source_cells"]["Result"]["formula"], "=1+1")
+        for overrides in ({"start_row": None}, {"start_row": 0}, {"end_row": 1}):
+            with self.subTest(overrides=overrides), self.assertRaises(x.ExcelImportError):
+                x.map_sheet(workbook, "Fixture results", None, {"Result": "B"}, **{**args, **overrides})
+
     def test_legacy_xls_numeric_zero_and_formula_identity(self):
         workbook = x.read_workbook(legacy_xls(), "fixture.xls")
         packet = x.map_sheet(workbook, "Fixture", 1, {"Item": "A", "Result": "B", "Unit": "C"},

@@ -35,6 +35,83 @@ def extract(text, **kwargs):
 
 
 class NonclinicalChecks(unittest.TestCase):
+    def test_legacy_korean_vertical_tables_keep_sex_specific_noael_and_comparator(self):
+        chunks = ["랫드 반복 정맥 내 투여 독성시험",
+                  "시험명\t합성물질 랫드 반복 정맥 내 투여 독성시험 (시험번호 : SYN-A01)",
+                  "시험기관\tSynthetic laboratory", "투여경로\t정맥 내 투여", "투여기간\t18 일 및 회복기간 3 주",
+                  "\t일반증상\t증상이 관찰되었으나 회복되었다.",
+                  "결론\t무독성량(NOAEL)은 암수 모두 4 mg/kg/day 로 판단하며 참고물질과 차이가 없었다.",
+                  "시험명\t합성물질 Beagle dog에 반복 정맥 내 투여 독성시험 (시험번호 : SYN-B02)",
+                  "투여경로\t정맥 내 투여", "결론\t무독성량(NOAEL)은 수컷의 경우 2 mg/kg/day, 암컷의 경우 6 mg/kg/day 로 판단하였다."]
+        item = sourced(chunks, document_format="docx", code="", title="독성에 관한 자료", kind="unclassified")
+        for index, unit in enumerate(item["source_units"]):
+            table = 1 if index < 7 else 2
+            unit["source_ref"] = {"format": "docx", "table": table, "row": index + 1}
+        for line, unit in zip(item["line_sources"], item["source_units"]): line["source_ref"] = dict(unit["source_ref"])
+        rows = extract_nonclinical_insights([item])["studies"]
+        self.assertEqual(len(rows), 2, rows)
+        self.assertEqual([row["record_kind"] for row in rows], ["detailed_study", "detailed_study"])
+        self.assertEqual([row["study_id"] for row in rows], ["SYN-A01", "SYN-B02"])
+        self.assertEqual(rows[0]["noael"], "암수 모두 4 mg/kg/day")
+        self.assertEqual(rows[1]["noael"], "수컷의 경우 2 mg/kg/day, 암컷의 경우 6 mg/kg/day")
+        self.assertEqual(rows[1]["species"], "Beagle dog")
+        self.assertEqual(rows[0]["laboratory"], "Synthetic laboratory")
+        self.assertEqual(rows[0]["status"], "reported")
+        self.assertTrue(any("회복" in fact for fact in rows[0]["findings"]))
+        self.assertEqual(next(f for f in rows[0]["facts"] if f["label"] == "noael")["source_ref"]["row"], 7)
+
+    def test_legacy_inventory_uses_only_explicit_vertical_merge_and_header_unit(self):
+        header = "시험의 종류\t동물 종/계통\t군당 동물 수/성별\t투여량 (mg/kg)\t투여방법(간격, 기간, 경로)\tNOAEL\tGLP 적용"
+        a = "반복투여독성시험\tRat\t4/수컷\t0, 2, 6\t1회/2일, IV Infusion\t수컷 2 mg/kg\tYes"
+        b = "\tDog\t3/암컷\t0, 1, 4\t1회/2일, IV Infusion\t암컷 4 mg/kg\tYes"
+        item = sourced([header, a, b], document_format="docx", code="", title="요약", kind="unclassified")
+        for i, (unit, line) in enumerate(zip(item["source_units"], item["line_sources"]), 1):
+            ref = {"format": "docx", "table": 5, "row": i, "grid_cells": [{"column": 1, "span": 1, "vertical_merge": "restart" if i == 2 else "continue" if i == 3 else ""}]}
+            unit["source_ref"] = ref; line["source_ref"] = ref
+        rows = extract_nonclinical_insights([item])["studies"]
+        self.assertEqual(len(rows), 2, rows)
+        self.assertEqual(rows[1]["study_type"], "반복투여독성시험")
+        self.assertEqual(rows[0]["doses"], ["0, 2, 6 mg/kg"])
+        self.assertEqual(rows[1]["record_kind"], "summary_row")
+        self.assertEqual(next(f for f in rows[1]["facts"] if f["label"] == "study type")["source_ref"]["row"], 2)
+        self.assertEqual(rows[1]["source_ref"]["row"], 3)
+        item["source_units"][2]["source_ref"]["grid_cells"] = []
+        item["line_sources"][2]["source_ref"]["grid_cells"] = []
+        self.assertEqual(len(extract_nonclinical_insights([item])["studies"]), 1)
+
+    def test_legacy_detailed_table_does_not_hide_other_canonical_study(self):
+        text = "시험명\t합성 랫드 단회투여 독성시험 (시험번호: SYN-V1)\nSpecies\tRat\n결론\tNo adverse effects observed.\n\nStudy ID: CANON-A\nSpecies: Mouse\nNOAEL: 2 mg/kg/day"
+        rows = extract(text)["studies"]
+        self.assertEqual(len(rows), 2, rows)
+        self.assertEqual({row["study_id"] for row in rows}, {"SYN-V1", "CANON-A"})
+
+    def test_legacy_clipped_conclusion_does_not_supply_noael(self):
+        item = sourced(["시험명\t합성 랫드 반복투여 독성시험 (시험번호: SYN-V2)\n투여경로\t정맥 내 투여\n결론\t무독성량(NOAEL)은 암수 모두 4 mg/kg/day"], code="", title="독성 자료", kind="unclassified")
+        item["source_units"][0].update(truncated=True, trailing_line_incomplete=True)
+        item["line_sources"][-1].update(complete=False, truncated=True, trailing_line_incomplete=True)
+        rows = extract_nonclinical_insights([item])["studies"]
+        self.assertEqual(len(rows), 1, rows)
+        self.assertEqual(rows[0]["noael"], "")
+        self.assertEqual(rows[0]["status"], "partial")
+
+    def test_legacy_limited_only_fallback_does_not_promote_last_value(self):
+        text = "시험명\t합성 랫드 반복투여 독성시험 (시험번호: SYN-LIM)\nSpecies\tRat\nNOAEL\t9 mg/kg/day"
+        rows = extract(text, limited=True)["studies"]
+        self.assertEqual(len(rows), 1, rows)
+        self.assertEqual(rows[0]["noael"], "")
+        self.assertEqual(rows[0]["status"], "partial")
+
+    def test_legacy_trial_title_without_toxicology_and_toc_are_excluded(self):
+        value = "시험명\tHPLC preparation validation\nSpecies\tRat\nNOAEL\t5 mg/kg/day"
+        self.assertEqual(extract_nonclinical_insights([section(value, code="3.2.P.5.3", title="Validation")])["studies"], [])
+        self.assertEqual(extract_nonclinical_insights([section("시험명\t랫드 반복투여 독성시험\nNOAEL\t2 mg/kg/day", kind="toc")])["studies"], [])
+
+    def test_unanchored_multi_study_summary_does_not_mix_species_and_duration(self):
+        text = "단회 정맥 내 투여 독성시험은 랫드 및 비글견에서 실시하였다. 반복 정맥 내 투여 독성시험은 18 일간 실시하였다."
+        result = extract(text)
+        self.assertEqual(result["studies"], [])
+        self.assertTrue(any("multi-study" in item for item in result["limitations"]))
+
     def test_multistudy_noael_and_dose_are_independent(self):
         result = extract("Study ID: TOX-A\nStudy type: Repeat-dose toxicity\nSpecies: Rat\nRoute: Oral\n"
                          "Duration: 28 days\nDose: 0, 10, 30 mg/kg/day\nNOAEL: 10 mg/kg/day\n"

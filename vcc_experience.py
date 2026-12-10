@@ -128,6 +128,9 @@ def render_landing(lang: str, go_to_page: Callable, language_selector: Callable)
         tools.button(c["extract"], key="landing_extract_button", icon=":material/document_scanner:",
                      width="stretch", on_click=go_to_page, args=("extract",))
     st.markdown(f'<ol class="vcc-flow" role="list">{steps}</ol>', unsafe_allow_html=True)
+    with st.expander("VCC 기능 안내 · 입력에서 결과까지" if lang == "ko" else "VCC feature guide · input to output", expanded=False):
+        from vcc_feature_guide import render as render_feature_guide
+        render_feature_guide(lang, go_to_page)
 
     st.markdown(f'<div class="vcc-section-label">{escape(c["example"])}</div>', unsafe_allow_html=True)
     example = "".join(

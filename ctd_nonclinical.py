@@ -28,18 +28,23 @@ _ALIASES = {
     "status": ("status", "study status", "상태", "시험상태"),
     "exposure_basis": ("exposure basis", "exposure", "노출 기준", "노출"),
     "reversibility": ("reversibility", "recovery", "가역성", "회복"),
+    "administration": ("administration", "투여방법"),
+    "animals": ("animals per group", "군당동물수/성별"),
+    "glp": ("glp", "glp 적용", "자료의 적합성"),
+    "laboratory": ("testing laboratory", "시험기관"),
+    "report_date": ("report date", "보고서 작성일자(시험기간)"),
 }
 _LABELS = {key: values[0] for key, values in _ALIASES.items()}
 _LOOKUP = {value.casefold(): key for key, values in _ALIASES.items() for value in values}
 _LABEL = "|".join(re.escape(value) for value in sorted(_LOOKUP, key=len, reverse=True))
 _PAIRS = re.compile(r"(?:^|[;；]\s*)(?P<label>" + _LABEL + r")\s*[:：=]\s*", re.I)
 _SCOPE = re.compile(r"toxicolog|non[- ]?clinical|pre[- ]?clinical|비임상|전임상|독성", re.I)
-_TYPE = re.compile(r"(?:(?:single|repeat(?:ed)?)[- ]dose(?:\s+toxicity)?|genotoxicity|mutagenicity|carcinogenicity|reproductive(?:\s+(?:and\s+developmental\s+)?toxicity)?|developmental\s+toxicity|safety\s+pharmacology|toxicokinetic|local\s+tolerance|급성독성|단회투여독성|반복투여독성|반복\s*투여\s*독성|유전독성|생식독성|발암성|안전성약리)", re.I)
+_TYPE = re.compile(r"(?:(?:single|repeat(?:ed)?)[- ]dose(?:\s+toxicity)?|genotoxicity|mutagenicity|carcinogenicity|reproductive(?:\s+(?:and\s+developmental\s+)?toxicity)?|developmental\s+toxicity|safety\s+pharmacology|toxicokinetic|local\s+tolerance|antigenicity|immunogenicity|anaphylaxis|급성독성|(?:단회|반복)(?:\s*(?:정맥\s*내|경구|피하|근육\s*내))?\s*투여\s*독성|유전독성|생식독성|발암성|안전성약리|항원성\s*(?:시험)?|면역원성\s*(?:시험)?|아나필락시스(?:\s*쇼크)?)", re.I)
 _PLANNED = re.compile(r"\b(?:planned|pending|proposed|scheduled|not yet (?:conducted|performed|completed)|to be (?:conducted|performed))\b|계획|예정|진행\s*예정|미완료", re.I)
 _NOT_DONE = re.compile(r"\b(?:not (?:conducted|performed|provided|available|submitted)|no (?:study|studies|data) (?:was |were )?(?:conducted|performed|provided|available|submitted))\b|미실시|수행되지\s*않|제출되지\s*않|자료\s*없|미제공", re.I)
-_XREF = re.compile(r"\b(?:see|refer to|cross.reference)\b|참조|참고", re.I)
+_XREF = re.compile(r"\b(?:see|refer to|cross.reference)\b|참조(?:\s|[:：.]|$)|참고(?:문헌|자료|\s*[:：])", re.I)
 _DOSE_UNIT = r"(?:[µμu]?g|mg|ng)\s*/\s*kg(?:\s*(?:/|per)\s*(?:day|d))?|(?:mg|[µμu]?g)\s*/\s*m[lL]"
-_SPECIES = re.compile(r"\b(?:cynomolgus\s+monkeys?|rhesus\s+monkeys?|beagle\s+dogs?|rats?|mice|mouse|dogs?|rabbits?|monkeys?|hamsters?|guinea\s+pigs?)\b|랫드|마우스|토끼|원숭이|비글견", re.I)
+_SPECIES = re.compile(r"\b(?:cynomolgus\s+monkeys?|rhesus\s+monkeys?|beagle\s+dogs?|rats?|mice|mouse|dogs?|rabbits?|monkeys?|hamsters?|guinea\s+pigs?)(?![A-Za-z])|랫드|마우스|토끼|원숭이|비글(?:견)?|기니픽|기니피그", re.I)
 _ROUTE = re.compile(r"\b(?:oral\s+gavage|intravenous|subcutaneous|intraperitoneal|intramuscular|inhalation|orally|oral|dermal|topical)\b|경구|정맥|피하|복강|근육|흡입|경피", re.I)
 _DURATION = re.compile(r"\b\d+(?:\.\d+)?\s*[- ]\s*(?:days?|weeks?|months?|years?)\b|\d+(?:\.\d+)?\s*(?:일|주|개월|년)(?:간)?", re.I)
 _ANCHOR = re.compile(r"^\s*(?:#{1,6}\s*)?(?:study\s+(?:id|identifier|number|no\.?)|시험\s*번호|연구\s*번호)\s*[:：=#]\s*(.+)$", re.I)
@@ -56,8 +61,12 @@ def _eligible(section):
     text_headings = _str(section.get("text")).splitlines()[:5]
     explicit_heading = any(re.fullmatch(r"\s*(?:#{1,6}\s*)?(?:\d+(?:\.\d+)*\s+)?(?:toxicology(?:\s+(?:summary|studies|study reports))?|non[- ]?clinical(?:\s+(?:studies|toxicology|study reports|summary))?|비임상(?:\s*(?:시험|독성|요약))?|전임상(?:\s*(?:시험|독성|요약))?|독성(?:\s*(?:시험|요약))?)\s*", line, re.I)
                            for line in text_headings)
-    return section.get("kind") in {"content", "unclassified"} and (
-        bool(re.match(r"^(?:2\.(?:4|6)|4\.2\.3)(?:\.|$)", code)) or bool(_SCOPE.search(title)) or explicit_heading)
+    legacy_anchor = any(re.match(r"\s*(?:시험명|Study title)\s*[:：\t|]", line, re.I) and _TYPE.search(line)
+                        for line in _str(section.get("text"))[:MAX_SECTION_CHARS].splitlines())
+    legacy_inventory = any(re.search(r"시험의\s*종류[\t|].*동물.*(?:NOAEL|GLP)", line, re.I)
+                           for line in _str(section.get("text"))[:MAX_SECTION_CHARS].splitlines())
+    return section.get("kind") in {"content", "unclassified"} and section.get("evidence_status") not in {"toc_only", "heading_only", "cross_reference_only"} and (
+        bool(re.match(r"^(?:2\.(?:4|6)|4\.2\.3)(?:\.|$)", code)) or bool(_SCOPE.search(title)) or explicit_heading or legacy_anchor or legacy_inventory)
 
 
 def _spans(section, key):
@@ -226,11 +235,145 @@ def _finish(block, studies, limitations):
                     "species": fields.get("species", ""), "route": fields.get("route", ""), "duration": fields.get("duration", ""),
                     "doses": [fact["value"] for fact in block["facts"] if fact["label"] == _LABELS["doses"]],
                     "noael": fields.get("noael", ""), "loael": fields.get("loael", ""), "findings": findings,
-                    "outcome": fields.get("outcome", ""), "status": status, "facts": deepcopy(block["facts"]), "excerpt": raw[:1200]})
+                    "outcome": fields.get("outcome", ""), "status": status, "facts": deepcopy(block["facts"]), "excerpt": raw[:1200],
+                    "record_kind": block.get("record_kind", "source_study_record"), "study_title": block.get("study_title", ""),
+                    "administration": fields.get("administration", ""), "laboratory": fields.get("laboratory", ""),
+                    "report_date": fields.get("report_date", ""), "glp": fields.get("glp", "")})
+
+
+def _legacy_role(cell):
+    """Exact labels only, including Korean study inventory headers."""
+    compact = re.sub(r"\s+", "", cell).casefold()
+    extra = {"시험의종류": "study_type", "동물종/계통": "species", "군당동물수/성별": "animals", "glp적용": "glp", "투여량": "doses", "투여방법": "administration"}
+    for key, aliases in _ALIASES.items():
+        for alias in aliases:
+            if compact == re.sub(r"\s+", "", alias).casefold():
+                return key, ""
+    unit = ""
+    match = re.fullmatch(r"(.+?)\s*\(([^()]*)\)", cell.strip())
+    if match:
+        compact, unit = re.sub(r"\s+", "", match[1]).casefold(), match[2].strip()
+    return extra.get(compact), unit
+
+
+def _explicit_noael(text):
+    """Keep the source's sex, unit and scope together; infer no threshold."""
+    match = re.search(r"(?:무독성량\s*\(\s*NOAEL\s*\)|무해용량|무독성량|\bNOAEL\b)\s*[)）]?\s*(?:은|는|:|：|=|was|is)?\s*(.{1,220}?)(?=\.(?!\d)|;|$)", text, re.I)
+    if not match:
+        return ""
+    value = re.split(r"(?:로|으로)\s*(?:판단|평가|간주)|(?:이다|이었다)(?:\s|$)", match[1], maxsplit=1)[0].strip(" ,")
+    if _XREF.search(value) or re.search(r"추정|예상|계획|미확정|not (?:established|determined)", value, re.I):
+        return ""
+    return value if re.search(r"\d\s*" + _DOSE_UNIT, value, re.I) else ""
+
+
+def _legacy_table_studies(section, text, limitations):
+    """Native table anchors, not arbitrary prose/specifications, define scope.
+
+    Summary rows and detailed-study tables remain separate source records;
+    their count is not a count of independent experiments. No merged cell is
+    guessed and no value is shifted to repair a mismatched row.
+    """
+    output, covered, block, current_scope, header, header_ref, merge_owners = [], set(), None, None, None, None, {}
+    offset = 0
+    def finish():
+        nonlocal block
+        _finish(block, output, limitations)
+        block = None
+    for raw in text.splitlines(keepends=True):
+        line = raw.rstrip("\r\n"); start = offset; end = start + len(line); offset += len(raw)
+        origin = _origin(section, start, end); ref = origin["source_ref"]
+        scope = (ref.get("table"), ref.get("page")) if "table" in ref or "page" in ref else ("text",)
+        if current_scope is not None and scope != current_scope:
+            finish(); header = None; merge_owners = {}
+        current_scope = scope
+        cells = _split(line)
+        if not cells or len(cells) < 2:
+            if block and line.strip():
+                finish()
+            if line.strip(): header = None
+            continue
+        cells = [cell.strip() for cell in cells]
+        if not _complete(section, start, end):
+            if block: block["partial"] = True
+            limitations.add("An incomplete legacy study row was excluded.")
+            continue
+        if section.get("limited") and end == len(text) and not raw.endswith(("\n", "\r")):
+            confirmed = [source for source, left, right in _spans(section, "line_sources")
+                         if left <= start and end <= right and source.get("complete") is True]
+            if not confirmed:
+                if block: block["partial"] = True
+                limitations.add("An unterminated legacy row in a limited section lacked complete-line provenance.")
+                continue
+        roles = [_legacy_role(cell) for cell in cells]
+        keys = [role for role, unit in roles]
+        if "study_type" in keys and "species" in keys and ("noael" in keys or "doses" in keys) and ("animals" in keys or "glp" in keys or "administration" in keys):
+            finish(); header, header_ref, merge_owners = roles, deepcopy(origin), {}
+            covered.add(start)
+            continue
+        if header:
+            covered.add(start)
+            if len(cells) != len(header):
+                limitations.add("A study inventory row with unmatched cells was not shifted or filled.")
+                continue
+            row = _new(section, start, line, explicit=True); row["record_kind"] = "summary_row"
+            grid = ref.get("grid_cells", [])
+            for column, ((key, unit), value) in enumerate(zip(header, cells), 1):
+                if not key: continue
+                field_origin = origin
+                native = next((item for item in grid if isinstance(item, dict) and item.get("column") == column and item.get("span") == 1), {})
+                if native.get("vertical_merge") == "restart" and value:
+                    merge_owners[column] = (value, deepcopy(origin))
+                elif native.get("vertical_merge") == "continue" and not value and column in merge_owners:
+                    value, field_origin = merge_owners[column]
+                elif native.get("vertical_merge") != "continue":
+                    merge_owners.pop(column, None)
+                if key == "doses" and unit and re.fullmatch(r"[\d\s.,+<>≤≥-]+", value) and re.fullmatch(_DOSE_UNIT, unit, re.I):
+                    value += " " + unit
+                _put(row, key, value, field_origin, limitations)
+                if key == "administration":
+                    routes = list(dict.fromkeys(re.findall(r"\b(?:IV(?:\s+Infusion)?|SC|PO|oral|intravenous)\b|정맥\s*내\s*투여|경구\s*투여", value, re.I)))
+                    if routes: _put(row, "route", "; ".join(routes), origin, limitations)
+            if not row["fields"].get("study_type") or not row["fields"].get("species"):
+                limitations.add("An inventory row without its own type/species was not inherited from another row.")
+                continue
+            _finish(row, output, limitations)
+            if output: output[-1]["header_source_ref"] = header_ref["source_ref"]
+            continue
+        vertical = list(cells)
+        while vertical and not vertical[0]: vertical.pop(0)
+        if len(vertical) < 2: continue
+        role = _legacy_role(vertical[0])[0]
+        value = "\t".join(vertical[1:]).strip()
+        if role == "study_type" and _TYPE.search(value) and not _XREF.search(value):
+            finish(); covered.add(start)
+            block = _new(section, start, line, explicit=True); block["record_kind"] = "detailed_study"; block["study_title"] = value[:MAX_VALUE_CHARS]
+            _put(block, "study_type", _TYPE.search(value).group(), origin, limitations)
+            identifier = re.search(r"(?:시험\s*번호|study\s*(?:id|number|no\.?))\s*[:：#]\s*([A-Za-z0-9][\w.-]{0,79})", value, re.I)
+            if identifier: _put(block, "study_id", identifier[1], origin, limitations)
+            species = _SPECIES.search(value)
+            if species: _put(block, "species", species.group(), origin, limitations)
+            continue
+        if block is None:
+            continue
+        covered.add(start)
+        block["raw"].append(line); block["end"] = end
+        if role in {"route", "duration", "doses", "noael", "loael", "outcome", "status", "laboratory", "report_date", "glp", "administration"}:
+            _put(block, role, value, origin, limitations)
+        elif role == "species" and len(vertical) == 2 and _SPECIES.search(value):
+            if not block["fields"].get("species"): _put(block, "species", value, origin, limitations)
+        elif re.fullmatch(r"일반증상|사망률|체중\s*및\s*사료섭취량|.*(?:조직병리|혈액학적|생화학적|조직학적|장기).*?(?:증상|결과|소견)?", vertical[0]):
+            _put(block, "findings", vertical[0] + ": " + value, origin, limitations)
+        if role in {"outcome", "findings"}:
+            noael = _explicit_noael(value)
+            if noael: _put(block, "noael", noael, origin, limitations)
+        if len(output) >= MAX_STUDIES: break
+    finish()
+    return output, covered
 
 
 def extract_nonclinical_insights(sections: list[dict]) -> dict:
-    """Extract at most 100 independent, explicitly bounded source study records.
+    """Extract at most 100 explicitly bounded source study records.
 
     Explicit Study-ID/Study headings continue across source units within one
     section until a new study/heading. All fact provenance stays with its line.
@@ -250,6 +393,8 @@ def extract_nonclinical_insights(sections: list[dict]) -> dict:
             cut = text[:MAX_SECTION_CHARS]
             text = cut[:max(cut.rfind("\n"), cut.rfind("\r")) + 1]
             limitations.add("The section-character extraction bound was reached; incomplete final lines were omitted.")
+        legacy, covered = _legacy_table_studies(section, text, limitations)
+        studies.extend(legacy[:max(0, MAX_STUDIES - len(studies))])
         block, header, header_scope, offset = None, None, None, 0
         for raw_line in text.splitlines(keepends=True):
             line = raw_line.rstrip("\r\n")
@@ -275,6 +420,13 @@ def extract_nonclinical_insights(sections: list[dict]) -> dict:
                     continue
             unit = _unit_key(section, start, end)
             origin = _origin(section, start, end)
+            if start in covered:
+                # A heading immediately before its detailed native table is
+                # navigation, not a second independent study observation.
+                substantive = block and any(block["fields"].get(key) for key in ("study_id", "noael", "loael", "findings", "outcome"))
+                if substantive: _finish(block, studies, limitations)
+                block = None; header = None
+                continue
             cells = _split(line)
             roles = [_header(cell) for cell in cells] if cells else []
             keys = [role for role, _ in roles]
@@ -323,6 +475,12 @@ def extract_nonclinical_insights(sections: list[dict]) -> dict:
             if block and not block["explicit"] and unit not in block["units"]:
                 _finish(block, studies, limitations)
                 block = None
+            if not pairs and not new_anchor and not new_type_heading and (
+                    len({match.group().casefold() for match in _TYPE.finditer(line)}) > 1
+                    or len({match.group().casefold() for match in _SPECIES.finditer(line)}) > 1):
+                _finish(block, studies, limitations); block = None
+                limitations.add("A multi-study narrative was not flattened into one study's species or conditions.")
+                continue
             narrative = _narrative(line) if not pairs else []
             if block is None and (new_anchor or new_type_heading or _TYPE.search(line)):
                 block = _new(section, start, line, explicit=new_anchor or new_type_heading)

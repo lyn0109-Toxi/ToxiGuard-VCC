@@ -128,6 +128,25 @@ The same structured view is available in general document analysis. No human
 safe dose, PDE/MRSD, clinical safety conclusion or resolution probability is
 derived from these records.
 
+The **Document comparison** tab keeps two selected documents side by side.
+Product identity, substance/product controls, toxicology records and issue
+evidence can be compared with document, batch and time-point context. Missing
+on both sides stays unidentified. Matching wording is not equivalence or
+compliance. Comparisons and selected items survive domain changes; replay uses
+brief animation with a reduced-motion fallback.
+
+Word outline headings and explicit table-grid spans/vertical merges preserve
+legacy dossier structure without inventing ICH section codes. Stability tables
+retain AS/S, batch and time-point labels, including blank final intervals.
+Unlinked criteria and results remain unassessed. Up to 1,000 table records are
+shown; split duplicate or larger sets by document when this bound is reached.
+Summary rows and detailed toxicology tables are evidence records, not a count
+of independent experiments. Analysis and exports are reused only inside the
+current session and cleared with the dossier.
+
+The landing page's **VCC feature guide** shows each workspace's input, review
+and output in a compact visual flow and opens the selected feature directly.
+
 - Client CTD intake and product context
 - DMF / CTD source excerpts, confirmed values, and editable document application logic
 - CTD 3.2.S / 3.2.P evidence map
@@ -490,3 +509,9 @@ criteria are not inherited from the app's example values. Formula caches are
 snapshots requiring review; the app does not execute workbook formulas or
 macros. Imported criteria become informational when the product/batch context
 changes.
+
+For headerless or multi-block Excel worksheets, choose **Direct cell block**,
+declare the start/end rows and map explicit column letters. The optional cell
+coordinate identifier is provenance, not a sample or analytical run ID.
+Selected merged cells remain blocked rather than guessed. Blank rows inside an
+explicit range remain blank; formula snapshots stay informational.
