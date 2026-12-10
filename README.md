@@ -83,6 +83,30 @@ Readiness scores and review gates are internal rule-based summaries of user inpu
 
 ## Detailed review tools
 
+### CTD reading desk
+
+Open `?enter=1&page=ctd&lang=ko` or choose **CTD 요약·누락 검토**. Import up to
+10 PDF, DOCX, XLSX or TXT files (20 MB each, 100 MB total), or explicitly select
+files already registered in document intake. Files remain in the current server
+session and are not sent to an external AI service. PDFs are read up to 120 pages
+per file; split larger dossiers. Extraction and review bounds are shown as partial
+coverage, and image-only PDFs need a text layer.
+
+The desk extracts explicitly labelled product information, preserves source and
+file order, offers short source-sentence summaries and opens the underlying
+section. It maps identified body evidence to ICH M4(R4)/M4Q(R1), separately from
+TOCs, QOS, headings and cross-references. The selected scope determines which
+items are relevant to the evidence-gap search; an unidentified item is not a
+regulatory missing-document determination. Application type, region and
+applicability still need reviewer confirmation. M4Q(R2) draft is not mixed into
+the R1 tree.
+
+Explicit same-row criterion/result tables retain raw text and locators. Numeric
+range graphics require compatible explicit units and reporting bases; ND,
+qualifiers, missing data, ambiguous locations and incomplete rows remain pending.
+Numeric comparisons are not release or OOS decisions. Export a readable source
+summary and review memo or the structured JSON, before ending the session.
+
 - Client CTD intake and product context
 - DMF / CTD source excerpts, confirmed values, and editable document application logic
 - CTD 3.2.S / 3.2.P evidence map

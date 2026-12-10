@@ -641,8 +641,11 @@ TEXT["ko"]["sokcheong_review"] = "속청 기시법 근거 검토"
 TEXT["en"]["sokcheong_review"] = "Sokcheong source review"
 TEXT["ko"]["review_studio"] = "검토 스튜디오"
 TEXT["en"]["review_studio"] = "Review studio"
+TEXT["ko"]["ctd_reader"] = "CTD 요약·누락 검토"
+TEXT["en"]["ctd_reader"] = "CTD summaries and evidence gaps"
 
 NAV_ITEMS = [
+    {"key": "ctd", "label_key": "ctd_reader", "description": "Source-ordered CTD summaries and evidence gaps", "description_ko": "제품 파악, 섹션 요약, 수치 대조와 보완 신호", "icon": "file_pen", "tone": "teal"},
     {"key": "studio", "label_key": "review_studio", "description": "Source-to-cause investigation workspace", "description_ko": "항목 선택, 근거 연결, 원인 가설과 조사 기록", "icon": "network", "tone": "teal"},
     {"key": "sokcheong_review", "label_key": "sokcheong_review", "description": "Private source-grounded method review", "description_ko": "비공개 원문 기반 항목·기준·MV 검토", "icon": "clipboard_check", "tone": "teal"},
     {"key": "reference", "label_key": "reference_compare", "description": "Public method and criterion references", "description_ko": "공개 기시법·기준 자료", "icon": "target", "tone": "teal"},
@@ -3893,6 +3896,8 @@ def render_client_intake_review(lang: str, profile: dict[str, Any]) -> None:
 def render_document_workspace(lang: str, profile: dict[str, Any]) -> None:
     from document_intake_ui import render_workspace
     section_header(tr(lang, "document_workspace"), tr(lang, "document_workspace_help"), "file_pen", "blue")
+    st.button(tr(lang, "ctd_reader"), key="ctd_from_document_workspace", icon=":material/auto_stories:",
+              on_click=go_to_page, args=("ctd",))
     st.button(tr(lang, "document_extract"), key="extract_from_document_workspace", icon=":material/document_scanner:",
               on_click=go_to_page, args=("extract",))
     render_workspace(lang, profile, lambda: render_document_source_review(lang, profile),
@@ -5224,10 +5229,13 @@ def main() -> None:
             render_feedback(lang)
     page_key = current_page_key()
     st.session_state.active_page = page_key
-    if page_key in {"reference", "reference_review", "extract"}:
+    if page_key in {"reference", "reference_review", "extract", "ctd"}:
         st.html(STYLE)
         render_detail_nav(lang, page_key)
-        if page_key == "extract":
+        if page_key == "ctd":
+            from ctd_review_ui import render as render_ctd
+            render_ctd(lang)
+        elif page_key == "extract":
             from document_extraction_ui import render as render_extraction
             actions = st.container(horizontal=True)
             actions.button("시작 화면" if lang == "ko" else "Home", icon=":material/home:",

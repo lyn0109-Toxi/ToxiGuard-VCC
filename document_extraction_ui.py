@@ -36,11 +36,20 @@ def render(lang: str) -> None:
         with st.spinner(bi("파일에서 텍스트를 추출하고 있습니다…", "Extracting text from the file…")):
             st.session_state[RESULT_KEY] = {
                 "file_id": sha256(content).hexdigest(), "name": upload.name,
+                "content": content,
                 "result": extract_document(upload.name, content),
             }
     if record := st.session_state.get(RESULT_KEY):
         st.markdown("#### " + bi("추출 결과", "Extraction results"))
         st.text(record["name"])
+        if record.get("content") and record["result"].get("status") == "ok":
+            def open_ctd():
+                from app import go_to_page
+                from ctd_review_ui import STATE_KEY
+                st.session_state[STATE_KEY] = [record]
+                go_to_page("ctd")
+            st.button(bi("이 문서를 CTD 섹션 요약으로 열기", "Open CTD section summaries"),
+                      key="doc_extraction_ctd", icon=":material/auto_stories:", on_click=open_ctd)
         if upload is None:
             st.button(bi("추출 결과 지우기", "Clear extraction results"),
                       key="doc_extraction_clear", on_click=_clear_result)

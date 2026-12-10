@@ -259,9 +259,10 @@ def _xlsx_units(content: bytes) -> tuple[list[dict], bool]:
     return units, truncated
 
 
-def _extract(name: str, content: bytes) -> dict:
+def _extract(name: str, content: bytes, *, pdf_layout: bool = False) -> dict:
     extension = Path(name).suffix.lower()
     units, truncated = [], False
+    metadata = {}
     if extension == ".txt":
         encoding = "utf-16" if content.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
         text = content.decode(encoding)
@@ -322,11 +323,18 @@ def _extract(name: str, content: bytes) -> dict:
         if reader.is_encrypted:
             return {"status": "encrypted"}
         truncated = len(reader.pages) > MAX_PAGES
+        metadata = {"pdf_pages": len(reader.pages), "textless_pages": []}
         chars = 0
         for number, page in enumerate(reader.pages[:MAX_PAGES], 1):
-            text = page.extract_text() or ""
+            text = (page.extract_text(extraction_mode="layout", layout_mode_space_vertically=False)
+                    if pdf_layout else page.extract_text()) or ""
+            if not text.strip():
+                metadata["textless_pages"].append(number)
+            reference = {"format": "pdf", "page": number}
+            if pdf_layout:
+                reference["text_mode"] = "layout"
             units.append({"location": f"Page {number}", "text": text,
-                          "source_ref": {"format": "pdf", "page": number}})
+                          "source_ref": reference})
             chars += len(text)
             if chars >= MAX_CHARS:
                 truncated = True
@@ -335,7 +343,7 @@ def _extract(name: str, content: bytes) -> dict:
         units, truncated = _xlsx_units(content)
     else:
         return {"status": "unsupported"}
-    return analyse_units(units, truncated)
+    return {**analyse_units(units, truncated), **metadata}
 
 
 def _cap_resource(resource, kind: int, ceiling: int) -> None:
@@ -406,13 +414,13 @@ def _run_rss_guarded_worker(command: list[str], payload: str):
             raise
 
 
-def extract_document(name: str, content: bytes) -> dict:
+def extract_document(name: str, content: bytes, *, pdf_layout: bool = False) -> dict:
     """Parse in a disposable bounded process; return only safe status messages."""
     if Path(name).suffix.lower() not in {".txt", ".pdf", ".docx", ".xlsx"}:
         return {"status": "unsupported"}
     if not content or len(content) > MAX_FILE_BYTES:
         return {"status": "limit"}
-    payload = json.dumps({"name": name, "content": base64.b64encode(content).decode("ascii")})
+    payload = json.dumps({"name": name, "content": base64.b64encode(content).decode("ascii"), "pdf_layout": pdf_layout is True})
     command = [sys.executable, str(Path(__file__).resolve()), "--worker"]
     try:
         if sys.platform == "darwin":
@@ -436,7 +444,7 @@ if __name__ == "__main__":
     try:
         _configure_worker_limits(resource, sys.platform, rss_guarded="--rss-guarded" in sys.argv)
         request = json.load(sys.stdin)
-        output = _extract(request["name"], base64.b64decode(request["content"]))
+        output = _extract(request["name"], base64.b64decode(request["content"]), pdf_layout=request.get("pdf_layout") is True)
     except _ExtractionLimit:
         output = {"status": "limit"}
     except _EncryptedArchive:
