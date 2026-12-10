@@ -1,0 +1,490 @@
+"""Source-linked identities, composition and substance/product quality controls.
+
+Only explicit structured source fields become display data. Specification-only
+rows never become results, zeroes or passes. Supplied CTD metric comparisons are
+reused, not recalculated. CTD S.4/P.5 or a narrowly explicit unclassified heading
+establishes the control entity; generic material words do not. No I/O occurs.
+All strings remain plain text and must be escaped by the final renderer.
+"""
+from __future__ import annotations
+
+from copy import deepcopy
+from hashlib import sha256
+import json
+import re
+
+from ctd_metrics import (_bases, _batch_label, _layout_continuation, _line_complete,
+                         _norm, _origin, _separator, _split, _table_identity,
+                         _units, _without_declarations)
+
+MAX_CONTROLS = 100
+MAX_SECTIONS = 2000
+MAX_SECTION_CHARS = 40_000
+MAX_CELL_CHARS = 2000
+MAX_IDENTITIES = 80
+MAX_COMPOSITION = 500
+IDENTITY_FIELDS = ("product", "ingredient", "strength", "dosage_form", "manufacturer", "route")
+_HEADERS = {
+    "test": {"test", "testitem", "parameter", "시험", "시험항목", "항목"},
+    "criterion": {"specification", "specifications", "acceptancecriteria", "acceptancecriterion", "criterion", "기준", "규격", "허용기준", "기준규격"},
+    "method": {"method", "testmethod", "analyticalmethod", "analyticalprocedure", "procedure", "시험방법", "시험법", "분석법", "분석절차", "시험법번호"},
+    "result": {"result", "results", "testresult", "testresults", "시험결과", "결과", "측정결과"},
+    "unit": {"unit", "units", "단위"}, "basis": {"basis", "reportingbasis", "보고기준", "환산기준"},
+    "batch": {"batch", "batchno", "batchnumber", "lot", "lotno", "제조번호", "배치", "배치번호", "로트번호"},
+}
+_IDENTITY_LABELS = {
+    "product": r"product name|drug product(?: name)?|trade name|제품명|품목명|제제명",
+    "ingredient": r"drug substance(?: name)?|active ingredients?|active substance|API(?: name)?|ingredient name|INN|원료의약품명|성분명|주성분|유효성분",
+    "strength": r"(?:drug product |product )?strength|label claim|content per (?:dosage )?unit|표시량|단위당\s*함량|제제함량",
+    "dosage_form": r"(?:drug product |product )?dosage form|pharmaceutical form|제형",
+    "manufacturer": r"(?:drug product |product )?manufacturer|manufacturing site|제조원|제조소|제조업체",
+    "route": r"(?:drug product |product )?route(?: of administration)?|administration route|투여경로",
+}
+_LABEL = {field: re.compile(r"^\s*(?:" + text + r")\s*[:：=]\s*([^\n\r;|\t]+)\s*$", re.I) for field, text in _IDENTITY_LABELS.items()}
+_LABEL_EXACT = {field: re.compile(r"^(?:" + text + r")$", re.I) for field, text in _IDENTITY_LABELS.items()}
+_EXPLICIT_SUBSTANCE = re.compile(r"^\s*(?:drug substance(?: quality)? (?:specifications?|controls?)|(?:specifications? for|control of) (?:the )?drug substance|원료(?:의약품)?\s*(?:규격|기준(?:\s*및\s*시험방법)?|(?:품질\s*)?관리))\s*[:：]?(?:\s*\([^\n]{1,80}\))?\s*$", re.I)
+_EXPLICIT_PRODUCT = re.compile(r"^\s*(?:drug product(?: quality)? (?:specifications?|controls?)|(?:specifications? for|control of) (?:the )?drug product|완제(?:의약품)?\s*(?:규격|기준(?:\s*및\s*시험방법)?|(?:품질\s*)?관리))\s*[:：]?(?:\s*\([^\n]{1,80}\))?\s*$", re.I)
+_OTHER_HEADING = re.compile(r"^\s*(?:reference standards?|excipients?|raw materials?|starting materials?|표준품|첨가제|출발물질|원자재)(?:\s+(?:specifications?|controls?|quality))?\s*[:：]?\s*$", re.I)
+_PURE_XREF = re.compile(r"^\s*(?:see\b|refer(?:red)?\s+to\b|cross[- ]reference\b|참조\s*[:：]?|참고\s*[:：]?|(?:3\.2\.[SP](?:\.\d+)*|2\.3\.[SP](?:\.\d+)*))", re.I)
+_TABLET = re.compile(r"^\s*(?P<product>[A-Z][A-Za-z0-9'() .-]{0,55}\s+tablets?)\s+contain(?:s)?\s+(?P<strength>\d+(?:\.\d+)?\s*(?:mg|[µμu]g|mcg|g))\s+(?:of\s+)?(?P<ingredient>[A-Za-z][A-Za-z0-9'() \-]{1,70})\s*[.]?\s*$")
+_HYPOTHETICAL = re.compile(r"\b(?:synthetic|fictional|hypothetical|example|should|would|could|may|not|do not|does not)\b|가상|예시|미함유|함유하지", re.I)
+_MASS = re.compile(r"\d\s*(?:mg|[µμu]g|mcg|ng|g|mL|IU|units?)\b", re.I)
+_SPEC_TEST_LABELS = {
+    _norm(label) for label in (
+        "Assay", "Content", "Water", "Water content", "Related substances", "Organic impurities", "Impurities",
+        "Identity", "Identification", "Dissolution", "Uniformity of dosage units", "Content uniformity", "Residual solvents",
+        "Loss on drying", "Residue on ignition", "pH", "Appearance", "Bacterial endotoxins", "Microbial limits",
+        "함량", "정량", "수분", "유연물질", "순도", "확인", "확인시험", "용출", "제제균일성", "함량균일성",
+        "잔류용매", "건조감량", "강열잔분", "성상", "엔도톡신", "미생물한도",
+    )
+}
+_LABEL_CRITERION_START = re.compile(r"^(?:(?:NMT|NLT|not more than|not less than|less than|more than|at least|at most)\s*)?(?:[<>≤≥]=?\s*)?\d", re.I)
+_LABEL_QUALITATIVE = re.compile(r"^(?:conforms?|complies|positive|negative|not detected|ND|BDL|BQL|적합|양성|음성|불검출)(?:\s+to\s+(?:the\s+)?(?:reference standard|standard|specification))?[.]?$", re.I)
+_PREPARATION_VALUE = re.compile(r"\b(?:sample|standard|reference solution|dissolve|dilute|dilution|weigh|aliquot|preparation|prepared|purity|potency)\b|검액|표준액|조제|용해|희석|분취|역가|순도보정", re.I)
+_PASSPORT_SENSITIVE = {"route", "strength", "dosage_form", "manufacturer"}
+_STUDY_TITLE = re.compile(r"\b(?:nonclinical|preclinical|clinical|toxicolog\w*|toxic(?:ity)?|pharmacokinetic\w*|study|trial)\b|비임상|임상|독성|약동학|시험\s*(?:개요|설계|번호|보고서)", re.I)
+_STUDY_BLOCK = re.compile(r"^\s*(?:(?:study|trial)\s*(?:ID|no\.?|number|title|design|type|route|report)|(?:toxicity|toxicology|nonclinical|preclinical|clinical)\s*(?:study|assessment|report|summary)|시험\s*(?:번호|명|설계|동물)|독성\s*시험|비임상\s*시험|임상\s*시험)\b", re.I | re.M)
+_PRODUCT_INTRO = re.compile(r"\b(?:drug product|product)\s+(?:information|description|overview|profile|identity|particulars)\b|제품\s*(?:정보|개요|설명)|품목\s*(?:정보|개요)", re.I)
+_PRODUCT_NAME_LINE = re.compile(r"^\s*(?:drug product name|product name|제품명|품목명|제제명)\s*(?:[:：=]|\t|\|)", re.I | re.M)
+
+
+def _text(value) -> str:
+    return value if isinstance(value, str) else "" if value is None else str(value) if isinstance(value, (int, float)) else ""
+
+
+def _id(*parts) -> str:
+    return sha256(json.dumps(parts, ensure_ascii=False, sort_keys=True, default=str).encode()).hexdigest()[:24]
+
+
+def _entity(code: str, heading: str = "") -> str:
+    if re.match(r"^3\.2\.S\.4(?:\.|$)", code, re.I):
+        return "substance"
+    if re.match(r"^3\.2\.P\.5(?:\.|$)", code, re.I):
+        return "product"
+    if code:
+        return "unassigned"
+    if _EXPLICIT_SUBSTANCE.fullmatch(heading):
+        return "substance"
+    if _EXPLICIT_PRODUCT.fullmatch(heading):
+        return "product"
+    return "unassigned"
+
+
+def _refs(value) -> dict:
+    return deepcopy(value) if isinstance(value, dict) else {}
+
+
+def _source_hash(section: dict, documents: dict) -> str:
+    document = documents.get(section.get("document_id"), {})
+    for value in (document.get("sha256"), document.get("source_hash"), document.get("file_id"), section.get("document_id")):
+        if isinstance(value, str) and re.fullmatch(r"[0-9a-fA-F]{64}", value):
+            return value
+    return ""
+
+
+def _rows(section: dict) -> list[dict]:
+    """Use whole source lines and existing CTD origin/completeness guards."""
+    text = _text(section.get("text"))[:MAX_SECTION_CHARS]
+    if len(text) < len(_text(section.get("text"))):
+        boundary = max(text.rfind("\n"), text.rfind("\r"))
+        text = text[:boundary + 1] if boundary >= 0 else ""
+    rows, offset = [], 0
+    for number, original in enumerate(text.splitlines(keepends=True), 1):
+        line = original.rstrip("\r\n")
+        end = offset + len(line)
+        location, reference, ambiguous = _origin(section, offset, end)
+        rows.append({"text": line, "start": offset, "end": end, "line": number, "location": location,
+                     "source_ref": reference, "complete": _line_complete(section, offset, end), "ambiguous": ambiguous})
+        offset += len(original)
+    return rows
+
+
+def _header(cells: list[str]) -> dict | None:
+    roles = {key: [] for key in _HEADERS}
+    for index, raw in enumerate(cells):
+        token = _norm(_without_declarations(raw))
+        role = next((key for key, aliases in _HEADERS.items() if token in aliases), None)
+        if role is None and re.match(r"^(?:results?|test results?|결과|시험결과)\s*(?:[([]|batch\b|lot\b)", _without_declarations(raw), re.I):
+            role = "result"
+        if role:
+            roles[role].append(index)
+    if len(roles["test"]) != 1 or not (roles["criterion"] or roles["method"]):
+        return None
+    if any(len(roles[key]) > 1 for key in ("criterion", "method", "unit", "basis", "batch")):
+        return None
+    if len(roles["result"]) > 1:
+        batches = [_batch_label(cells[index]) for index in roles["result"]]
+        if not all(batches) or len({_norm(batch) for batch in batches}) != len(batches):
+            return None
+    return {"roles": roles, "cells": cells}
+
+
+def _single(values: set[str]) -> str:
+    return next(iter(values)) if len(values) == 1 else ""
+
+
+def _declarations(header: dict, cells: list[str], result_index: int | None) -> tuple[str, str]:
+    roles = header["roles"]
+    declarations = " ".join(header["cells"][roles[role][0]] for role in ("test", "criterion", "unit", "basis") if roles[role])
+    for role in ("test", "criterion", "unit", "basis"):
+        if roles[role]:
+            declarations += " " + cells[roles[role][0]]
+    if result_index is not None:
+        declarations += " " + cells[result_index]
+    bases = _bases(declarations)
+    return _single(_units(declarations)), _single(bases) if len(bases) == 1 else "ambiguous" if bases else "unspecified"
+
+
+def _test_identifier(value: str) -> bool:
+    return bool(value.strip()) and len(value) <= 160 and "\n" not in value and len(value.split()) <= 18
+
+
+def _tables(section: dict, limitations: list[str]) -> list[dict]:
+    output, header = [], None
+    code = _text(section.get("code"))
+    section_entity = _entity(code, _text(section.get("title")))
+    named_entity = section_entity
+    context_identity = None
+    fresh_heading = section_entity != "unassigned"
+    rows = _rows(section)
+    raw_lines = [row["text"] for row in rows]
+    for index, row in enumerate(rows):
+        text = row["text"]
+        explicit = _entity("", text) if not code else "unassigned"
+        if explicit != "unassigned":
+            named_entity, header, context_identity, fresh_heading = explicit, None, None, True
+            continue
+        if not code and _OTHER_HEADING.fullmatch(text):
+            named_entity, header, context_identity, fresh_heading = "unassigned", None, None, False
+            continue
+        cells = _split(text)
+        if cells and all(re.fullmatch(r":?-{2,}:?", cell.replace(" ", "")) for cell in cells):
+            continue
+        detected = _header(cells) if cells else None
+        if detected:
+            identity = _table_identity(row["source_ref"])
+            if not code and section_entity == "unassigned" and not fresh_heading and context_identity is not None and identity != context_identity:
+                named_entity = "unassigned"
+            context_identity = identity
+            fresh_heading = False
+            header = {**detected, "row": row, "separator": _separator(text), "entity": section_entity if code else named_entity}
+            continue
+        if not cells:
+            header = None
+            if text.strip() and not code:
+                named_entity = section_entity
+                context_identity = None
+                fresh_heading = section_entity != "unassigned"
+            continue
+        if not header or len(cells) != len(header["cells"]) or any(len(cell) > MAX_CELL_CHARS for cell in cells):
+            header = None
+            continue
+        if _separator(text) != header["separator"] and "space" in {_separator(text), header["separator"]}:
+            header = None
+            continue
+        before, now = _table_identity(header["row"]["source_ref"]), _table_identity(row["source_ref"])
+        if before is not None and now is not None and before != now:
+            header = None
+            continue
+        if not row["complete"] or not header["row"]["complete"] or row["ambiguous"] or header["row"]["ambiguous"]:
+            limitations.append("불완전하거나 위치가 불명확한 표 행을 관리항목에서 제외했습니다.")
+            continue
+        if header["separator"] == "space" and _layout_continuation(raw_lines, index, len(cells)):
+            limitations.append("줄바꿈된 공간 정렬 표의 행은 추정하여 합치지 않았습니다.")
+            continue
+        roles = header["roles"]
+        test = cells[roles["test"][0]]
+        if not _test_identifier(test):
+            limitations.append("긴 자유 서술형 시험명은 정형 관리항목으로 만들지 않았습니다.")
+            continue
+        criterion = cells[roles["criterion"][0]] if roles["criterion"] else ""
+        method = cells[roles["method"][0]] if roles["method"] else ""
+        for result_index in roles["result"] or [None]:
+            result = cells[result_index] if result_index is not None else ""
+            unit, basis = _declarations(header, cells, result_index)
+            batch = cells[roles["batch"][0]] if roles["batch"] else _batch_label(header["cells"][result_index]) if result_index is not None else ""
+            output.append({"test": test, "criterion": criterion, "result": result, "method": method, "batch": batch, "unit": unit, "basis": basis,
+                           "entity": header["entity"], "row": row, "header": header["row"], "result_index": result_index,
+                           "has_result_column": result_index is not None})
+            if len(output) >= MAX_CONTROLS:
+                limitations.append("개별 절의 관리항목은 100행 범위로 제한했습니다.")
+                return output
+    return output
+
+
+def _base_control(section: dict, source: dict, documents: dict, identity) -> dict:
+    return {"id": "quality_" + _id(section.get("id"), identity), "entity": source.get("entity", "unassigned"),
+            "section_id": section.get("id", ""), "section_code": section.get("code", ""), "document_id": section.get("document_id", ""),
+            "document_name": section.get("document_name", ""), "location": source.get("location", section.get("location", "")),
+            "source_ref": _refs(source.get("source_ref", section.get("source_ref", {}))), "source_hash": _source_hash(section, documents),
+            "test": "", "criterion": "", "result": "", "unit": "", "basis": "unspecified", "batch": "", "method": "",
+            "comparison": "unassessed", "evidence_status": "mentioned", "excerpt": "", "value": None, "lower": None, "upper": None}
+
+
+def _specification_labels(section: dict, documents: dict, limitations: list[str]) -> list[dict]:
+    """Short known test labels only inside the explicit S.4.1/P.5.1 leaf."""
+    code = _text(section.get("code"))
+    if not re.fullmatch(r"3\.2\.(?:S\.4\.1|P\.5\.1)", code, re.I):
+        return []
+    output = []
+    for row in _rows(section):
+        match = re.fullmatch(r"\s*([^:：\t|]{1,80})\s*[:：]\s*(.{1,240})\s*", row["text"])
+        if not match or _norm(match[1]) not in _SPEC_TEST_LABELS:
+            continue
+        criterion = match[2].strip()
+        qualitative = bool(_LABEL_QUALITATIVE.fullmatch(criterion))
+        if len(criterion.split()) > 25 or _PURE_XREF.match(criterion) or (not qualitative and _PREPARATION_VALUE.search(criterion)):
+            continue
+        if not (_LABEL_CRITERION_START.match(criterion) or qualitative):
+            continue
+        if not row["complete"] or row["ambiguous"]:
+            limitations.append("불완전하거나 위치가 불명확한 규격 라벨 행을 관리항목에서 제외했습니다.")
+            continue
+        result = _base_control(section, {**row, "entity": _entity(code)}, documents, ["specification_label", row["start"], match[1].strip()])
+        bases = _bases(criterion)
+        result.update({"test": match[1].strip(), "criterion": criterion, "unit": _single(_units(criterion)),
+                       "basis": _single(bases) if len(bases) == 1 else "ambiguous" if bases else "unspecified",
+                       "evidence_status": "criterion_only", "excerpt": row["text"],
+                       "evidence_ref": {"text_start": row["start"], "text_end": row["end"], "text_line": row["line"], "row_complete": True}})
+        output.append(result)
+        if len(output) >= MAX_CONTROLS:
+            limitations.append("규격 라벨의 관리항목은 100행 범위로 제한했습니다.")
+            break
+    return output
+
+
+def _from_metric(section: dict, metric: dict, table: dict | None, documents: dict) -> dict:
+    source = {"entity": table["entity"] if table else _entity(_text(section.get("code")), _text(section.get("title"))),
+              "location": metric.get("location", ""), "source_ref": metric.get("source_ref", {})}
+    result = _base_control(section, source, documents, metric.get("id") or [metric.get("test"), metric.get("result"), metric.get("location"), metric.get("batch")])
+    for key in ("test", "criterion", "result", "unit", "basis", "batch", "excerpt", "value", "lower", "upper", "lower_inclusive", "upper_inclusive", "reason", "evidence_ref", "header_source_ref", "comparison_note"):
+        if key in metric:
+            result[key] = deepcopy(metric[key])
+    result["method"] = table["method"] if table else ""
+    result["comparison"] = metric.get("comparison") if metric.get("comparison") in {"within", "outside", "unassessed"} else "unassessed"
+    if _PURE_XREF.match(_text(result["criterion"])):
+        result["criterion"] = ""
+        result["comparison"] = "unassessed"
+    result["evidence_status"] = "result_reported" if result["result"] != "" else "criterion_only" if result["criterion"] else "mentioned"
+    result["metric_id"] = metric.get("id", "")
+    return result
+
+
+def _from_table(section: dict, table: dict, documents: dict) -> dict:
+    source = {**table["row"], "entity": table["entity"]}
+    result = _base_control(section, source, documents, [table["row"]["start"], table["result_index"], table["test"]])
+    result.update({key: table[key] for key in ("test", "criterion", "result", "unit", "basis", "batch", "method")})
+    result["excerpt"] = table["header"]["text"] + "\n" + table["row"]["text"]
+    result["evidence_ref"] = {"text_start": table["row"]["start"], "text_end": table["row"]["end"], "text_line": table["row"]["line"], "row_complete": True, "header_complete": True}
+    result["header_source_ref"] = _refs(table["header"]["source_ref"])
+    if _PURE_XREF.match(result["criterion"]):
+        result["criterion"] = ""
+    if _PURE_XREF.match(result["method"]):
+        result["method"] = ""
+    result["evidence_status"] = "result_reported" if result["result"] != "" else "criterion_only" if result["criterion"] else "mentioned"
+    return result
+
+
+def _metric_complete(metric: dict) -> bool:
+    ref = metric.get("evidence_ref") if isinstance(metric.get("evidence_ref"), dict) else {}
+    return not (ref.get("row_complete") is False or ref.get("header_complete") is False or metric.get("reason") in {
+        "truncated_source_row", "truncated_table_header", "possible_wrapped_layout_cell", "ambiguous_row_source_location"})
+
+
+def _matches(metric: dict, table: dict) -> bool:
+    ref = metric.get("evidence_ref") if isinstance(metric.get("evidence_ref"), dict) else {}
+    if type(ref.get("text_start")) is int:
+        if ref["text_start"] != table["row"]["start"]:
+            return False
+        if ref.get("result_column") and table["result_index"] is not None and ref["result_column"] != table["result_index"] + 1:
+            return False
+    return all(_text(metric.get(key)) == table[key] for key in ("test", "criterion", "result")) and not (metric.get("batch") and table["batch"] and metric["batch"] != table["batch"])
+
+
+def _candidate(section: dict, row: dict, value: str, entity: str = "") -> dict:
+    return {"value": value, "document_id": section.get("document_id", ""), "document_name": section.get("document_name", ""),
+            "location": row["location"], "excerpt": row["text"], "source_ref": _refs(row["source_ref"]), "section_code": section.get("code", ""),
+            "entity_scope": entity or ("drug_substance" if _text(section.get("code")).startswith("3.2.S") else "drug_product" if _text(section.get("code")).startswith("3.2.P") else "unspecified")}
+
+
+def _passport_context(field: str, section: dict) -> bool:
+    """A study route/dose/form/site is not a product identity declaration."""
+    if section.get("kind") == "toc" or section.get("evidence_status") in {"heading_only", "cross_reference_only", "toc_only"}:
+        return False
+    code = _text(section.get("code")).upper()
+    text = _text(section.get("text"))[:MAX_SECTION_CHARS]
+    title = _text(section.get("title"))
+    if re.match(r"^(?:2\.[4-7]|[45])(?:\.|$)", code):
+        return False
+    if _STUDY_TITLE.search(title) or _STUDY_BLOCK.search(text) or re.search(r"^\s*Study\s*ID[A-Z0-9_-]+", text, re.I | re.M):
+        return False
+    if re.match(r"^(?:3\.2|2\.3)\.S(?:\.|$)", code):
+        return field == "manufacturer" and bool(re.match(r"^(?:3\.2|2\.3)\.S\.2(?:\.1)?$", code))
+    if re.match(r"^(?:3\.2|2\.3)\.P(?:\.|$)", code):
+        if re.match(r"^(?:3\.2|2\.3)\.P\.1(?:\.|$)", code):
+            return True
+        if field == "manufacturer" and re.match(r"^(?:3\.2|2\.3)\.P\.3(?:\.1)?$", code):
+            return True
+        return code in {"3.2.P", "2.3.P"} and bool(_PRODUCT_NAME_LINE.search(text) or _PRODUCT_INTRO.search(title))
+    # An unclassified/admin/quality introduction needs an actual product
+    # declaration; a generic Route/Strength label alone has no product scope.
+    if not code or code in {"1", "2.3", "3"} or code.startswith("1."):
+        return bool(_PRODUCT_NAME_LINE.search(text) or _PRODUCT_INTRO.search(title))
+    return False
+
+
+def _candidate_sources(candidate: dict, sections: list[dict]) -> list[dict]:
+    """Recover the source section for legacy candidates without section IDs."""
+    document_id = candidate.get("document_id")
+    if not document_id:
+        return []
+    matches = []
+    for section in sections:
+        if section.get("document_id") != document_id:
+            continue
+        score = 0
+        if candidate.get("section_id") and candidate["section_id"] == section.get("id"):
+            score += 1000
+        excerpt = _text(candidate.get("excerpt"))
+        if excerpt and excerpt in _text(section.get("text")):
+            score += 100
+        sources = [section] + [source for source in section.get("source_units", []) if isinstance(source, dict)]
+        if candidate.get("location") and any(source.get("location") == candidate["location"] for source in sources):
+            score += 10
+        if candidate.get("source_ref") and any(source.get("source_ref") == candidate["source_ref"] for source in sources):
+            score += 10
+        if candidate.get("section_code") and candidate["section_code"] == section.get("code"):
+            score += 5
+        if score:
+            matches.append((score, section))
+    highest = max((score for score, _ in matches), default=0)
+    return [section for score, section in matches if score == highest]
+
+
+def _identity_allowed(field: str, candidate: dict, sections: list[dict], source_section: dict | None = None) -> bool:
+    if field not in _PASSPORT_SENSITIVE:
+        return True
+    contexts = [source_section] if source_section is not None else _candidate_sources(candidate, sections)
+    if not contexts:
+        contexts = [{"code": candidate.get("section_code", ""), "title": candidate.get("section_title", ""),
+                     "text": _text(candidate.get("excerpt")) + "\n" + _text(candidate.get("location"))}]
+    return all(_passport_context(field, context) for context in contexts)
+
+
+def _identities(report: dict, sections: list[dict]) -> dict:
+    result = {field: [] for field in IDENTITY_FIELDS}
+    seen = set()
+    def add(field, candidate, source_section=None):
+        value = _text(candidate.get("value"))
+        token = (field, value, candidate.get("document_id"), candidate.get("location"))
+        if value and len(value) <= 240 and token not in seen and len(result[field]) < MAX_IDENTITIES and _identity_allowed(field, candidate, sections, source_section):
+            seen.add(token)
+            result[field].append(deepcopy(candidate))
+    existing = report.get("identity", {}) if isinstance(report.get("identity"), dict) else {}
+    for field in IDENTITY_FIELDS:
+        for candidate in existing.get(field, [])[:MAX_IDENTITIES] if isinstance(existing.get(field), list) else []:
+            if isinstance(candidate, dict):
+                add(field, candidate)
+    for section in sections:
+        if section.get("kind") == "toc" or section.get("evidence_status") in {"heading_only", "cross_reference_only", "toc_only"}:
+            continue
+        for row in _rows(section):
+            if not row["complete"] or row["ambiguous"]:
+                continue
+            for field, pattern in _LABEL.items():
+                match = pattern.fullmatch(row["text"])
+                cells = _split(row["text"])
+                value = match[1].strip() if match else cells[1] if cells and len(cells) == 2 and _LABEL_EXACT[field].fullmatch(cells[0].strip()) else ""
+                if value and (field != "strength" or ("%" not in value and _MASS.search(value))):
+                    add(field, _candidate(section, row, value), section)
+            if not _HYPOTHETICAL.search(row["text"]):
+                match = _TABLET.fullmatch(row["text"])
+                if match and not re.match(r"(?:the|these|those|each|all|oral|film.coated)\s+tablets?\b", match["product"], re.I) and not re.search(r"\band\b|\bplus\b|\bper\b|/", match["ingredient"], re.I):
+                    for field in ("product", "ingredient", "strength"):
+                        add(field, _candidate(section, row, match[field].strip().rstrip("."), "drug_product"), section)
+                    add("dosage_form", _candidate(section, row, re.search(r"tablets?$", match["product"], re.I).group(), "drug_product"), section)
+    return result
+
+
+def extract_quality_insights(report: dict, metrics: list[dict]) -> dict:
+    """Return bounded visual data while retaining separate source candidates."""
+    if not isinstance(report, dict) or not isinstance(metrics, list):
+        raise ValueError("Use a CTD review report and metric records")
+    raw_sections = report.get("sections", [])
+    if not isinstance(raw_sections, list):
+        raise ValueError("CTD sections must be a list")
+    sections = [section for section in raw_sections[:MAX_SECTIONS] if isinstance(section, dict)]
+    documents = {document.get("id", document.get("file_id")): document for document in report.get("documents", []) if isinstance(document, dict)}
+    limitations = []
+    if report.get("limited"):
+        limitations.append("원문 추출 범위가 일부이므로 관리항목과 식별 정보의 전체성을 확정하지 않았습니다.")
+    if len(raw_sections) > MAX_SECTIONS:
+        limitations.append("절 수 제한으로 일부 구간을 처리하지 않았습니다.")
+    if len(metrics) > MAX_CONTROLS:
+        limitations.append("입력 수치 결과는 100행 범위로 제한했습니다.")
+    output = {"identity": _identities(report, sections), "composition": deepcopy(report.get("composition", [])[:MAX_COMPOSITION]) if isinstance(report.get("composition"), list) else [],
+              "controls": [], "limitations": limitations}
+    if isinstance(report.get("composition"), list) and len(report["composition"]) > MAX_COMPOSITION:
+        limitations.append("조성표는 500행 범위로 제한했습니다.")
+    if any(len(values) >= MAX_IDENTITIES for values in output["identity"].values()):
+        limitations.append("식별 정보 후보가 필드별 표시 상한에 이르렀으므로 추가 표기는 원문에서 확인하세요.")
+    for section in sections:
+        if section.get("kind") == "toc" or section.get("evidence_status") in {"heading_only", "cross_reference_only", "toc_only"}:
+            continue
+        if len(_text(section.get("text"))) > MAX_SECTION_CHARS:
+            limitations.append("긴 본문 구간의 관리항목을 표시 크기 범위로 제한했습니다.")
+        tables = _tables(section, limitations)
+        candidates = [(index, metric) for index, metric in enumerate(metrics[:MAX_CONTROLS]) if isinstance(metric, dict) and metric.get("section_id") == section.get("id")
+                      and (not metric.get("document_id") or metric.get("document_id") == section.get("document_id"))]
+        used = set()
+        ordered = [(control["evidence_ref"]["text_start"], control) for control in _specification_labels(section, documents, limitations)]
+        for table in tables:
+            matches = [(index, metric) for index, metric in candidates if index not in used and _matches(metric, table)]
+            if matches:
+                for index, metric in matches:
+                    used.add(index)
+                    if _metric_complete(metric):
+                        ordered.append((table["row"]["start"], _from_metric(section, metric, table, documents)))
+                    else:
+                        limitations.append("불완전한 결과 표 행은 관리항목의 실측값으로 사용하지 않았습니다.")
+            else:
+                ordered.append((table["row"]["start"], _from_table(section, table, documents)))
+        for index, metric in candidates:
+            if index in used:
+                continue
+            if not _metric_complete(metric) or not _test_identifier(_text(metric.get("test"))):
+                limitations.append("불완전하거나 자유 서술형인 결과 행은 관리항목으로 만들지 않았습니다.")
+                continue
+            start = metric.get("evidence_ref", {}).get("text_start") if isinstance(metric.get("evidence_ref"), dict) else None
+            ordered.append((start if type(start) is int else MAX_SECTION_CHARS + index, _from_metric(section, metric, None, documents)))
+        for _, control in sorted(ordered, key=lambda item: item[0]):
+            if len(output["controls"]) >= MAX_CONTROLS:
+                limitations.append("관리항목은 최대 100행까지 표시하며 추가 행은 원문에서 확인해야 합니다.")
+                break
+            output["controls"].append(control)
+        if len(output["controls"]) >= MAX_CONTROLS:
+            break
+    if not output["controls"]:
+        limitations.append("현재 읽은 범위에서 명시적인 관리항목 표 행을 식별하지 못했습니다. 규제상 자료 부재를 확정한 결과가 아닙니다.")
+    output["limitations"] = list(dict.fromkeys(limitations))
+    return output

@@ -1,0 +1,255 @@
+"""Visual desk for actual uploaded product, quality and nonclinical content."""
+from __future__ import annotations
+
+from html import escape
+import json
+import math
+from pathlib import PurePosixPath
+import re
+
+import pandas as pd
+import streamlit as st
+
+from ctd_visuals import identity_cards, metric_range
+from document_intelligence import build_document_intelligence
+
+
+STYLE = """<style>
+.vcc-intro{margin:12px 0 14px;color:#53727c;font-size:.87rem;line-height:1.8}
+.vcc-domain-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:13px 0 18px}
+.vcc-domain{padding:18px 19px;border:1px solid #d4e5e5;border-radius:14px;background:linear-gradient(135deg,#fff,#eff7f4);color:#50717a;min-width:0;font-size:.76rem}
+.vcc-domain b{display:block;font-size:1.9rem;font-weight:650;color:#205f5b;line-height:1.35;margin-bottom:5px}
+.vcc-domain small{display:block;color:#7b8f95;font-size:.68rem;margin-top:7px;line-height:1.6}
+.vcc-data-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:9px;margin:12px 0 17px}
+.vcc-datum{border:1px solid #dce7e8;background:white;border-radius:11px;padding:14px 16px;min-width:0}.vcc-datum small{display:block;color:#6c858c;font-size:.73rem;margin-bottom:7px}.vcc-datum strong{display:block;color:#2a5561;font-size:.96rem;line-height:1.7;overflow-wrap:anywhere}
+.vcc-record{border:1px solid #d4e4e5;border-radius:16px;padding:21px 23px;background:linear-gradient(130deg,#fff,#f3f8f8);margin:12px 0}
+.vcc-record h3{font-size:1.13rem!important;color:#255463;line-height:1.6;margin:5px 0 12px!important;padding:0!important}.vcc-record p{font-size:.87rem;color:#4e6c75;line-height:1.85;white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0}
+.vcc-status{display:inline-block;padding:4px 9px;border-radius:20px;background:#e7f3ec;color:#3c7565;font-size:.7rem}.vcc-status.attention{background:#fff1dc;color:#916427}.vcc-status.pending{background:#edf1f4;color:#627d89}
+.vcc-steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:16px 0}.vcc-step{position:relative;padding:16px;border:1px solid #d7e5e6;border-radius:12px;background:#fff;min-width:0}.vcc-step small{display:block;color:#5d8c84;font-size:.72rem;margin-bottom:10px}.vcc-step p{font-size:.84rem;line-height:1.8;color:#355c67;overflow-wrap:anywhere;white-space:pre-wrap;margin:0}.vcc-step:not(:last-child)::after{content:'→';position:absolute;right:-10px;top:18px;color:#84aaa3;background:#f5f8f9;z-index:1}
+.vcc-composition{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}.vcc-component{padding:12px 15px;border:1px solid #d4e5e0;border-radius:11px;background:#f0f7f3;flex:1;min-width:160px}.vcc-component b{display:block;font-size:.88rem;color:#2d665c}.vcc-component span{font-size:.78rem;color:#52766e;display:block;margin-top:6px;overflow-wrap:anywhere}
+.vcc-plot{padding:20px;border:1px solid #d7e5e7;border-radius:14px;background:#fbfdfc;margin:14px 0}.vcc-plot p{font-size:.73rem;color:#6a818b;margin:7px 0 0;line-height:1.7}
+.vcc-dose-axis{position:relative;height:130px;margin:24px 45px 0}.vcc-dose-track{position:absolute;top:48px;left:0;right:0;height:8px;border-radius:8px;background:#d5e3e6}.vcc-dose-dot{position:absolute;top:46px;width:12px;height:12px;border-radius:50%;background:#548f9f;transform:translateX(-50%)}.vcc-dose-label{position:absolute;width:110px;transform:translateX(-50%);text-align:center;font-size:.72rem;color:#426876;line-height:1.4}.vcc-noael-marker{position:absolute;top:18px;transform:translateX(-50%);width:0;height:0;border-left:7px solid transparent;border-right:7px solid transparent;border-top:12px solid #b87c40}.vcc-noael-label{position:absolute;top:-4px;width:90px;text-align:center;transform:translateX(-50%);font-size:.67rem;color:#8d672f}
+@keyframes vcc-domain-reveal{from{opacity:0;transform:translateY(7px)}to{opacity:1;transform:translateY(0)}}
+@media(prefers-reduced-motion:no-preference){.vcc-domain,.vcc-record,.vcc-step,.vcc-datum{animation:vcc-domain-reveal .32s ease-out both}}
+@media(max-width:750px){.vcc-domain-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.vcc-steps{grid-template-columns:repeat(2,minmax(0,1fr))}.vcc-step::after{display:none}}
+</style>"""
+
+
+def _t(lang, ko, en):
+    return ko if lang == "ko" else en
+
+
+def _value(value, lang, maximum=220):
+    if value is None or value == "" or value == []:
+        return _t(lang, "문서에서 미식별", "Not identified in source")
+    if isinstance(value, list):
+        value = " · ".join(map(str, value))
+    value = str(value)
+    return value if len(value) <= maximum else _t(lang, "상세 기술된 정보 · 근거에서 확인", "Detailed information · inspect evidence")
+
+
+def _facts(fields, lang):
+    return '<div class="vcc-data-grid">' + ''.join(
+        f'<div class="vcc-datum"><small>{escape(label)}</small><strong>{escape(_value(value, lang))}</strong></div>'
+        for label, value in fields) + '</div>'
+
+
+def _evidence(record, lang, label=None):
+    with st.expander(label or _t(lang, "근거 원문·출처 상세", "Source evidence and provenance"), expanded=False):
+        st.text(f"{record.get('document_name', '')} · {record.get('section_code', '')} · {record.get('location', '')}")
+        if record.get("excerpt"):
+            st.code(record["excerpt"], language=None, wrap_lines=True)
+        if record.get("source_ref"):
+            st.code(json.dumps(record["source_ref"], ensure_ascii=False), language=None, wrap_lines=True)
+        for fact in record.get("facts", []):
+            st.text(f"{fact.get('label', '')}: {fact.get('value', '')} · {fact.get('location', '')}")
+            if fact.get("source_ref"):
+                st.code(json.dumps(fact["source_ref"], ensure_ascii=False), language=None, wrap_lines=True)
+        for field, sources in record.get("field_sources", {}).items():
+            for source in sources:
+                st.text(f"{field} · {source.get('location', '')}")
+                st.code(json.dumps(source.get("source_ref", {}), ensure_ascii=False), language=None, wrap_lines=True)
+
+
+def _control_panel(controls, entity, lang, prefix):
+    title = _t(lang, "원료의약품 관리", "Drug substance controls") if entity == "substance" else _t(lang, "완제품 관리", "Drug product controls")
+    st.markdown("#### " + title)
+    rows = [row for row in controls if row.get("entity") == entity]
+    if not rows:
+        st.info(_t(lang, "관리항목을 아직 식별하지 못했습니다. 해당 규격·시험법 자료와 가져온 범위를 확인하세요.", "No control item identified yet. Check specifications, methods and the imported scope."))
+        return
+    index = st.selectbox(_t(lang, "원료 관리항목", "Substance control item") if entity == "substance" else _t(lang, "완제품 관리항목", "Product control item"),
+                         list(range(len(rows))), format_func=lambda i: f"{i+1:02d} · {rows[i].get('test', '')} · {rows[i].get('batch', '')}", key=f"{prefix}_{entity}")
+    row = rows[index]
+    statuses = {"within": (_t(lang, "기준 범위 안 · 수치 대조", "Within range · numeric comparison"), ""),
+                "outside": (_t(lang, "기준 범위 밖 · 우선 확인", "Outside range · review first"), "attention"),
+                "unassessed": (_t(lang, "비교 조건 확인", "Check comparison conditions"), "pending")}
+    status, tone = statuses.get(row.get("comparison"), statuses["unassessed"])
+    if row.get("evidence_status") == "criterion_only":
+        status, tone = _t(lang, "관리 기준 식별 · 결과 미식별", "Criterion identified · result not identified"), "pending"
+    st.html(f'<article class="vcc-record"><span class="vcc-status {tone}">{escape(status)}</span><h3>{escape(str(row.get("test", "")))}</h3>'
+            + _facts([(_t(lang, "관리 기준", "Criterion"), row.get("criterion")), (_t(lang, "문서 기재 결과", "Reported result"), row.get("result")),
+                      (_t(lang, "시험법", "Method"), row.get("method")), (_t(lang, "배치", "Batch"), row.get("batch"))], lang) + '</article>')
+    graph = metric_range(row, lang)
+    if graph:
+        st.html(graph)
+    _evidence(row, lang, _t(lang, "관리항목 근거·출처", "Control-item evidence"))
+    with st.expander(_t(lang, f"관리항목 전체 {len(rows)}건", f"All control items · {len(rows)}")):
+        st.dataframe(pd.DataFrame([{_t(lang, "시험", "Test"): item.get("test", ""), _t(lang, "기준", "Criterion"): item.get("criterion", ""),
+                                    _t(lang, "결과", "Result"): item.get("result", ""), _t(lang, "방법", "Method"): item.get("method", ""),
+                                    "CTD": item.get("section_code", "")} for item in rows]), hide_index=True, width="stretch")
+
+
+def _quality(data, lang, prefix):
+    composition = data.get("composition", [])
+    if composition:
+        st.html('<div class="vcc-composition">' + ''.join(
+            f'<div class="vcc-component"><b>{escape(str(row.get("component", "")))}</b><span>{escape(str(row.get("amount", "")))}</span><span>{escape(str(row.get("function", "")))}</span></div>'
+            for row in composition[:8]) + '</div>')
+    controls = data.get("controls", [])
+    for column, entity in zip(st.columns(2, gap="medium"), ("substance", "product")):
+        with column:
+            _control_panel(controls, entity, lang, prefix)
+    unassigned = [row for row in controls if row.get("entity") not in {"substance", "product"}]
+    if unassigned:
+        with st.expander(_t(lang, f"원료·완제품 적용 범위 확인 {len(unassigned)}건", f"Substance/product scope unassigned · {len(unassigned)}")):
+            st.dataframe(pd.DataFrame([{_t(lang, "시험", "Test"): row.get("test", ""), _t(lang, "기준", "Criterion"): row.get("criterion", ""),
+                                        _t(lang, "결과", "Result"): row.get("result", ""), _t(lang, "출처", "Source"): row.get("document_name", "")} for row in unassigned]),
+                         hide_index=True, width="stretch")
+    st.caption(_t(lang, "명시된 관리 기준과 문서 기재 결과입니다. 약전·승인 규격의 적용성 및 출하 판정은 검토자가 확인합니다.",
+                  "These are stated controls and reported values. Review compendial/approved specification applicability and release decisions separately."))
+
+
+_DOSE = re.compile(r"^\s*([0-9]+(?:\.[0-9]+)?)\s*(mg/kg(?:/(?:day|d))?|µg/kg(?:/(?:day|d))?|μg/kg(?:/(?:day|d))?|ug/kg(?:/(?:day|d))?|mg/mL|mg/L)\s*$", re.I)
+_DOSE_GROUP = re.compile(r"^\s*([0-9]+(?:\.[0-9]+)?(?:\s*,\s*[0-9]+(?:\.[0-9]+)?)+)\s*(mg/kg(?:/(?:day|d))?|µg/kg(?:/(?:day|d))?|μg/kg(?:/(?:day|d))?|ug/kg(?:/(?:day|d))?|mg/mL|mg/L)\s*$", re.I)
+
+
+def dose_graph(study, lang):
+    """Show only explicitly matching numeric dose units, without conversion."""
+    raw_values = []
+    if len(study.get("doses", [])) > 12 or any(len(str(raw)) > 180 for raw in study.get("doses", [])):
+        return ""
+    for raw in study.get("doses", []):
+        group = _DOSE_GROUP.fullmatch(str(raw))
+        raw_values.extend([f"{number.strip()} {group[2]}" for number in group[1].split(",")] if group else [str(raw)])
+    parsed = [_DOSE.fullmatch(value) for value in raw_values]
+    if not parsed or any(match is None for match in parsed):
+        return ""
+    units = {match[2].casefold() for match in parsed}
+    if len(units) != 1:
+        return ""
+    values = [(float(match[1]), raw) for raw, match in zip(raw_values, parsed)]
+    if len(values) > 12 or any(not math.isfinite(value) for value, _ in values) or max(value for value, _ in values) <= 0:
+        return ""
+    maximum = max(value for value, _ in values)
+    points = []
+    for index, (value, label) in enumerate(values):
+        position = 100 * value / maximum
+        top = 74 if index % 2 == 0 else 103
+        points.append(f'<span class="vcc-dose-dot" style="left:{position:.3f}%"></span><span class="vcc-dose-label" style="left:{position:.3f}%;top:{top}px">{escape(label)}</span>')
+    noael = _DOSE.fullmatch(str(study.get("noael", "")))
+    marker = ""
+    if noael and noael[2].casefold() in units and study.get("status") == "reported" and 0 <= float(noael[1]) <= maximum:
+        position = 100 * float(noael[1]) / maximum
+        marker = f'<span class="vcc-noael-marker" data-noael-marker="true" style="left:{position:.3f}%"></span><span class="vcc-noael-label" style="left:{position:.3f}%">NOAEL</span>'
+    title = _t(lang, "문서 기재 시험용량", "Study doses stated in source")
+    note = _t(lang, "같은 단위의 용량만 표시합니다. NOAEL은 보고된 값이 같은 단위일 때만 표시하며, 인체 안전용량으로 환산하지 않습니다.",
+              "Only matching dose units are plotted. A reported NOAEL marker requires the same unit. No human-dose conversion is performed.")
+    return f'<figure class="vcc-plot"><strong>{title}</strong><div class="vcc-dose-axis" role="group" aria-label="{title}"><div class="vcc-dose-track"></div>{"".join(points)}{marker}</div><p>{note}</p></figure>'
+
+
+def _nonclinical(data, lang, prefix):
+    studies = data.get("studies", [])
+    if not studies:
+        st.info(_t(lang, "구조화할 전임상 독성시험을 아직 식별하지 못했습니다. 비임상 요약·독성시험 보고서와 가져온 범위를 확인하세요.",
+                   "No structured nonclinical toxicology study identified yet. Check nonclinical summaries, toxicology reports and the imported scope."))
+        return
+    index = st.selectbox(_t(lang, "전임상 독성시험", "Nonclinical toxicology study"), list(range(len(studies))),
+                         format_func=lambda i: f"{i+1:02d} · {studies[i].get('study_id') or studies[i].get('study_type') or 'Study'} · {studies[i].get('species', '')}", key=f"{prefix}_study")
+    study = studies[index]
+    states = {"reported": _t(lang, "문서상 시험 정보 기재", "Study information reported"), "planned": _t(lang, "계획 자료", "Planned study"),
+              "not_provided": _t(lang, "미수행·미제공 언급", "Not performed/provided mentioned"), "partial": _t(lang, "일부 정보 · 추가 확인", "Partial information · review")}
+    status = states.get(study.get("status"), _t(lang, "보고 상태 확인", "Check reporting status"))
+    noael_label = _t(lang, "NOAEL · 계획자료 기재값", "NOAEL · planned-source value") if study.get("status") == "planned" else _t(lang, "NOAEL · 문서 기재값", "NOAEL · stated value")
+    fields = [(_t(lang, "시험 유형", "Study type"), study.get("study_type")), (_t(lang, "시험종", "Species"), study.get("species")),
+              (_t(lang, "투여경로", "Route"), study.get("route")), (_t(lang, "시험 기간", "Duration"), study.get("duration")),
+              (noael_label, study.get("noael")), (_t(lang, "LOAEL · 문서 기재값", "LOAEL · stated value"), study.get("loael"))]
+    st.html(f'<article class="vcc-record"><span class="vcc-status pending">{escape(status)}</span><h3>{escape(str(study.get("study_id") or study.get("study_type") or "Study"))}</h3>' + _facts(fields, lang) + '</article>')
+    graph = dose_graph(study, lang)
+    if graph:
+        st.html(graph)
+    else:
+        st.html(_facts([(_t(lang, "시험용량 · 원문 단위 유지", "Study doses · source units"), study.get("doses"))], lang))
+    findings = study.get("findings", [])
+    fields = [(_t(lang, f"주요 독성 소견 {i}", f"Toxicology finding {i}"), finding) for i, finding in enumerate(findings[:3], 1)]
+    fields.append((_t(lang, "문서의 결과·결론", "Reported outcome"), study.get("outcome")))
+    st.html(_facts(fields, lang))
+    st.text(_t(lang, "출처 문서: ", "Source document: ") + str(study.get("document_name", "")))
+    st.caption(_t(lang, "시험별 자료를 분리해 표시합니다. 전임상 결과의 임상 적용성과 제품 연결은 별도 확인이 필요합니다.",
+                  "Study records remain separate. Clinical relevance and attribution to a product need separate review."))
+    _evidence(study, lang, _t(lang, "독성시험 근거·출처", "Toxicology-study evidence"))
+
+
+def _resolution(data, lang, prefix):
+    issues = data.get("issues", [])
+    if not issues:
+        st.info(_t(lang, "명시된 이슈·원인·대응·보완 근거를 아직 연결하지 못했습니다. 검토 의견서·보완 답변·개발 보고서를 함께 가져오세요.",
+                   "No explicit issue/cause/action/evidence chain identified yet. Import review comments, responses and development reports together."))
+        return
+    index = st.selectbox(_t(lang, "이슈 해결 전략", "Issue-resolution strategy"), list(range(len(issues))),
+                         format_func=lambda i: f"{i+1:02d} · {str(issues[i].get('issue', ''))[:90]}", key=f"{prefix}_issue")
+    issue = issues[index]
+    states = {"proposed": _t(lang, "제안된 대응", "Proposed action"), "in_progress": _t(lang, "진행 중 기재", "Reported in progress"),
+              "evidence_reported": _t(lang, "결과·근거 기재 · 검토 전", "Outcome/evidence stated · unconfirmed"), "unverified": _t(lang, "보완 근거 확인 필요", "Supporting evidence unverified"),
+              "not_provided": _t(lang, "대응 근거 미식별", "Action evidence not identified")}
+    st.html(f'<article class="vcc-record"><span class="vcc-status pending">{escape(states.get(issue.get("status"), states["unverified"]))}</span><h3>{escape(_value(issue.get("issue"), lang))}</h3></article>')
+    cause_label = _t(lang, "원인 가설", "Suspected cause") if issue.get("cause_status") == "suspected" else _t(lang, "문서상 원인", "Stated cause")
+    steps = [(cause_label, issue.get("cause")), (_t(lang, "대응 전략", "Action"), issue.get("action")),
+             (_t(lang, "보완 근거", "Supporting evidence"), issue.get("evidence")), (_t(lang, "기재된 결과", "Reported outcome"), issue.get("outcome"))]
+    st.html('<div class="vcc-steps">' + ''.join(f'<article class="vcc-step"><small>{i:02d} · {escape(label)}</small><p>{escape(_value(value, lang))}</p></article>' for i, (label, value) in enumerate(steps, 1)) + '</div>')
+    if issue.get("evidence_type") == "reference_only":
+        st.info(_t(lang, "보완자료는 참조 정보로 기재되어 있습니다. 참조의 존재만으로 결과가 검증된 상태로 표시하지 않습니다.",
+                   "Supporting material is referenced only. The reference does not verify its results."))
+    links = issue.get("links", [])
+    filename_stems = {PurePosixPath(str(link.get("target", ""))).stem.casefold() for link in links
+                      if PurePosixPath(str(link.get("target", ""))).suffix.casefold() in {".pdf", ".docx", ".xlsx", ".txt"}}
+    for link in links:
+        if str(link.get("target", "")).casefold() in filename_stems:
+            continue
+        note = _t(lang, "동일 파일명 업로드 있음 · 내용 검토 전", "Matching uploaded filename · content unreviewed") if link.get("matching_upload_ids") else _t(lang, "참조 대상 · 업로드 연결 미확인", "Referenced target · upload link unconfirmed")
+        st.text(f"{link.get('target', '')} · {note}")
+    st.caption(_t(lang, "문서에 명시된 연결을 보여줍니다. 원인 확정·조치 효과·이슈 종결은 근거를 검토한 뒤 판단합니다.",
+                  "These links reflect source statements. Confirm causality, action effectiveness and closure after reviewing evidence."))
+    _evidence(issue, lang, _t(lang, "이슈·대응 근거 원문·출처", "Issue and response evidence"))
+
+
+def render(report, metrics, lang="ko", *, prefix="document_intelligence", intelligence=None, show_identity=False):
+    intelligence = intelligence or build_document_intelligence(report, metrics)
+    st.html(STYLE)
+    if show_identity:
+        st.html(identity_cards(intelligence["quality"].get("identity", {}), lang))
+    counts = intelligence["counts"]
+    cards = [(counts["substance_controls"], _t(lang, "원료 관리항목", "Substance controls"), _t(lang, "규격·시험법·기재 결과", "Specifications, methods and reported values")),
+             (counts["product_controls"], _t(lang, "완제품 관리항목", "Product controls"), _t(lang, "완제 기준과 배치 결과", "Product criteria and batch results")),
+             (counts["studies"], _t(lang, "전임상 독성시험", "Nonclinical studies"), _t(lang, "계획·보고 상태 별도 표시", "Planned/reported status kept separate")),
+             (counts["issues"], _t(lang, "이슈·해결 전략", "Issues and resolution strategies"), _t(lang, "원인·대응·보완 근거", "Cause, action and supporting evidence"))]
+    st.html('<div class="vcc-domain-grid">' + ''.join(f'<article class="vcc-domain"><b>{value}</b>{label}<small>{note}</small></article>' for value, label, note in cards) + '</div>')
+    choice = st.radio(_t(lang, "핵심 정보", "Key information"), ["quality", "nonclinical", "resolution"],
+                                  format_func=lambda key: {"quality": _t(lang, "원료·완제품 관리", "Substance / product controls"),
+                                                           "nonclinical": _t(lang, "전임상 독성", "Nonclinical toxicology"),
+                                                           "resolution": _t(lang, "이슈 해결·보완 근거", "Resolution / supporting evidence")}[key],
+                                  key=f"{prefix}_domain", horizontal=True)
+    if choice == "nonclinical":
+        _nonclinical(intelligence["nonclinical"], lang, prefix)
+    elif choice == "resolution":
+        _resolution(intelligence["resolution"], lang, prefix)
+    else:
+        _quality(intelligence["quality"], lang, prefix)
+    if intelligence.get("limited"):
+        st.caption(_t(lang, "일부 추출·식별 범위가 제한되어 있습니다. 미식별 정보는 원본과 나머지 자료에서 확인하세요.",
+                      "Extraction or identification is limited for some content. Check originals and remaining materials for unidentified information."))
+    if intelligence.get("limitations") or intelligence.get("notes"):
+        with st.expander(_t(lang, "추출 검토 메모", "Extraction review notes"), expanded=False):
+            for note in intelligence.get("limitations", []) + intelligence.get("notes", []):
+                st.text(note)
+    return intelligence

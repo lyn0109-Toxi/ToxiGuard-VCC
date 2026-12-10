@@ -115,6 +115,19 @@ results from narrative numbers. Original paragraphs, table excerpts and source
 details remain in closed evidence panels; the original extracted data is kept
 for inspection and structured export.
 
+The **Product and key information** view extracts source-labelled product and
+ingredient information, separates drug-substance controls from drug-product
+controls, and retains criterion-only rows without inventing results. Nonclinical
+records keep study ID, species, route, duration, dose units, reported NOAEL/LOAEL,
+findings and outcome together, with planned/unperformed/partial states separate.
+Issue-resolution cards link explicitly stated issues, suspected or stated
+causes, actions, evidence references and reported outcomes. An uploaded filename
+match remains unverified and does not close an issue. Values, field-level
+provenance and original evidence stay inspectable in closed source panels.
+The same structured view is available in general document analysis. No human
+safe dose, PDE/MRSD, clinical safety conclusion or resolution probability is
+derived from these records.
+
 - Client CTD intake and product context
 - DMF / CTD source excerpts, confirmed values, and editable document application logic
 - CTD 3.2.S / 3.2.P evidence map
