@@ -10,7 +10,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from analytical_intake import build_plan
 from analytical_workspace import new_workspace, select_tests
-from fda_reference_catalog import Localized, STARTER_CATALOG
+from fda_reference_catalog import Localized, STARTER_CATALOG, related_compendial_references, search_references
 import method_reference_defaults as defaults
 
 CATALOG = {record.key: record for record in STARTER_CATALOG}
@@ -21,6 +21,51 @@ def api(market="KR", name="Telmisartan"):
 
 
 class MethodReferenceDefaultChecks(unittest.TestCase):
+    def test_tylenol_brand_discovers_separate_api_and_tablet_sources_without_seeding(self):
+        for query in ("타이레놀", "Tylenol"):
+            with self.subTest(query=query):
+                profile = defaults.resolve_catalog(query)
+                self.assertFalse(profile["seed_allowed"])
+                self.assertEqual(profile["tests"], {})
+                references = {row["id"]: row for row in profile["references"]}
+                self.assertIn("kr-tylenol-500-202106092", references)
+                self.assertIn("us-acetaminophen-api-usp", references)
+                self.assertIn("us-acetaminophen-tablets-usp", references)
+                self.assertEqual(references["kr-tylenol-500-202106092"]["tests"], {})
+                self.assertEqual(references["us-tylenol-extra-strength-50580-937"]["tests"], {})
+                self.assertEqual(references["us-acetaminophen-api-usp"]["tests"]["assay"]["basis"], "dried_basis")
+                self.assertEqual(references["us-acetaminophen-tablets-usp"]["tests"]["assay"]["basis"], "label_claim")
+                self.assertEqual(defaults.seed_defaults(new_workspace(), "assay", profile)["tests"]["assay"]["specification"], "")
+
+    def test_tylenol_exact_spelling_and_modified_forms_do_not_cross_link(self):
+        for query in ("타이레놀정 500mg", "타이레놀정500밀리그람", "타이레놀정 500밀리그램"):
+            matches = search_references(query)
+            self.assertEqual([row.key for row in matches], ["kr-tylenol-500-202106092"])
+            self.assertEqual([row.key for row in related_compendial_references(matches, STARTER_CATALOG)], ["us-acetaminophen-tablets-usp"])
+        base = CATALOG["kr-tylenol-500-202106092"]
+        for form in ("Extended-release tablet", "Oral suspension", "Powder", "Chewable tablet"):
+            modified = replace(base, key="fixture-other-form", name=Localized("별도 제형", "Distinct formulation"), dosage_form=Localized("별도 제형", form))
+            self.assertEqual(related_compendial_references((modified,), STARTER_CATALOG), ())
+        combination = replace(base, key="fixture-combination", ingredients=(*base.ingredients, Localized("합성 비교성분", "Synthetic second active")))
+        self.assertEqual(related_compendial_references((combination,), STARTER_CATALOG), ())
+        for query in ("Tylenol ER", "어린이 타이레놀", "타이레놀 8시간 이알 서방정"):
+            self.assertEqual(search_references(query), ())
+
+    def test_selected_acetaminophen_tablet_monograph_is_not_a_brand_approval(self):
+        profile = defaults.profile_from_reference(CATALOG["us-acetaminophen-tablets-usp"])
+        self.assertTrue(profile["seed_allowed"])
+        state = defaults.seed_defaults(new_workspace(), "assay", profile)
+        row = state["tests"]["assay"]
+        self.assertIn("90.0–110.0", row["specification"])
+        self.assertNotIn("98.0", row["specification"])
+        self.assertEqual(row["procedure"], "")
+        self.assertIn("USPNF_M200_05_01", row["source"])
+        self.assertIn("2021", row["version"])
+        self.assertIn("2026-12-10", row["location"])
+        self.assertEqual(row["applicability"], "pending")
+        self.assertIsNone(row["evidence_review"])
+        self.assertIsNone(row["experiment_review"])
+
     def test_kp_api_keeps_verified_numeric_units_basis_and_edition(self):
         profile = defaults.resolve_catalog(api())
         self.assertTrue(profile["seed_allowed"])

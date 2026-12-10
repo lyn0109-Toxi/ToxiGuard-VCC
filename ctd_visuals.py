@@ -4,16 +4,18 @@ import math
 
 
 STYLE = """<style>
-.ctd-hero{padding:26px 30px;border-radius:20px;background:linear-gradient(120deg,#14364a,#1b605e);color:#eefbf7;margin:8px 0 18px;overflow:hidden}
-.ctd-eyebrow{color:#a9d9cf;font-size:.72rem;letter-spacing:.14em;margin-bottom:9px}
-.ctd-hero h2{color:white!important;font-size:1.8rem!important;letter-spacing:-.045em;margin:0 0 9px;padding:0}
-.ctd-hero p{color:#cde4e1;font-size:.91rem;margin:0;line-height:1.7}
-.ctd-flow{display:flex;gap:8px;flex-wrap:wrap;margin-top:18px;color:#bde5d9;font-size:.78rem}
-.ctd-flow span{padding:6px 12px;border:1px solid #72a89c66;border-radius:22px}
+.ctd-hero{padding:20px 0 18px;border-bottom:1px solid #d5e3e5;color:#193e49;margin:4px 0 18px}
+.ctd-eyebrow{color:#216d67;font-size:.72rem;letter-spacing:.1em;margin-bottom:9px}
+.ctd-hero h2{color:#193e49!important;font-size:1.65rem!important;letter-spacing:-.04em;margin:0 0 9px;padding:0}
+.ctd-hero p{color:#526d76;font-size:.88rem;margin:0;line-height:1.7}
+.ctd-flow{display:flex;gap:18px;flex-wrap:wrap;margin-top:14px;color:#46656d;font-size:.76rem}
+.ctd-flow span{padding:2px 0}
 .ctd-cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:12px 0 18px}
 .ctd-card{padding:17px 19px;border:1px solid #d7e6e6;border-radius:13px;background:#fff;min-width:0}
 .ctd-card dt{font-size:.75rem;color:#5b7680;margin:0 0 9px}.ctd-card dd{font-size:1.05rem;font-weight:650;color:#1a4856;margin:0;overflow-wrap:anywhere;line-height:1.55}
 .ctd-card small{display:block;font-weight:400;color:#71868d;font-size:.7rem;margin-top:6px}
+.ctd-card:nth-child(n+4){border-width:0 0 1px;border-radius:0;background:transparent;padding:12px 15px}
+.ctd-card:nth-child(n+4) dd{font-size:.88rem;font-weight:500}.ctd-card small,.ctd-trace,.ctd-observation-point small,.ctd-digest-kicker,.ctd-overview-note,.ctd-fact small{color:#526d76!important}
 .ctd-stats{display:flex;gap:26px;flex-wrap:wrap;padding:14px 0;color:#496b75;font-size:.8rem}.ctd-stats b{font-size:1.3rem;color:#21665e;margin-right:5px}
 .ctd-map{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px;margin:10px 0 18px}
 .ctd-node{border:1px solid #dbe6e9;border-left:4px solid #d8aa5e;padding:12px;background:#fffcf5;border-radius:9px;color:#654e2d;font-size:.77rem;line-height:1.6}
@@ -27,6 +29,7 @@ STYLE = """<style>
 .ctd-range-pin{position:absolute;top:-5px;width:5px;height:22px;border-radius:3px;background:#176d62;transform:translateX(-50%)}
 .ctd-range-pin.outside{background:#bb5b3e}.ctd-range-labels{display:flex;justify-content:space-between;gap:12px;font-size:.8rem;color:#526f77}
 .ctd-observation-series{display:grid;grid-template-columns:repeat(auto-fit,minmax(92px,1fr));gap:8px;margin:12px 0}.ctd-observation-point{min-width:0;padding:10px;overflow-wrap:anywhere;border:1px solid #d6e4e7;border-radius:11px;background:#f5fafb;line-height:1.7}.ctd-observation-point small{display:block;color:#6d8991;font-size:.7rem}.ctd-observation-point b{display:block;color:#315e6d;font-size:.9rem}.ctd-observation-point.missing{border-style:dashed;background:#faf8f1}.ctd-observation-bar{height:5px;background:#c0dadd;border-radius:4px;margin-top:10px}.ctd-observation-bar span{display:block;height:100%;border-radius:4px;background:#5d97a3}
+.ctd-observation-point.selected{border-color:#24877c;box-shadow:inset 0 2px #24877c;background:#eef8f5}.ctd-observation-point.selected small{font-weight:650;color:#216b63!important}
 .ctd-digest{border:1px solid #d3e4e5;border-radius:17px;background:linear-gradient(130deg,#fff,#f2f8f6);padding:23px 25px;margin:14px 0}
 .ctd-digest-kicker{font-size:.71rem;color:#5e827e;letter-spacing:.08em;margin-bottom:8px}.ctd-digest h3{font-size:1.2rem!important;line-height:1.5;color:#214d58;margin:0 0 10px!important;padding:0!important}
 .ctd-digest p{font-size:.92rem;color:#44656e;line-height:1.85;margin:5px 0 12px}.ctd-digest ul{padding-left:19px!important;color:#48666f;font-size:.86rem;line-height:1.9;margin-bottom:0}
@@ -41,8 +44,8 @@ STYLE = """<style>
 .ctd-action-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px;margin:14px 0}.ctd-action{border:1px solid #e5dfd0;border-radius:13px;padding:17px;background:#fffcf5;color:#6d5a35}.ctd-action strong{display:block;font-size:1.55rem;line-height:1.4}.ctd-action p{font-size:.78rem;margin:5px 0;line-height:1.7}
 @keyframes ctd-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
 @keyframes ctd-band{from{transform:scaleX(0)}to{transform:scaleX(1)}}
-@media(prefers-reduced-motion:no-preference){.ctd-card,.ctd-evidence,.ctd-node,.ctd-digest,.ctd-data-board,.ctd-fact,.ctd-action{animation:ctd-in .35s ease-out both}.ctd-range-band{transform-origin:left;animation:ctd-band .5s ease-out both}}
-@media(max-width:650px){.ctd-cards{grid-template-columns:repeat(2,minmax(0,1fr))}.ctd-hero{padding:22px}.ctd-hero h2{font-size:1.5rem!important}.ctd-data-board{grid-template-columns:1fr;gap:14px}.ctd-donut{margin:auto}.ctd-digest{padding:20px}.ctd-legend{gap:9px}}
+@media(prefers-reduced-motion:no-preference){.ctd-digest,.ctd-evidence{animation:ctd-in .28s ease-out both}.ctd-range-band,.ctd-observation-bar span{transform-origin:left;animation:ctd-band .38s ease-out both}.ctd-observation-point.selected{animation:ctd-in .28s ease-out both}}
+@media(max-width:650px){.ctd-cards{grid-template-columns:repeat(2,minmax(0,1fr))}.ctd-hero{padding:18px 0}.ctd-hero h2{font-size:1.5rem!important}.ctd-data-board{grid-template-columns:1fr;gap:14px}.ctd-donut{margin:auto}.ctd-digest{padding:20px}.ctd-legend{gap:9px}}
 </style>"""
 
 
@@ -105,7 +108,8 @@ def observation_timeline(rows: list[dict], selected: dict, lang: str = "ko") -> 
         if can_scale and row in numeric:
             width = 100 * row["value"] / maximum
             bar = f'<div class="ctd-observation-bar"><span style="width:{width:.4f}%"></span></div>'
-        points.append(f'<div class="ctd-observation-point {"missing" if missing else ""}"><small>{escape(str(row.get("timepoint", "")))}</small><b>{escape(str(raw))}</b>{bar}</div>')
+        active = " selected" if row is selected or row == selected else ""
+        points.append(f'<div class="ctd-observation-point {"missing" if missing else ""}{active}"><small>{escape(str(row.get("timepoint", "")))}</small><b>{escape(str(raw))}</b>{bar}</div>')
     title = "같은 표·배치·항목의 기재값" if lang == "ko" else "Reported values in the same table, batch and test"
     note = ("막대 길이는 같은 단위의 기재값을 상대 비교합니다. 미기재는 보간하지 않으며, 규격 적합·안정성 결론을 뜻하지 않습니다." if lang == "ko" else
             "Bars compare stated values with matching units. Missing values are not interpolated; no specification or stability conclusion is made.")

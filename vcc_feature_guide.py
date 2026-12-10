@@ -42,7 +42,7 @@ def render(lang, go_to_page):
     labels=("무엇을 넣나요","어떻게 검토하나요","무엇이 남나요") if ko else ("INPUT","REVIEW","OUTPUT")
     values=item[3:] if ko else EN_FLOW[group]
     st.html('''<style>
-.vcc-guide-flow{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:15px 0}.vcc-guide-step{position:relative;border:1px solid #d1e3e2;border-radius:14px;padding:19px;background:linear-gradient(140deg,#fff,#f0f7f6);min-width:0}.vcc-guide-step small{display:block;color:#559087;font-size:.72rem;margin-bottom:12px}.vcc-guide-step p{color:#345e6b;font-size:.87rem;line-height:1.85;margin:0;overflow-wrap:anywhere}.vcc-guide-step:not(:last-child)::after{content:'→';position:absolute;right:-11px;top:41%;z-index:1;background:#f8fafb;color:#7aaba2}
+.vcc-guide-flow{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;margin:15px 0}.vcc-guide-step{position:relative;border-top:2px solid #c6ddda;padding:15px 0;min-width:0}.vcc-guide-step small{display:block;color:#426e66;font-size:.76rem;margin-bottom:9px}.vcc-guide-step p{color:#345e6b;font-size:.87rem;line-height:1.85;margin:0;overflow-wrap:anywhere}.vcc-guide-step:not(:last-child)::after{content:'→';position:absolute;right:-12px;top:46%;color:#526d76}
 @keyframes vcc-guide-reveal{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
 @media(prefers-reduced-motion:no-preference){.vcc-guide-step{animation:vcc-guide-reveal .4s ease-out both}.vcc-guide-step:nth-child(2){animation-delay:.08s}.vcc-guide-step:nth-child(3){animation-delay:.16s}}
 @media(max-width:700px){.vcc-guide-flow{grid-template-columns:1fr}.vcc-guide-step::after{display:none}}

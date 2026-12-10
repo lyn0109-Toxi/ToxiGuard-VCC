@@ -63,12 +63,12 @@ def comparison_rows(left, right, fields, lang="ko"):
 def _board(rows, lang, *, names=None):
     labels = {"same_wording":_t(lang,"동일 표기","Same wording"), "different_wording":_t(lang,"다른 표기 · 범위 확인","Different wording · check scope"),
               "unidentified":_t(lang,"근거 추가 확인","Check evidence")}
-    html = '<div class="vcc-compare-board">'
+    html = '<div class="vcc-compare-board" role="table" aria-label="'+_t(lang,"문서별 원문 표기 비교","Source wording by document")+'">'
     if names:
-        html += '<div class="vcc-compare-row vcc-compare-board-heading"><div class="vcc-compare-label">'+_t(lang,"비교 항목","Comparison")+'</div>'+''.join('<div class="vcc-compare-value">'+escape(name)+'</div>' for name in names)+'</div>'
+        html += '<div class="vcc-compare-row vcc-compare-board-heading" role="row"><div class="vcc-compare-label" role="columnheader">'+_t(lang,"비교 항목","Comparison")+'</div>'+''.join('<div class="vcc-compare-value" role="columnheader">'+escape(name)+'</div>' for name in names)+'</div>'
     for row in rows:
-        html += f'<article class="vcc-compare-row {row["status"]}"><div class="vcc-compare-label">{escape(row["label"])}<small>{labels[row["status"]]}</small></div>'
-        html += ''.join(f'<div class="vcc-compare-value">{escape(row[side])}</div>' for side in ("left","right"))+'</article>'
+        html += f'<article class="vcc-compare-row {row["status"]}" role="row"><div class="vcc-compare-label" role="rowheader">{escape(row["label"])}<small>{labels[row["status"]]}</small></div>'
+        html += ''.join(f'<div class="vcc-compare-value" role="cell">{escape(row[side])}</div>' for side in ("left","right"))+'</article>'
     return html+'</div>'
 
 
@@ -110,10 +110,10 @@ def render(report, metrics, intelligence, lang="ko", *, prefix="ctd_compare"):
         return
     generation=st.session_state.get(prefix+"_replay",0)
     st.html('''<style>
-.vcc-compare-heading{padding:18px 22px;background:linear-gradient(125deg,#e8f3f1,#f2f5fa);border:1px solid #cbdfe0;border-radius:15px;margin:10px 0 16px;color:#28596b}.vcc-compare-heading h3{margin:0!important;padding:0!important;font-size:1.15rem!important}.vcc-compare-heading p{font-size:.81rem;line-height:1.8;margin:8px 0 0;color:#5d7d86}
-.vcc-compare-source{padding:16px 18px;border-radius:12px;border:1px solid #cbdfe1;background:#f1f8f6;color:#325f68;margin:8px 0 15px;overflow-wrap:anywhere;font-size:.83rem;line-height:1.8}.vcc-compare-source small{display:block;color:#789098;font-size:.69rem}
-.vcc-compare-board{margin:12px 0 20px}.vcc-compare-row{display:grid;grid-template-columns:150px minmax(0,1fr) minmax(0,1fr);border:1px solid #d7e4e7;border-radius:11px;margin:8px 0;overflow:hidden;background:#fff}.vcc-compare-label{padding:14px;background:#edf5f5;color:#3c6670;font-size:.78rem}.vcc-compare-label small{display:block;color:#73878c;font-size:.65rem;margin-top:7px}.vcc-compare-value{padding:14px 17px;border-left:1px solid #d7e4e7;color:#315866;font-size:.86rem;line-height:1.8;overflow-wrap:anywhere;white-space:pre-wrap}.vcc-compare-row.different_wording{border-color:#ddcda9}.vcc-compare-row.unidentified .vcc-compare-label{background:#f6f3eb}
-.vcc-compare-board-heading{position:sticky;top:0;z-index:2;font-weight:650;box-shadow:0 2px 8px #254c5810}.vcc-compare-board-heading .vcc-compare-value{background:#e6f2ef}
+.vcc-compare-heading{padding:4px 0 14px;margin:10px 0 16px;border-bottom:1px solid #d7e4e7;color:#28596b}.vcc-compare-heading h3{margin:0!important;padding:0!important;font-size:1.15rem!important}.vcc-compare-heading p{font-size:.81rem;line-height:1.8;margin:8px 0 0;color:#526d76}
+.vcc-compare-source{padding:12px 0;border-bottom:1px solid #d7e4e7;color:#325f68;margin:4px 0 15px;overflow-wrap:anywhere;font-size:.83rem;line-height:1.8}.vcc-compare-source small{display:block;color:#526d76;font-size:.69rem}
+.vcc-compare-board{margin:12px 0 20px;border:1px solid #d7e4e7;border-radius:13px;background:#fff}.vcc-compare-row{display:grid;grid-template-columns:150px minmax(0,1fr) minmax(0,1fr);margin:0;border-bottom:1px solid #e3ebed;background:#fff}.vcc-compare-row:last-child{border-bottom:0;border-radius:0 0 13px 13px}.vcc-compare-label{padding:15px 16px;color:#315866;font-size:.78rem;font-weight:600}.vcc-compare-label small{display:block;color:#526d76;font-size:.65rem;margin-top:6px;font-weight:400}.vcc-compare-value{padding:15px 18px;color:#315866;font-size:.86rem;line-height:1.8;overflow-wrap:anywhere;white-space:pre-wrap}.vcc-compare-row.different_wording{background:#fffbf1;box-shadow:inset 3px 0 #ba8943}.vcc-compare-row.unidentified .vcc-compare-label{color:#526d76}
+.vcc-compare-board-heading{position:sticky;top:0;z-index:2;font-weight:650;background:#edf5f3;border-radius:13px 13px 0 0;box-shadow:0 2px 8px #254c580a}.vcc-compare-board-heading .vcc-compare-value{font-size:.8rem}
 @media(max-width:700px){.vcc-compare-row{grid-template-columns:1fr 1fr}.vcc-compare-label{grid-column:1/-1}.vcc-compare-value{font-size:.8rem;padding:12px}}
 @media(prefers-reduced-motion:no-preference){.vcc-compare-row{animation:vcc-compare-reveal-'''+str(generation)+''' .4s ease-out both}.vcc-compare-row:nth-child(2){animation-delay:.05s}.vcc-compare-row:nth-child(3){animation-delay:.1s}}
 @keyframes vcc-compare-reveal-'''+str(generation)+'''{from{opacity:0;transform:translateY(7px)}to{opacity:1;transform:translateY(0)}}

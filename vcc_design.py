@@ -74,11 +74,10 @@ h1,h2,h3,h4 {letter-spacing:-.035em; word-break:keep-all;}
 
 LANDING_STYLE = """
 <style>
-.vcc-hero {display:grid; grid-template-columns:1.05fr 1fr; align-items:center; gap:22px; position:relative; isolation:isolate; overflow:hidden; padding:clamp(26px,3vw,38px); border:1px solid #254d5d; border-radius:23px; background:radial-gradient(ellipse at 95% 0%,#23686190,transparent 58%),linear-gradient(125deg,#122b3c,#153e4b); box-shadow:0 18px 42px #16344112;}
-.vcc-hero::before {content:""; position:absolute; inset:0; z-index:-1; opacity:.13; background-image:radial-gradient(#a9d4ce 1px,transparent 1px); background-size:22px 22px; mask-image:linear-gradient(100deg,transparent,#000);}
-.vcc-hero-eyebrow {display:flex; align-items:center; gap:9px; color:#a4d8d0; font-size:.68rem; font-weight:650; letter-spacing:.16em; margin-bottom:20px;}
+.vcc-hero {display:grid; grid-template-columns:1.05fr 1fr; align-items:center; gap:22px; position:relative; overflow:hidden; padding:clamp(24px,3vw,34px); border:1px solid #254d5d; border-radius:18px; background:#153e4b;}
+.vcc-hero-eyebrow {display:flex; align-items:center; gap:9px; color:#b9e0da; font-size:.72rem; font-weight:550; letter-spacing:.1em; margin-bottom:16px;}
 .vcc-hero-eyebrow::before {content:""; width:22px; height:2px; background:#6ee0c2;}
-.vcc-hero h1 {font-size:clamp(2rem,3.5vw,3.35rem); color:#fff; font-weight:650; letter-spacing:-.055em; line-height:1.2; margin:0 0 18px; padding:0; white-space:pre-line; word-break:keep-all;}
+.vcc-hero h1 {font-size:clamp(1.8rem,3vw,2.7rem); color:#fff; font-weight:650; letter-spacing:-.05em; line-height:1.3; margin:0 0 16px; padding:0; white-space:pre-line; word-break:keep-all;}
 .vcc-hero p {font-size:.96rem; color:#c7dce0; line-height:1.8; margin:0; max-width:39ch; word-break:keep-all;}
 .vcc-hero-visual {width:100%; min-width:0; display:flex; flex-direction:column; align-items:center; gap:9px;}
 .vcc-map {width:100%; height:auto; overflow:visible; max-width:390px;}
@@ -93,13 +92,16 @@ LANDING_STYLE = """
 .vcc-flow li {display:flex; align-items:center; justify-content:center; position:relative; gap:10px; margin:0; padding:10px 8px; color:#4c6672; font-size:.84rem; font-weight:550; min-width:0;}
 .vcc-flow-number {display:grid; place-items:center; width:26px; height:26px; flex:none; border:1px solid #c9dedd; border-radius:50%; font-size:.7rem; color:#197b73; background:#eaf5f1; font-variant-numeric:tabular-nums;}
 .vcc-flow li:not(:last-child)::after {content:""; width:calc(var(--vcc-flow-gap) + 20px); height:1px; position:absolute; left:calc(100% - 10px); top:50%; background:#bad4d4; transform-origin:left;}
-.st-key-vcc_landing_actions [data-testid="stHorizontalBlock"] {display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; align-items:stretch;}
+.st-key-vcc_landing_actions {margin:18px 0 0;}
+.st-key-vcc_landing_actions [data-testid="stHorizontalBlock"] {display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; align-items:stretch;}
 .st-key-vcc_landing_actions [data-testid="stColumn"] {width:100%!important; min-width:0!important;}
-.st-key-vcc_landing_actions .stButton button {width:100%; min-height:108px; display:flex; flex-direction:column; justify-content:center; gap:12px; padding:18px 10px; border:1px solid #d6e3e7; border-radius:14px; color:#244957; background:#fff; box-shadow:0 3px 10px #17354204; text-align:center;}
-.st-key-vcc_landing_actions .stButton button[data-testid="stBaseButton-primary"] {color:#0c625e; border-color:#aad2c9; background:linear-gradient(140deg,#e6f5ee,#f9fdfb);}
+.st-key-vcc_landing_actions .stButton button {width:100%; min-height:74px; display:flex; justify-content:center; gap:10px; padding:16px 12px; border:1px solid #d6e3e7; border-radius:12px; color:#244957; background:#fff; text-align:center;}
+.st-key-vcc_landing_actions .stButton button[data-testid="stBaseButton-primary"] {color:#fff; border-color:#11796f; background:#11796f;}
+.st-key-vcc_landing_actions .stButton button[data-testid="stBaseButton-primary"] [data-testid="stIconMaterial"] {color:#fff;}
+.st-key-vcc_landing_actions [data-testid="stCaptionContainer"] p {font-size:.77rem;color:#526d76;text-align:center;line-height:1.6;}
 .st-key-vcc_landing_actions .stButton button [data-testid="stIconMaterial"] {font-size:26px; color:#27867d;}
 .st-key-vcc_landing_actions .stButton button p {color:inherit; font-size:.87rem; font-weight:650; line-height:1.45; white-space:normal; word-break:keep-all; margin:0;}
-.st-key-vcc_landing_actions .stButton button:hover {border-color:#5caaa0; box-shadow:0 9px 20px #17354212;}
+.st-key-vcc_landing_actions .stButton button:hover {border-color:#137b71;}
 .st-key-vcc_landing_actions .stButton button:focus-visible {outline:3px solid #0b847a; outline-offset:3px;}
 .vcc-section-label {display:flex; align-items:center; gap:9px; margin:25px 0 13px; color:#526c76; font-size:.72rem; font-weight:650; letter-spacing:.07em;}
 .vcc-section-label::before {content:""; width:18px; height:1px; background:#91b7b8;}
@@ -122,7 +124,7 @@ LANDING_STYLE = """
  .st-key-vcc_landing_actions [data-testid="stColumn"]:nth-child(2) {--delay:220ms;}
  .st-key-vcc_landing_actions [data-testid="stColumn"]:nth-child(3) {--delay:290ms;}
  .st-key-vcc_landing_actions [data-testid="stColumn"]:nth-child(4) {--delay:360ms;}
- .st-key-vcc_landing_actions .stButton button:hover {transform:translateY(-4px);}
+ .st-key-vcc_landing_actions .stButton button:hover {transform:translateY(-2px);}
  .vcc-example > div {animation:vcc-reveal 550ms 200ms var(--vcc-ease) backwards;}
  .vcc-example > div:nth-child(2) {animation-delay:280ms;}
  .vcc-example > div:nth-child(3) {animation-delay:360ms;}
@@ -131,9 +133,11 @@ LANDING_STYLE = """
  .vcc-hero {grid-template-columns:1.12fr 1fr; gap:10px; padding:30px;}
  .vcc-hero h1 {font-size:2rem;}
  .vcc-hero p {font-size:.86rem;}
- .st-key-vcc_landing_actions [data-testid="stHorizontalBlock"] {grid-template-columns:repeat(2,minmax(0,1fr));}
+ .st-key-vcc_landing_actions [data-testid="stHorizontalBlock"] {grid-template-columns:repeat(3,minmax(0,1fr));}
 }
 @media(max-width:600px) {
+ .st-key-vcc_landing_actions [data-testid="stHorizontalBlock"] {grid-template-columns:1fr;gap:8px;}
+ .st-key-vcc_landing_actions .stButton button {min-height:58px;}
  .vcc-hero {grid-template-columns:1fr; padding:25px 23px 20px; gap:20px; border-radius:18px;}
  .vcc-hero h1 {font-size:2.05rem;}
  .vcc-hero p {max-width:none;}

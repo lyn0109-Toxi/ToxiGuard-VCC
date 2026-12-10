@@ -36,7 +36,7 @@ def _norm(value: Any) -> str:
 
 
 def _dose_name(value: Any) -> str:
-    return _norm(value).replace("밀리그램", "").replace("mg", "")
+    return _norm(value).replace("밀리그램", "").replace("밀리그람", "").replace("mg", "")
 
 
 def _market(value: Any) -> str:
@@ -96,6 +96,8 @@ AUDITS = {
         "criteria": {"assay": [{"analyte": "telmisartan", "lower": 98.0, "upper": 102.0, "unit": "%", "basis": "dried_basis"}]}},
     "us-acetaminophen-api-usp": {"edition": "2022 (cited edition; public definition preview)", "basis": {"assay": "dried_basis"},
         "criteria": {"assay": [{"analyte": "acetaminophen", "lower": 98.0, "upper": 102.0, "unit": "%", "basis": "dried_basis"}]}},
+    "us-acetaminophen-tablets-usp": {"edition": "2021 (cited edition; public definition preview)", "basis": {"assay": "label_claim"},
+        "criteria": {"assay": [{"analyte": "acetaminophen", "lower": 90.0, "upper": 110.0, "unit": "%", "basis": "label_claim"}]}},
     "us-telmisartan-tablets-usp": {"basis": {"assay": "label_claim"}, "criteria": {"assay": [{"analyte": "telmisartan", "lower": 90.0, "upper": 110.0, "unit": "%", "basis": "label_claim"}]}},
     "us-telmisartan-amlodipine-tablets-usp": {"basis": {"assay": "label_claim_per_active"}, "criteria": {"assay": [
         {"analyte": analyte, "lower": 90.0, "upper": 110.0, "unit": "%", "basis": "label_claim_per_active"} for analyte in ("telmisartan", "amlodipine")]}},

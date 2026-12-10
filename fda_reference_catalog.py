@@ -52,6 +52,7 @@ class ProductReference:
     product_number: str = ""
     route: Localized | None = None
     marketing_status: tuple[Localized, ...] = ()
+    reference_type: str = "identity"
 
 
 # Values and source boundaries come from the documented KR-001 review and the
@@ -118,6 +119,18 @@ TYLENOL_LABEL = ReferenceSource(
     "https://www.dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=103d109d-f520-409c-8da2-eb6b0fbec891",
     "NDC 50580-937",
     version="2026-07-22",
+)
+KR_TYLENOL_LABEL = ReferenceSource(
+    Localized("식약처 · 타이레놀정500밀리그람 품목정보", "MFDS · Tylenol 500 mg product identity"),
+    "https://nedrug.mfds.go.kr/pbp/CCBBB01/getItemDetail?itemSeq=202106092",
+    "202106092", Localized("기본정보·원료약품 및 분량", "Product identity and ingredient amount"),
+    "2026-12-10 (accessed; identity only)",
+)
+USP_ACETAMINOPHEN_TABLETS = ReferenceSource(
+    Localized("USP–NF 아세트아미노펜 정 각조 공개 정의", "USP–NF Acetaminophen Tablets public definition"),
+    "https://doi.usp.org/USPNF/USPNF_M200_05_01.html", "USPNF_M200_05_01",
+    Localized("DEFINITION 공개 미리보기 · 2026-12-10 확인", "DEFINITION public preview · checked 2026-12-10"),
+    "2021 (cited edition; public definition preview)",
 )
 
 KP_SCOPE = Localized("대한민국약전 원료 각조", "Korean Pharmacopoeia drug substance monograph")
@@ -256,6 +269,27 @@ STARTER_CATALOG = (
             "The US label lists Kenvue Brands LLC as packager. Finished product methods and criteria are unconfirmed in this label.",
         ),
     ),
+    ProductReference(
+        "kr-tylenol-500-202106092", Localized("타이레놀정500밀리그람(아세트아미노펜)", "Tylenol Tablet 500 mg"),
+        (ACETAMINOPHEN,), "500 mg", Localized("필름코팅정", "Film-coated tablet"), "KR", "product",
+        ("타이레놀", "타이레놀정", "타이레놀 정", "Tylenol"), "202106092", KR_TYLENOL_LABEL,
+        applicability=Localized(
+            "식약처 품목정보의 500 mg 필름코팅정입니다. 이 품목의 승인 기시법·출하규격은 해당 페이지에서 미확인입니다.",
+            "The MFDS identity describes a 500 mg film-coated tablet. Its approved analytical procedure and release specification are unconfirmed on this page."),
+        route=ORAL,
+    ),
+    ProductReference(
+        "us-acetaminophen-tablets-usp", Localized("아세트아미노펜 정 · USP–NF 일반 각조", "Acetaminophen Tablets · USP–NF general monograph"),
+        (ACETAMINOPHEN,), "", TABLET, "US", "product", ("Acetaminophen Tablets", "Paracetamol Tablets", "아세트아미노펜정", "파라세타몰정"),
+        "USPNF_M200_05_01", USP_ACETAMINOPHEN_TABLETS,
+        (MethodReference(ASSAY, None, Localized("표시량 기준 90.0–110.0%", "90.0–110.0% of label claim"),
+                         Localized("미국 정제 일반 각조 공개 정의 · 브랜드 승인규격 아님", "US tablet monograph public definition · not a brand's approved specification"),
+                         USP_ACETAMINOPHEN_TABLETS),),
+        applicability=Localized(
+            "공개 정의에서 함량 기준만 확인했습니다. 상세 시험법·현행 완전 각조와 국내 품목 적용성은 별도 확인합니다. 서방정·현탁액·산제에는 연결하지 않습니다.",
+            "Only the assay criterion is available in the public definition. Confirm the detailed procedure, current full monograph and local product applicability. Not linked to extended-release tablets, suspensions or powders."),
+        route=ORAL, reference_type="compendial",
+    ),
 )
 
 
@@ -273,7 +307,7 @@ _MARKET_ALIASES = {
 
 
 def _normalized(value: str) -> str:
-    return normalize("NFKC", value).casefold().replace("밀리그램", "mg").replace("μg", "mcg").strip()
+    return normalize("NFKC", value).casefold().replace("밀리그램", "mg").replace("밀리그람", "mg").replace("μg", "mcg").strip()
 
 
 def _numeric_token(value: str) -> str:
@@ -432,3 +466,26 @@ def related_ingredient_references(
         if record.key not in direct_keys and record.kind == "api"
         and any(_normalized(value) in ingredients for item in record.ingredients for value in (item.ko, item.en))
     )
+
+
+def related_compendial_references(
+    matches: Iterable[ProductReference], catalog: Iterable[ProductReference],
+) -> tuple[ProductReference, ...]:
+    """Offer a separate tablet monograph, never a brand's approved method.
+
+    Ingredient sets must agree exactly. Modified-release and non-tablet forms
+    cannot borrow a conventional tablet reference. This is read-only discovery;
+    a user must explicitly open the monograph as its own review subject.
+    """
+    matches = tuple(matches)
+    direct_keys = {record.key for record in matches}
+
+    def tablet(record):
+        text = _normalized(f"{record.name.en} {record.name.ko} {record.dosage_form.en} {record.dosage_form.ko}")
+        excluded = ("extended", "modified", "delayed", "sustained", "서방", "장용", "suspension", "현탁", "powder", "산제", "chewable", "츄어블", "구강붕해", "orally disintegrating")
+        return "tablet" in _normalized(record.dosage_form.en) and not any(token in text for token in excluded)
+
+    products = [record for record in matches if record.kind == "product" and record.reference_type != "compendial" and tablet(record)]
+    ingredient_sets = {frozenset(_normalized(item.en) for item in record.ingredients) for record in products}
+    return tuple(record for record in catalog if record.key not in direct_keys and record.reference_type == "compendial"
+                 and tablet(record) and frozenset(_normalized(item.en) for item in record.ingredients) in ingredient_sets)

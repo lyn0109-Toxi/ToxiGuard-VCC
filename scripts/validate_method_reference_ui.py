@@ -93,6 +93,63 @@ def api_workspace(name: str = "Telmisartan", market: str = "KR") -> dict:
 
 
 class MethodReferenceUIChecks(unittest.TestCase):
+    def test_product_choice_restricts_monographs_when_other_candidates_have_different_forms(self):
+        source = (
+            "import sys\nimport streamlit as st\nfrom dataclasses import replace\n"
+            f"sys.path.insert(0, {str(ROOT)!r})\n"
+            "from fda_reference_catalog import STARTER_CATALOG, Localized, related_compendial_references\n"
+            "from fda_reference_ui import _render_product_method_bridge\n"
+            "base = next(row for row in STARTER_CATALOG if row.key == 'kr-tylenol-500-202106092')\n"
+            "modified = replace(base, key='synthetic-er', name=Localized('별도 서방정 후보', 'Synthetic ER candidate'), dosage_form=Localized('서방정', 'Extended-release tablet'))\n"
+            "products = (base, modified)\n"
+            "refs = related_compendial_references(products, STARTER_CATALOG)\n"
+            "_render_product_method_bridge(products, refs, 'ko', lambda page: None, prefix='fixture_product')\n"
+        )
+        page = clean(AppTest.from_string(source, default_timeout=30))
+        key = "fixture_product_start_us-acetaminophen-tablets-usp"
+        self.assertTrue(any(row.key == key for row in page.button))
+        page.selectbox(key="fixture_product_linked_product").set_value("synthetic-er")
+        clean(page)
+        self.assertFalse(any(row.key == key for row in page.button))
+        self.assertNotIn("90.0–110.0", visible(page))
+        self.assertIn("선택한 제품의 제형·성분에 연결할 일반 각조가 없습니다", visible(page))
+        page.selectbox(key="fixture_product_linked_product").set_value("kr-tylenol-500-202106092")
+        clean(page)
+        self.assertTrue(any(row.key == key for row in page.button))
+        self.assertIn("90.0–110.0", visible(page))
+
+    def test_tylenol_search_connects_identity_to_a_separate_monograph_review(self):
+        page = AppTest.from_file(str(ROOT / "streamlit_app.py"), default_timeout=30)
+        page.query_params.update({"enter": "1", "page": "reference", "lang": "ko"})
+        page.session_state["reference_query"] = "타이레놀"
+        page.session_state[STATE_KEY] = api_workspace("Synthetic prior target")
+        clean(page)
+        text = visible(page)
+        self.assertIn("제품명 → 성분 → 기시법 근거", text)
+        self.assertIn("브랜드명만으로 함량·제형을 확정하지 않습니다", text)
+        picker = page.selectbox(key="reference_linked_product")
+        self.assertIsNone(picker.value)
+        self.assertEqual(len(picker.options), 2)
+        self.assertIn("90.0–110.0%", text)
+        self.assertIn("98.0–102.0%", text)
+        self.assertIn("브랜드의 승인 기시법·출하규격은 별도 확인", text)
+        before = deepcopy(current(page))
+        picker.set_value("kr-tylenol-500-202106092")
+        clean(page)
+        self.assertEqual(current(page), before, "Choosing a product identity must not seed a method")
+        self.assertIn("아세트아미노펜", visible(page))
+        page.button(key="reference_start_us-acetaminophen-tablets-usp").click()
+        clean(page)
+        self.assertEqual(page.session_state["active_page"], "method")
+        workspace = current(page)
+        self.assertEqual(workspace["product"]["reference_key"], "us-acetaminophen-tablets-usp")
+        self.assertNotIn("Tylenol", workspace["product"]["name"])
+        self.assertIn("90.0–110.0%", workspace["tests"]["assay"]["specification"])
+        self.assertEqual(workspace["tests"]["assay"]["procedure"], "")
+        self.assertEqual(workspace["tests"]["assay"]["applicability"], "pending")
+        self.assertIsNone(workspace["tests"]["assay"]["evidence_review"])
+        self.assertEqual(page.session_state["analytical_method_archives"][-1]["product"]["name"], "Synthetic prior target")
+
     def test_full_app_reference_shortcut_starts_method_without_sidebar_widget_error(self):
         # Preserve the real app/sidebar and its navigation callbacks. A minimal
         # component harness cannot reproduce a late detail_page_widget mutation.
