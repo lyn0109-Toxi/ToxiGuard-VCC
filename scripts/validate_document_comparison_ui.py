@@ -220,9 +220,12 @@ class ComparisonChecks(unittest.TestCase):
         base = {"record_kind": "timepoint_observation", "document_id": "a", "source_ref": {"table": 1}, "test": "Assay", "batch": "A", "unit": "%"}
         rows = [{**base, "timepoint": "Initial", "result": "90% dry", "value": 90., "basis": "dry"}, {**base, "timepoint": "3M", "result": "90% label", "value": 90., "basis": "label"}]
         output = observation_timeline(rows, rows[0])
-        self.assertNotIn('style="width:', output)
+        self.assertEqual(output, "")  # one point per basis is not a shared series
+        rows.append({**base, "timepoint": "6M", "result": "91% dry", "value": 91., "basis": "dry"})
+        output = observation_timeline(rows, rows[0])
         self.assertIn("90% dry", output)
-        self.assertIn("90% label", output)
+        self.assertIn("91% dry", output)
+        self.assertNotIn("90% label", output)
 
     def test_session_analysis_cache_invalidates_on_source_and_scope_only(self):
         page = clean(AppTest.from_function(cache_probe, args=(str(ROOT),)))
