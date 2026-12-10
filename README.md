@@ -93,7 +93,7 @@ per file; split larger dossiers. Extraction and review bounds are shown as parti
 coverage, and image-only PDFs need a text layer.
 
 The desk extracts explicitly labelled product information, preserves source and
-file order, offers short source-sentence summaries and opens the underlying
+file order, offers structured section digests and opens the underlying
 section. It maps identified body evidence to ICH M4(R4)/M4Q(R1), separately from
 TOCs, QOS, headings and cross-references. The selected scope determines which
 items are relevant to the evidence-gap search; an unidentified item is not a
@@ -106,6 +106,14 @@ range graphics require compatible explicit units and reporting bases; ND,
 qualifiers, missing data, ambiguous locations and incomplete rows remain pending.
 Numeric comparisons are not release or OOS decisions. Export a readable source
 summary and review memo or the structured JSON, before ending the session.
+
+Document analysis now opens with structured summaries and visual data. Section
+cards organise identified topics, explicit conditions, table results and review
+signals, with source-order navigation and comparison graphics. These are local,
+rule-based summaries of identified information. They do not infer experimental
+results from narrative numbers. Original paragraphs, table excerpts and source
+details remain in closed evidence panels; the original extracted data is kept
+for inspection and structured export.
 
 - Client CTD intake and product context
 - DMF / CTD source excerpts, confirmed values, and editable document application logic

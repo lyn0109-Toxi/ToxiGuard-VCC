@@ -4,6 +4,7 @@ from functools import lru_cache
 from html import escape
 import json
 from pathlib import Path
+import re
 
 import streamlit as st
 
@@ -152,6 +153,32 @@ INSIGHTS_STYLE = """
 </style>
 """
 
+INSIGHTS_STYLE += """
+<style>
+.vcc-insight-identities {display:flex;flex-wrap:wrap;gap:8px;margin:13px 0 17px;}
+.vcc-insight-identity {min-width:0;max-width:100%;border:1px solid #d6e4e8;border-radius:10px;background:#fff;padding:10px 14px;}
+.vcc-insight-identity small {display:block;color:#627d8a;font-size:.68rem;line-height:1.5;}
+.vcc-insight-identity strong {display:block;font-size:.96rem;line-height:1.6;color:#204b5c;overflow-wrap:anywhere;}
+.vcc-insight-topic-summary {color:#214858;min-width:0;}
+.vcc-insight-topic-summary .insight-role {color:#69838f;font-size:.69rem;letter-spacing:.03em;margin:0 0 10px;}
+.vcc-insight-topic-summary h4 {color:#193c4e;font-size:1.1rem;line-height:1.4;margin:0 0 10px;padding:0;overflow-wrap:anywhere;}
+.vcc-insight-topic-summary p {margin:0 0 12px;color:#4f6e7c;font-size:.87rem;line-height:1.75;overflow-wrap:anywhere;}
+.vcc-insight-topic-flow {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:15px;margin:15px 0!important;padding:0!important;list-style:none;}
+.vcc-insight-topic-flow li {position:relative;border:1px solid #d4e5e6;border-radius:11px;background:#f4faf8;padding:12px;min-width:0;margin:0;}
+.vcc-insight-topic-flow li:not(:last-child)::after {content:"";position:absolute;left:100%;width:15px;height:1px;background:#96bdb7;top:50%;}
+.vcc-insight-topic-flow b {display:block;font-size:1.5rem;line-height:1.3;font-variant-numeric:tabular-nums;color:#1c5e64;}
+.vcc-insight-topic-flow span {display:block;font-size:.71rem;line-height:1.5;color:#557885;margin-top:5px;overflow-wrap:anywhere;}
+.vcc-insight-section-chips {display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 13px;}
+.vcc-insight-section-chips span {padding:4px 8px;border:1px solid #d5e2ea;border-radius:6px;background:#f2f6fa;color:#426675;font-size:.73rem;}
+.vcc-insight-followup {border-left:3px solid #539c92;border-radius:0 9px 9px 0;background:#edf7f3;padding:12px 14px;margin-top:10px;}
+.vcc-insight-followup small {display:block;color:#4e7776;font-size:.7rem;margin-bottom:5px;}
+.vcc-insight-followup p {margin:0;font-size:.86rem;line-height:1.7;}
+@media(max-width:540px) {.vcc-insight-topic-flow{gap:9px}.vcc-insight-topic-flow li{padding:10px 8px}.vcc-insight-topic-flow li:not(:last-child)::after{width:9px}.vcc-insight-topic-flow b{font-size:1.25rem}}
+@media(prefers-reduced-motion:no-preference) {.vcc-insight-topic-flow li {animation:vcc-insight-reveal 320ms ease-out 1 backwards}.vcc-insight-topic-flow li:nth-child(2){animation-delay:70ms}.vcc-insight-topic-flow li:nth-child(3){animation-delay:140ms}}
+@media(prefers-reduced-motion:reduce) {.vcc-insight-summary div,.vcc-insight-topic-flow li,[class*="st-key-vcc_insight_preview_"]{animation:none!important;transition:none!important;transform:none!important}.st-key-doc_insights_topic [data-testid="stMarkdownContainer"] p::after{animation:none!important;transform:none!important}}
+</style>
+"""
+
 
 @lru_cache(maxsize=4)
 def insight_art(name: str) -> str:
@@ -168,11 +195,12 @@ def render_panel_heading(title: str, art: str) -> None:
 
 def choose_topic(topics: list[dict], lang: str, key: str) -> dict:
     by_key = {topic["key"]: topic for topic in topics}
-    peak = topics[0]["matches"]
+    peak = max([int(topic["matches"]) for topic in topics] or [1]) or 1
+    css_key = re.sub(r"[^a-zA-Z0-9_-]", "_", key)
     # Streamlit owns the selection and keyboard behavior. Each radio row also
     # shows the size of its deduplicated matching-block count relative to the peak.
     bars = "".join(
-        f'.st-key-{key} [data-testid="stRadioGroup"] '
+        f'.st-key-{css_key} [data-testid="stRadioGroup"] '
         f'> div:nth-child({order + 1}) {{'
         f'--vcc-insight-width:{100 * topic["matches"] / peak:g}%;--vcc-insight-order:{order}'
         '}'
@@ -181,10 +209,50 @@ def choose_topic(topics: list[dict], lang: str, key: str) -> dict:
     st.html(f"<style>{bars}</style>")
     topic_key = st.radio(
         "키워드가 일치한 주제" if lang == "ko" else "Topics with keyword matches",
-        list(by_key), format_func=lambda key: f'{by_key[key][lang]} **{by_key[key]["matches"]:,}**',
+        list(by_key), format_func=lambda key: f'{_markdown_label(by_key[key][lang])} **{by_key[key]["matches"]:,}**',
         key=key, label_visibility="collapsed",
     )
     return by_key[topic_key]
+
+
+def _markdown_label(value) -> str:
+    """Radio option labels support Markdown: keep supplied labels literal."""
+    return re.sub(r"([\\`*_\[\]{}()#+.!|>~-])", r"\\\1", " ".join(str(value).split()))
+
+
+def _topic_summary(topic: dict, result: dict, lang: str) -> dict:
+    """Generated navigation summary, without quoting or adjudicating evidence."""
+    locations = {item.get("location") for item in topic.get("evidence", []) if item.get("location")}
+    references = [item.get("source_ref") for item in topic.get("evidence", []) if item.get("source_ref")]
+    sections = list(dict.fromkeys(str(item.get("section", "")) for item in result.get("sections", [])
+                                 if item.get("section") and (item.get("location") in locations
+                                 or item.get("source_ref") and item.get("source_ref") in references)))
+    count = int(topic.get("matches", 0))
+    if lang == "ko":
+        summary = f"{topic[lang]} 관련 키워드를 {count:,}개 원문 블록에서 탐지해 검토 대상으로 정리했습니다."
+    else:
+        summary = f"Keywords for {topic[lang]} were detected in {count:,} source blocks and grouped for review."
+    return {"title": str(topic[lang]), "summary": summary, "count": count, "sections": sections,
+            "followup": str(topic.get("review_" + lang, ""))}
+
+
+def _render_topic_summary(topic: dict, result: dict, lang: str) -> None:
+    def bi(ko, en):
+        return ko if lang == "ko" else en
+    summary = _topic_summary(topic, result, lang)
+    cards = ((summary["count"], bi("탐지 블록", "Matched blocks")),
+             (len(summary["sections"]), bi("함께 탐지한 섹션", "Co-located section codes")),
+             ("→", bi("후속 검토", "Follow-up review")))
+    st.html('<section class="vcc-insight-topic-summary"><p class="insight-role">'
+            + bi("추출 기반 자동 요약", "Generated extraction summary") + '</p>'
+            + f'<h4>{escape(summary["title"])}</h4><p>{escape(summary["summary"])}</p>'
+            + '<ol class="vcc-insight-topic-flow">' + ''.join(
+                f'<li><b>{escape(str(value))}</b><span>{escape(label)}</span></li>' for value, label in cards) + '</ol>'
+            + '<div class="vcc-insight-section-chips">' + (''.join(f'<span>{escape(code)}</span>' for code in summary["sections"][:8])
+                or f'<span>{bi("직접 연결된 섹션 표기 없음", "No directly linked section code")}</span>') + '</div>'
+            + f'<div class="vcc-insight-followup"><small>{bi("다음 확인", "Next check")}</small><p>{escape(summary["followup"])}</p></div></section>')
+    st.caption(bi("건수는 키워드가 일치한 원문 블록입니다. 섹션 코드는 연결된 근거에 함께 있는 표기이며, 제출 완전성이나 위험 점수가 아닙니다.",
+                  "Counts are keyword-matched source blocks. Section codes are co-located source markings, not completeness or risk scores."))
 
 
 def render_excerpt(evidence: dict) -> None:
@@ -257,20 +325,6 @@ def render_insight_result(
         return
     text = "\n\n".join(f"[{unit['location']}]\n{unit['text']}" for unit in result["units"])
     json_data = json.dumps({"file_name": name, **result}, ensure_ascii=False, indent=2)
-    if standalone:
-        txt_column, json_column = st.columns(2)
-        txt_column.download_button(
-            bi("추출 텍스트 받기 (TXT)", "Download extracted text (TXT)"), text,
-            file_name="VCC_extracted_text.txt", mime="text/plain", key=f"{prefix}_text_download",
-            icon=":material/download:", width="stretch",
-        )
-        json_column.download_button(
-            bi("추출 결과 받기 (JSON)", "Download extracted results (JSON)"), json_data,
-            file_name="VCC_document_insights.json", mime="application/json", key=f"{prefix}_download",
-            icon=":material/download:", width="stretch",
-        )
-        with st.expander(bi("추출 텍스트 보기", "View extracted text")):
-            st.code(text, language=None, wrap_lines=True)
     matched = sorted((topic for topic in result["topics"] if topic["matches"]),
                      key=lambda topic: topic["matches"], reverse=True)
     unmatched = [topic[lang] for topic in result["topics"] if not topic["matches"]]
@@ -285,58 +339,66 @@ def render_insight_result(
         f'<div><dt>{escape(label)}</dt><dd>{count}{insight_art(art)}</dd></div>'
         for label, count, art in summary
     ) + '</dl>')
+    if result["drugs"]:
+        st.html('<div class="vcc-insight-identities">' + ''.join(
+            f'<div class="vcc-insight-identity"><small>{bi("원문 명칭 후보", "Source name candidate")}</small><strong>{escape(str(drug["name"]))}</strong></div>'
+            for drug in result["drugs"][:6]) + '</div>')
+        if len(result["drugs"]) > 6:
+            st.caption(bi("추가 명칭 후보는 근거 원문·출처 상세에서 확인할 수 있습니다.", "Additional name candidates are in Source evidence and provenance."))
+    topic = None
     if matched:
-        chart, excerpts = st.columns(2, gap="medium")
+        chart, digest = st.columns([1, 1.2], gap="medium")
         with chart.container(border=True):
-            render_panel_heading(bi("주제를 선택해 원문 보기", "Choose a topic to view its source"), "dashboard")
+            render_panel_heading(bi("주제별 분석 내용", "Topics in the analysed text"), "dashboard")
             topic = choose_topic(matched, lang, topic_key)
             st.caption(bi("숫자는 키워드가 일치한 원문 블록 수입니다.", "Counts show source text blocks with matching keywords."))
-        with excerpts.container(border=True):
-            evidence = topic["evidence"]
+        with digest.container(border=True):
             with st.container(key=f"vcc_insight_preview_{prefix}_{file_id}_{topic['key']}", gap="small"):
-                render_panel_heading(topic[lang], "response")
-                render_excerpt(evidence[0])
-                st.caption(topic[f"review_{lang}"])
-            if len(evidence) > 1:
-                additional = len(evidence) - 1
-                with st.expander(bi(f"발췌문 {additional}개 더 보기", f"More excerpts ({additional})")):
-                    for entry in evidence[1:]:
-                        render_excerpt(entry)
-            if intake_state is not None:
-                from document_trace_ui import render_evidence_capture
-                render_evidence_capture(intake_state, file_id, topic, lang)
+                _render_topic_summary(topic, result, lang)
     else:
         st.info(bi("분석 범위에서 일치한 주제가 없습니다. 추출한 원문을 확인하세요.",
                    "No topics matched in the analysed text. Inspect the extracted text."))
     if unmatched:
         with st.expander(bi(f"키워드가 일치하지 않은 주제 ({len(unmatched)})", f"Topics without keyword matches ({len(unmatched)})")):
-            st.write(" · ".join(unmatched))
+            st.text(" · ".join(unmatched))
             st.caption(bi("분석한 텍스트의 키워드 결과입니다. 해당 주제는 원문과 다른 자료에서 확인하세요.",
                           "Keyword results cover the analysed text. Check the original and related documents for these topics."))
-    with st.expander(bi("약물명 후보·CTD 섹션", "Drug name candidates and CTD sections")):
-        st.markdown("#### " + bi("약물명·제품명 후보", "Drug / product name candidates"))
-        if result["drugs"]:
-            for drug in result["drugs"]:
-                st.code(f"{drug['name']}\n{drug['location']} · {drug['excerpt']}", language=None, wrap_lines=True)
-        else:
-            st.caption(bi("명칭 후보를 찾지 못했습니다. 원문의 제품명·주성분 표기를 확인하세요.",
-                          "No name candidate found. Check product and active ingredient fields in the source."))
-        st.markdown("#### " + bi("원문에서 탐지한 CTD 섹션", "CTD sections detected in source"))
-        if result["sections"]:
-            for section in result["sections"]:
-                st.code(f"{section['section']} · {section['location']}\n{section['excerpt']}", language=None, wrap_lines=True)
-        else:
-            st.caption(bi("분석 범위에서 CTD 섹션 코드를 찾지 못했습니다.",
-                          "No CTD section codes found in the analysed text."))
-        if not standalone:
-            st.caption(bi("탐지한 섹션 코드는 원문 표기이며, 파일을 연결한 섹션은 접수 현황에서 확인할 수 있습니다.",
-                          "Detected codes come from the source text. Find linked sections in the receipt inventory."))
-    if not standalone:
-        st.download_button(bi("추출 결과 내려받기 (JSON)", "Download extracted results (JSON)"), json_data,
-                           file_name="VCC_document_insights.json", mime="application/json", key=f"{prefix}_download",
-                           icon=":material/download:")
-        with st.expander(bi("추출된 전체 텍스트 확인", "Inspect extracted text")):
+    with st.expander(bi("근거 원문·출처 상세", "Source evidence and provenance"), expanded=False):
+        if topic is not None:
+            render_panel_heading(topic[lang], "response")
+            for evidence in topic.get("evidence", []):
+                render_excerpt(evidence)
+            if intake_state is not None:
+                from document_trace_ui import render_evidence_capture
+                render_evidence_capture(intake_state, file_id, topic, lang)
+        with st.expander(bi("약물명 후보·CTD 섹션의 원문 위치", "Name candidates and CTD source locations"), expanded=False):
+            st.markdown("#### " + bi("약물명·제품명 후보", "Drug / product name candidates"))
+            if result["drugs"]:
+                for drug in result["drugs"]:
+                    st.code(f"{drug['name']}\n{drug['location']} · {drug['excerpt']}", language=None, wrap_lines=True)
+            else:
+                st.caption(bi("명칭 후보를 찾지 못했습니다. 원문의 제품명·주성분 표기를 확인하세요.",
+                              "No name candidate found. Check product and active ingredient fields in the source."))
+            st.markdown("#### " + bi("원문에서 탐지한 CTD 섹션", "CTD sections detected in source"))
+            if result["sections"]:
+                for section in result["sections"]:
+                    st.code(f"{section['section']} · {section['location']}\n{section['excerpt']}", language=None, wrap_lines=True)
+            else:
+                st.caption(bi("분석 범위에서 CTD 섹션 코드를 찾지 못했습니다.", "No CTD section codes found in the analysed text."))
+            if not standalone:
+                st.caption(bi("탐지한 섹션 코드는 원문 표기이며, 파일을 연결한 섹션은 접수 현황에서 확인할 수 있습니다.",
+                              "Detected codes come from the source text. Find linked sections in the receipt inventory."))
+        with st.expander(bi("추출된 전체 텍스트 확인", "Inspect extracted text"), expanded=False):
             st.code(text, language=None)
+        if standalone:
+            txt_column, json_column = st.columns(2)
+            txt_column.download_button(bi("추출 텍스트 받기 (TXT)", "Download extracted text (TXT)"), text,
+                file_name="VCC_extracted_text.txt", mime="text/plain", key=f"{prefix}_text_download", icon=":material/download:", width="stretch")
+            json_column.download_button(bi("추출 결과 받기 (JSON)", "Download extracted results (JSON)"), json_data,
+                file_name="VCC_document_insights.json", mime="application/json", key=f"{prefix}_download", icon=":material/download:", width="stretch")
+        else:
+            st.download_button(bi("추출 결과 내려받기 (JSON)", "Download extracted results (JSON)"), json_data,
+                               file_name="VCC_document_insights.json", mime="application/json", key=f"{prefix}_download", icon=":material/download:")
     with st.expander(bi("추출 방식·범위", "Extraction method and scope")):
         st.caption(bi("키워드 추출은 VCC 서버 내부에서 이루어집니다. 판정에는 출처, 근거의 충분성 및 품질 검토가 필요합니다.",
                       "Keyword extraction stays on the VCC server. Review the source, evidence sufficiency and quality before deciding."))
