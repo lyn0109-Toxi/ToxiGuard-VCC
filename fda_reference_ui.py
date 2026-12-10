@@ -17,7 +17,8 @@ import streamlit as st
 from dmf_reference_ui import render_dmf_import, render_dmf_results
 from fda_product_import import MAX_UPLOAD_BYTES, parse_fda_products
 from fda_reference_catalog import (
-    STARTER_CATALOG, MethodReference, ProductReference, ReferenceSource, related_ingredient_references, search_ingredients, search_references,
+    STARTER_CATALOG, MethodReference, ProductReference, ReferenceSource, related_compendial_references,
+    related_ingredient_references, search_ingredients, search_references,
 )
 
 from mfds_reference import MfdsLookupError, search_mfds_products
@@ -456,7 +457,9 @@ def _overview_entry(
             for group in tests.values()
         ]
         if not rows:
-            rows.append(f'<p class="ref-criteria-missing">{unknown}</p>{_source_html(record.identity_source, lang)}')
+            detail = ("제품 식별은 확인 · 해당 품목의 승인 기시법·기준은 이 출처에서 미확인" if ko else
+                      "Product identity located · the product's approved procedure and criteria are unconfirmed in this source") if record.kind == "product" else unknown
+            rows.append(f'<p class="ref-criteria-missing">{unknown}</p><p>{escape(detail)}</p>{_source_html(record.identity_source, lang)}')
         contents.html(
             '<article class="ref-overview">'
             f'<span class="ref-kicker">{escape(_kind_label(record.kind, lang))}</span><h4>{escape(_title(record, lang))}</h4>'
@@ -495,6 +498,55 @@ def _render_region_list(
                     _overview_entry(record, (), lang, go_to_page)
 
 
+def _open_compendial_review(record: ProductReference, lang: str, go_to_page) -> None:
+    from method_reference_ui import start_reference
+    start_reference(record, lang)
+    go_to_page("method")
+
+
+def _render_product_method_bridge(matches, compendial, lang, go_to_page, *, prefix):
+    """Connect brand identities to separate monographs without assigning them."""
+    if not compendial:
+        return
+    products = [record for record in matches if record.kind == "product" and record.reference_type != "compendial"]
+    if not products:
+        return
+    ko = lang == "ko"
+    st.markdown("### 제품명 → 성분 → 기시법 근거" if ko else "### Product → ingredient → analytical references")
+    st.caption("브랜드명만으로 함량·제형을 확정하지 않습니다. 아래는 검색된 제품 후보이며, 서방정·어린이용·복합제 전체 목록은 아닙니다."
+               if ko else "A brand alone does not establish strength or form. These are matching candidates, not a complete list of extended-release, children's or combination products.")
+    by_key = {record.key: record for record in products}
+    selected = st.selectbox("확인할 완제품 · 함량·제형·국가 선택" if ko else "Select the product, strength, form and market",
+                            list(by_key), index=None, placeholder="제품 후보를 선택하세요" if ko else "Choose a product candidate",
+                            format_func=lambda key: f"{_title(by_key[key], lang)} · {by_key[key].dosage_form.text(lang)} · {_region(by_key[key].jurisdiction, lang)}",
+                            key=prefix + "_linked_product")
+    if selected is not None:
+        record = by_key[selected]
+        st.write(("연결 성분 · " if ko else "Linked ingredient · ") + " / ".join(item.text(lang) for item in record.ingredients))
+        st.link_button("선택한 제품의 식별 원문" if ko else "Selected product identity source", record.identity_source.url)
+        compendial = related_compendial_references((record,), compendial)
+        if not compendial:
+            st.info("선택한 제품의 제형·성분에 연결할 일반 각조가 없습니다. 해당 제품의 승인 기시법과 적용 각조를 확인하세요."
+                    if ko else "No general monograph matches the selected product's form and ingredients. Check its approved procedure and applicable monograph.")
+            return
+    else:
+        st.caption("아래 각조는 검색된 일반 정제 후보의 참고자료입니다. 제품을 선택하면 해당 제형·성분에 맞는 연결만 표시합니다."
+                   if ko else "The monographs below are references for matching conventional-tablet candidates. Selecting a product restricts them to its form and ingredients.")
+    st.info("제품 식별 근거와 약전 참고 기준을 연결했습니다. 해당 브랜드의 승인 기시법·출하규격은 별도 확인 대상입니다."
+            if ko else "Product identities are connected to compendial references. The brand's approved procedure and release specification still require separate confirmation.")
+    for record in compendial:
+        for method in record.methods:
+            criterion = method.criterion.text(lang) if method.criterion else ("기준 미확인" if ko else "Criterion unconfirmed")
+            st.html('<div class="ref-method"><strong>' + escape(record.name.text(lang)) + '</strong><p>' + escape(criterion) + '</p><p>'
+                    + ("완제 일반 각조의 공개 정의 · 상세 시험방법은 공개 미리보기에서 미확인" if ko else "General tablet monograph public definition · detailed procedure unavailable in the preview")
+                    + '</p>' + _source_html(method.source, lang) + '</div>')
+        if go_to_page is not None:
+            st.button("이 약전 기준으로 새 검토" if ko else "Start a separate monograph review", key=prefix + "_start_" + record.key,
+                      icon=":material/science:", on_click=_open_compendial_review, args=(record, lang, go_to_page))
+    st.caption("원료의 건조물 함량 기준과 완제의 표시량 기준은 구분합니다. 참고값을 타이레놀 승인규격으로 자동 적용하지 않습니다."
+               if ko else "Drug-substance dried-basis content and tablet label-claim content stay separate. Reference values are not applied as a Tylenol approved specification.")
+
+
 def _render_country_overview(
     catalog: tuple[ProductReference, ...], lang: str, go_to_page: Callable[[str], None],
 ) -> None:
@@ -510,6 +562,8 @@ def _render_country_overview(
                 if ko else "No matches in the current public reference collection. Try the ingredient in English or search by product name.")
         return
     related = related_ingredient_references(query, matches, catalog)
+    compendial = related_compendial_references(matches, catalog)
+    _render_product_method_bridge(matches, compendial, lang, go_to_page, prefix="reference")
     regions = defaultdict(list)
     # Preserve at least one listing for every represented country or region
     # when a large imported US catalog matches the same query.
@@ -560,9 +614,10 @@ def _render_review_results(catalog: tuple[ProductReference, ...], lang: str, go_
     catalog = _catalog_for_query(query, catalog, lang, widget_prefix="reference_review")
     matches = search_references(query, catalog)
     related = related_ingredient_references(query, matches, catalog)
+    compendial = related_compendial_references(matches, catalog)
     shown = matches[:RESULT_LIMIT]
     choices = st.session_state.get("reference_choices", [])
-    shown_by_key = {record.key: record for record in (*shown, *related)}
+    shown_by_key = {record.key: record for record in (*shown, *related, *compendial)}
     related_keys = {record.key for record in related}
     if st.session_state.get("reference_last_review_query") != query:
         if not st.session_state.get("reference_kept_selection", False):
@@ -593,11 +648,13 @@ def _render_review_results(catalog: tuple[ProductReference, ...], lang: str, go_
 
     if not shown_by_key:
         return
+    _render_product_method_bridge(matches, compendial, lang, go_to_page, prefix="reference_review")
     from method_reference_ui import render_comparison as render_material_comparison
     render_material_comparison(query, lang)
     def option_label(key: str) -> str:
         record = shown_by_key[key]
-        context = ("원료 참고 · " if ko else "Drug substance reference · ") if key in related_keys else ""
+        context = (("완제 일반 각조 · " if ko else "General tablet monograph · ") if record.reference_type == "compendial" else
+                   ("원료 참고 · " if ko else "Drug substance reference · ") if key in related_keys else "")
         return f"{context}{_title(record, lang)} · {_scope(record, lang)}"
 
     st.session_state.reference_comparison = choices
@@ -785,6 +842,10 @@ def render_ingredient_lookup(query: str, lang: str, *, from_product: bool, selec
     else:
         st.info("이 원료의 허용기준과 시험방법은 현재 수록된 자료에서 미확인입니다." if ko
                 else "Acceptance criteria and methods for this ingredient are unconfirmed in the current sources.")
+
+    if from_product:
+        compendial = related_compendial_references(match.products, catalog)
+        _render_product_method_bridge(match.products, compendial, lang, None, prefix=selection_key)
 
     if match.products:
         name = "관련 완제 품목 정보" if ko else "Related finished product identities"

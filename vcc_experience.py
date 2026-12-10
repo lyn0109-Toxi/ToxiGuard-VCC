@@ -7,8 +7,8 @@ import streamlit as st
 
 COPY = {
     "ko": {
-        "title": "CMC 근거를 연결하고,\n검토를 명확하게.",
-        "description": "문서와 시험 결과를 같은 맥락에서 검토하세요. 원문부터 확인값, 보완사항까지 근거가 이어집니다.",
+        "title": "문서에서 근거까지,\n한눈에 검토하세요.",
+        "description": "CTD·CMC 문서의 제품·품질·독성을 정리하고, 차이의 근거와 원인을 확인하세요.",
         "reference_label": "성분명 또는 제품명",
         "reference_example": "예: 텔미사르탄, 트윈스타 40/5",
         "reference_action": "기시법·기준 비교",
@@ -33,8 +33,8 @@ COPY = {
         "score_note": "준비도와 검토 상태는 입력값을 요약한 내부 점검 지표입니다. 규제기관의 평가나 허가 가능성을 뜻하지 않습니다.",
     },
     "en": {
-        "title": "A clearer path\nthrough CMC evidence.",
-        "description": "Bring documents and test results into context. Connect each source to checked values and the next review action.",
+        "title": "From documents\nto clearer evidence.",
+        "description": "Review CTD and CMC evidence for product, quality and toxicology. Trace differences and investigate causes.",
         "reference_label": "Active ingredient or product name",
         "reference_example": "e.g. telmisartan, Twynsta 40/5",
         "reference_action": "Compare methods and criteria",
@@ -101,54 +101,42 @@ def render_landing(lang: str, go_to_page: Callable, language_selector: Callable)
         f'<p>{escape(c["description"])}</p></div>'
         f'<div class="vcc-hero-visual" aria-hidden="true">{landing_hero_image(lang)}</div></section>'
     )
-    st.caption(c["sample_note"])
-    with st.container(border=True, key="vcc_studio_entry"):
-        studio_intro, studio_action = st.columns([3, 1.3], vertical_alignment="center")
-        with studio_intro:
-            st.markdown("### " + ("근거를 잇고, 차이의 원인을 찾다" if lang == "ko" else "Connect sources and investigate the cause"))
-            st.caption("항목 선택 → 원문 근거 → 가설과 검증 → 배치·문서 영향 → 검토 기록" if lang == "ko" else "Choose a topic → source evidence → hypotheses and checks → impact → review record")
-        studio_action.button("검토 스튜디오 열기" if lang == "ko" else "Open review studio", key="landing_studio_button", icon=":material/account_tree:",
-                             width="stretch", type="primary", on_click=go_to_page, args=("studio",))
-    action_icons = {"intake": ":material/folder_open:", "validation": ":material/calculate:", "method": ":material/science:", "response": ":material/description:"}
+    ko = lang == "ko"
+    actions = (("문서 검토", "Review documents", "제품·품질·독성 요약과 문서 비교", "Product, quality, toxicology and comparison", "landing_ctd_button", "ctd", ":material/auto_stories:"),
+               ("분석법·계산", "Methods and calculations", "시험법 설정과 조제·밸리데이션", "Method setup, preparation and validation", "landing_method_button", "method", ":material/science:"),
+               ("차이·원인 조사", "Investigate differences", "근거 → 가설 → 검증 → 영향", "Evidence → hypothesis → checks → impact", "landing_studio_button", "studio", ":material/account_tree:"))
     with st.container(key="vcc_landing_actions"):
-        for column, (label, key, target) in zip(st.columns(len(LANDING_ACTIONS)), LANDING_ACTIONS):
-            column.button(c[label], key=key, icon=action_icons[target], width="stretch", type="primary" if target == "intake" else "secondary",
+        for column, (kr, en, kr_detail, en_detail, key, target, icon) in zip(st.columns(3), actions):
+            with column:
+                st.button(kr if ko else en, key=key, icon=icon, width="stretch", type="primary" if target == "ctd" else "secondary",
                           on_click=go_to_page, args=(target,))
-
-    with st.container(key="vcc_landing_entry"):
-        lookup, tools = st.columns([4, 1.22], vertical_alignment="center")
-        with lookup, st.container(key="vcc_reference_lookup"), st.form("vcc_reference_lookup_form", border=False):
+                st.caption(kr_detail if ko else en_detail)
+    st.markdown(f'<ol class="vcc-flow" role="list">{steps}</ol>', unsafe_allow_html=True)
+    with st.expander("VCC Functional diagram · 전체 업무 흐름" if ko else "VCC Functional diagram · complete workflow", expanded=False):
+        from vcc_functional_diagram import diagram_html, diagram_svg
+        st.html(diagram_html(lang))
+        st.download_button("다이어그램 SVG 받기" if ko else "Download diagram SVG", diagram_svg(lang, animated=False),
+                           file_name="VCC_Functional_Diagram.svg", mime="image/svg+xml", key="landing_diagram_download", on_click="ignore")
+    with st.expander("VCC 기능 안내 · 입력에서 결과까지" if ko else "VCC feature guide · input to output", expanded=False):
+        from vcc_feature_guide import render as render_feature_guide
+        render_feature_guide(lang, go_to_page)
+    with st.expander("기준 조회·문서 접수·기타 도구" if ko else "References, document intake and other tools", expanded=False):
+        with st.container(key="vcc_reference_lookup"), st.form("vcc_reference_lookup_form", border=False):
             query, compare = st.columns([3, 1], vertical_alignment="bottom")
             query.text_input(c["reference_label"], value=st.session_state.get("reference_query", ""),
                              placeholder=c["reference_example"], max_chars=150, key="landing_reference_query")
             compare.form_submit_button(c["reference_action"], type="primary", width="stretch",
                                        icon=":material/compare_arrows:", on_click=open_reference)
-        tools.button("CTD 요약·누락 검토" if lang == "ko" else "CTD summaries and gaps", key="landing_ctd_button",
-                     icon=":material/auto_stories:", width="stretch", on_click=go_to_page, args=("ctd",))
-        tools.button(c["extract"], key="landing_extract_button", icon=":material/document_scanner:",
-                     width="stretch", on_click=go_to_page, args=("extract",))
-    st.markdown(f'<ol class="vcc-flow" role="list">{steps}</ol>', unsafe_allow_html=True)
-    with st.expander("VCC 기능 안내 · 입력에서 결과까지" if lang == "ko" else "VCC feature guide · input to output", expanded=False):
-        from vcc_feature_guide import render as render_feature_guide
-        render_feature_guide(lang, go_to_page)
-
-    st.markdown(f'<div class="vcc-section-label">{escape(c["example"])}</div>', unsafe_allow_html=True)
-    example = "".join(
-        f'<div><dt><span class="vcc-example-icon" aria-hidden="true">{symbol}</span>{escape(label)}</dt>'
-        f'<dd>{escape(note)}</dd></div>'
-        for symbol, (label, note) in zip(("!", "?", "↗"), c["example_rows"])
-    )
-    st.html(f'<dl class="vcc-example">{example}</dl>')
-    with st.container(key="vcc_trace_entry"):
-        intro, action = st.columns([3, 1.5], vertical_alignment="center")
-        with intro:
-            title = "근거·변경 추적" if lang == "ko" else "Evidence & change trace"
-            detail = "방법 이력, 시험 실행, 원문 불일치를 연결해 검토하세요." if lang == "ko" else "Connect method history, test runs and source discrepancies."
-            st.markdown(f'<div class="vcc-trace-intro"><strong>{title}</strong><p>{detail}</p></div>', unsafe_allow_html=True)
-        action.button("추적 작업공간 열기" if lang == "ko" else "Open evidence trace", key="landing_trace_button",
-                      icon=":material/hub:", width="stretch", on_click=go_to_page, args=("trace",))
-    st.write("")
-    st.button(c["case"], key="landing_case_button", on_click=go_to_page, args=("case",))
+        secondary = ((c["start"], "landing_enter_button", "intake"),
+                     (c["validation_start"], "landing_validation_button", "validation"),
+                     (c["preview"], "landing_preview_button", "response"),
+                     (c["extract"], "landing_extract_button", "extract"),
+                     ("근거·변경 추적" if ko else "Evidence trace", "landing_trace_button", "trace"),
+                     (c["case"], "landing_case_button", "case"))
+        columns = st.columns(2)
+        for index, (label, key, target) in enumerate(secondary):
+            columns[index % 2].button(label, key=key, width="stretch", on_click=go_to_page, args=(target,))
+    st.caption(c["sample_note"])
     with st.expander(c["scope"]):
         st.write(c["scope_text"])
         st.caption(c["session"])

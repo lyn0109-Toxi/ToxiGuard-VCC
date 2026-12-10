@@ -101,18 +101,19 @@ STYLE = """<style>
 .vcc-domain-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:13px 0 18px}
 .vcc-domain{padding:18px 19px;border:1px solid #d4e5e5;border-radius:14px;background:linear-gradient(135deg,#fff,#eff7f4);color:#50717a;min-width:0;font-size:.76rem}
 .vcc-domain b{display:block;font-size:1.9rem;font-weight:650;color:#205f5b;line-height:1.35;margin-bottom:5px}
-.vcc-domain small{display:block;color:#7b8f95;font-size:.68rem;margin-top:7px;line-height:1.6}
+.vcc-domain small{display:block;color:#526d76;font-size:.68rem;margin-top:7px;line-height:1.6}
 .vcc-data-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:9px;margin:12px 0 17px}
-.vcc-datum{border:1px solid #dce7e8;background:white;border-radius:11px;padding:14px 16px;min-width:0}.vcc-datum small{display:block;color:#6c858c;font-size:.73rem;margin-bottom:7px}.vcc-datum strong{display:block;color:#2a5561;font-size:.96rem;line-height:1.7;overflow-wrap:anywhere}
+.vcc-datum{border:1px solid #dce7e8;background:white;border-radius:11px;padding:14px 16px;min-width:0}.vcc-datum small{display:block;color:#526d76;font-size:.73rem;margin-bottom:7px}.vcc-datum strong{display:block;color:#2a5561;font-size:.96rem;line-height:1.7;overflow-wrap:anywhere}
 .vcc-record{border:1px solid #d4e4e5;border-radius:16px;padding:21px 23px;background:linear-gradient(130deg,#fff,#f3f8f8);margin:12px 0}
 .vcc-record h3{font-size:1.13rem!important;color:#255463;line-height:1.6;margin:5px 0 12px!important;padding:0!important}.vcc-record p{font-size:.87rem;color:#4e6c75;line-height:1.85;white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0}
-.vcc-status{display:inline-block;padding:4px 9px;border-radius:20px;background:#e7f3ec;color:#3c7565;font-size:.7rem}.vcc-status.attention{background:#fff1dc;color:#916427}.vcc-status.pending{background:#edf1f4;color:#627d89}
-.vcc-steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:16px 0}.vcc-step{position:relative;padding:16px;border:1px solid #d7e5e6;border-radius:12px;background:#fff;min-width:0}.vcc-step small{display:block;color:#5d8c84;font-size:.72rem;margin-bottom:10px}.vcc-step p{font-size:.84rem;line-height:1.8;color:#355c67;overflow-wrap:anywhere;white-space:pre-wrap;margin:0}.vcc-step:not(:last-child)::after{content:'→';position:absolute;right:-10px;top:18px;color:#84aaa3;background:#f5f8f9;z-index:1}
+.vcc-control-record{background:#fff;padding:22px 23px;border-radius:15px}.vcc-control-record h3{margin:10px 0 15px!important;font-size:1.03rem!important}.vcc-control-result small{display:block;color:#526d76;font-size:.73rem;margin-bottom:5px}.vcc-control-result strong{display:block;color:#174f53;font-size:clamp(1.45rem,2vw,1.9rem);font-weight:650;line-height:1.45;overflow-wrap:anywhere;white-space:pre-wrap}.vcc-control-unit{display:inline-block;font-size:.85rem;font-weight:500;color:#526d76;margin-left:7px}.vcc-control-criterion{display:grid;grid-template-columns:auto minmax(0,1fr);gap:12px;align-items:baseline;margin-top:16px;padding:12px 0;border-top:1px solid #e3ebed;border-bottom:1px solid #e3ebed;font-size:.79rem;line-height:1.75}.vcc-control-criterion span{color:#526d76}.vcc-control-criterion b{font-weight:550;color:#2a5561;overflow-wrap:anywhere;white-space:pre-wrap}.vcc-control-meta{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:14px 0 0}.vcc-control-meta div{min-width:0}.vcc-control-meta dt{font-size:.71rem;color:#526d76;margin-bottom:4px}.vcc-control-meta dd{margin:0;color:#315866;font-size:.8rem;line-height:1.65;overflow-wrap:anywhere;white-space:pre-wrap}
+.vcc-status{display:inline-block;padding:4px 9px;border-radius:20px;background:#e7f3ec;color:#326857;font-size:.7rem}.vcc-status.attention{background:#fff1dc;color:#83561c}.vcc-status.pending{background:#edf1f4;color:#4d6875}
+.vcc-steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:16px 0}.vcc-step{position:relative;padding:16px;border:1px solid #d7e5e6;border-radius:12px;background:#fff;min-width:0}.vcc-step small{display:block;color:#526d76;font-size:.72rem;margin-bottom:10px}.vcc-step p{font-size:.84rem;line-height:1.8;color:#355c67;overflow-wrap:anywhere;white-space:pre-wrap;margin:0}.vcc-step:not(:last-child)::after{content:'→';position:absolute;right:-10px;top:18px;color:#84aaa3;background:#f5f8f9;z-index:1}
 .vcc-composition{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}.vcc-component{padding:12px 15px;border:1px solid #d4e5e0;border-radius:11px;background:#f0f7f3;flex:1;min-width:160px}.vcc-component b{display:block;font-size:.88rem;color:#2d665c}.vcc-component span{font-size:.78rem;color:#52766e;display:block;margin-top:6px;overflow-wrap:anywhere}
-.vcc-plot{padding:20px;border:1px solid #d7e5e7;border-radius:14px;background:#fbfdfc;margin:14px 0}.vcc-plot p{font-size:.73rem;color:#6a818b;margin:7px 0 0;line-height:1.7}
+.vcc-plot{padding:20px;border:1px solid #d7e5e7;border-radius:14px;background:#fbfdfc;margin:14px 0}.vcc-plot p{font-size:.73rem;color:#526d76;margin:7px 0 0;line-height:1.7}
 .vcc-dose-axis{position:relative;height:130px;margin:24px 45px 0}.vcc-dose-track{position:absolute;top:48px;left:0;right:0;height:8px;border-radius:8px;background:#d5e3e6}.vcc-dose-dot{position:absolute;top:46px;width:12px;height:12px;border-radius:50%;background:#548f9f;transform:translateX(-50%)}.vcc-dose-label{position:absolute;width:110px;transform:translateX(-50%);text-align:center;font-size:.72rem;color:#426876;line-height:1.4}.vcc-noael-marker{position:absolute;top:18px;transform:translateX(-50%);width:0;height:0;border-left:7px solid transparent;border-right:7px solid transparent;border-top:12px solid #b87c40}.vcc-noael-label{position:absolute;top:-4px;width:90px;text-align:center;transform:translateX(-50%);font-size:.67rem;color:#8d672f}
 @keyframes vcc-domain-reveal{from{opacity:0;transform:translateY(7px)}to{opacity:1;transform:translateY(0)}}
-@media(prefers-reduced-motion:no-preference){.vcc-domain,.vcc-record,.vcc-step,.vcc-datum{animation:vcc-domain-reveal .32s ease-out both}}
+@media(prefers-reduced-motion:no-preference){.vcc-record:not(.vcc-control-record){animation:vcc-domain-reveal .3s ease-out both}}
 @media(max-width:750px){.vcc-domain-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.vcc-steps{grid-template-columns:repeat(2,minmax(0,1fr))}.vcc-step::after{display:none}}
 </style>"""
 
@@ -222,15 +223,24 @@ def _control_record(row, series, lang):
     status, tone = statuses.get(row.get("comparison"), statuses["unassessed"])
     if row.get("evidence_status") == "criterion_only":
         status, tone = _t(lang, "관리 기준 식별 · 결과 미식별", "Criterion identified · result not identified"), "pending"
-    st.html(f'<article class="vcc-record"><span class="vcc-status {tone}">{escape(status)}</span><h3>{escape(str(row.get("test", "")))}</h3>'
-            + _facts([(_t(lang, "관리 기준", "Criterion"), row.get("criterion")), (_t(lang, "문서 기재 결과", "Reported result"), row.get("result")),
-                      (_t(lang, "시험법", "Method"), row.get("method")), (_t(lang, "배치", "Batch"), row.get("batch"))], lang) + '</article>')
-    graph = metric_range(row, lang)
+    criterion_only = row.get("evidence_status") == "criterion_only"
+    primary_label, secondary_label = (_t(lang, "관리 기준", "Criterion"), _t(lang, "문서 기재 결과", "Reported result")) if criterion_only else (_t(lang, "문서 기재 결과", "Reported result"), _t(lang, "관리 기준", "Criterion"))
+    primary_value, secondary_value = (row.get("criterion"), row.get("result")) if criterion_only else (row.get("result"), row.get("criterion"))
+    unit = str(row.get("unit") or "").strip()
+    unit_html = f'<span class="vcc-control-unit">{escape(unit)}</span>' if unit and _has_value(primary_value) and unit.casefold() not in str(primary_value).casefold() else ""
+    token = sha256(json.dumps({key: row.get(key) for key in ("id", "document_id", "source_ref", "result", "criterion")}, sort_keys=True, ensure_ascii=False, default=str).encode()).hexdigest()[:12]
+    motion = f'vcc-control-select-{token}'
+    st.html(f'<style>@keyframes {motion}{{from{{opacity:0;transform:translateY(5px)}}to{{opacity:1;transform:translateY(0)}}}}'
+            f'@media(prefers-reduced-motion:no-preference){{.vcc-control-record[data-selection="{token}"]{{animation:{motion} .3s ease-out both}}}}</style>'
+            f'<article class="vcc-record vcc-control-record" data-selection="{token}"><span class="vcc-status {tone}">{escape(status)}</span><h3>{escape(str(row.get("test", "")))}</h3>'
+            f'<div class="vcc-control-result"><small>{escape(primary_label)}</small><strong>{escape(_value(primary_value, lang))}{unit_html}</strong></div>'
+            f'<div class="vcc-control-criterion"><span>{escape(secondary_label)}</span><b>{escape(_value(secondary_value, lang))}</b></div>'
+            '<dl class="vcc-control-meta">' + ''.join(f'<div><dt>{escape(label)}</dt><dd>{escape(_value(value, lang))}</dd></div>' for label, value in
+                [(_t(lang, "시험법", "Method"), row.get("method")), (_t(lang, "배치", "Batch"), row.get("batch"))]) + '</dl></article>')
+    timeline = observation_timeline(series, row, lang)
+    graph = timeline or metric_range(row, lang)
     if graph:
         st.html(graph)
-    timeline = observation_timeline(series, row, lang)
-    if timeline:
-        st.html(timeline)
     _evidence(row, lang, _t(lang, "관리항목 근거·출처", "Control-item evidence"))
 
 
