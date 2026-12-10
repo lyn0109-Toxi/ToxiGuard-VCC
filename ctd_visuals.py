@@ -69,10 +69,27 @@ def observation_timeline(rows: list[dict], selected: dict, lang: str = "ko") -> 
     table = reference.get("table")
     if table is None:
         return ""
-    series = [row for row in rows if row.get("record_kind") == "timepoint_observation"
-              and row.get("document_id") == selected.get("document_id")
-              and row.get("source_ref", {}).get("table") == table
-              and row.get("test") == selected.get("test") and row.get("batch") == selected.get("batch")]
+    fields = ("document_id", "test", "batch", "entity", "analyte", "method", "basis")
+    candidates = [row for row in rows if row.get("record_kind") == "timepoint_observation"
+                  and all((row.get(field) or "") == (selected.get(field) or "") for field in fields)
+                  and all(row.get("source_ref", {}).get(field) == reference.get(field) for field in ("format", "part", "sheet", "table"))]
+    # A blank is a missing observation, not a declared measurement unit. It can
+    # share a navigation context only when the rest of that source series has a
+    # single explicit unit. Its source unit remains blank and is never plotted.
+    known_units = {row.get("unit") for row in candidates if row.get("unit")}
+    selected_unit = selected.get("unit") or ""
+    selected_missing = selected.get("result") is None or not str(selected.get("result", "")).strip()
+    effective_unit = next(iter(known_units)) if selected_missing and not selected_unit and len(known_units) == 1 else selected_unit
+    series = []
+    for row in candidates:
+        unit = row.get("unit") or ""
+        missing = row.get("result") is None or not str(row.get("result", "")).strip()
+        if unit == effective_unit:
+            if not unit and missing and len(known_units) == 1:
+                continue
+            series.append(row)
+        elif effective_unit and not unit and missing and known_units == {effective_unit}:
+            series.append(row)
     if not 2 <= len(series) <= 24:
         return ""
     numeric = [row for row in series if isinstance(row.get("value"), (int,float)) and math.isfinite(row["value"]) and row.get("unit")]
@@ -82,8 +99,8 @@ def observation_timeline(rows: list[dict], selected: dict, lang: str = "ko") -> 
     can_scale = len(units) == 1 and len(bases) == 1 and "ambiguous" not in bases and maximum > 0 and all(row["value"] >= 0 for row in numeric)
     points = []
     for row in series:
-        missing = not str(row.get("result", "")).strip()
-        raw = row.get("result") or ("미기재" if lang == "ko" else "Not reported")
+        missing = row.get("result") is None or not str(row.get("result", "")).strip()
+        raw = ("미기재" if lang == "ko" else "Not reported") if missing else row.get("result")
         bar = ""
         if can_scale and row in numeric:
             width = 100 * row["value"] / maximum

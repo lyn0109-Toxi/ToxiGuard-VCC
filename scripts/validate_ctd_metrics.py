@@ -96,6 +96,33 @@ class CTDMetricsChecks(unittest.TestCase):
         self.assertIn("&lt;img",result)
         self.assertEqual(observation_timeline(rows,{**rows[0],"record_kind":"different"}),"")
 
+    def test_shared_timepoint_graph_never_combines_other_analytes_or_conditions(self):
+        from ctd_visuals import observation_timeline
+        base={"record_kind":"timepoint_observation","document_id":"source","test":"Assay","batch":"SYN","analyte":"AS","method":"HPLC","entity":"product","basis":"label","unit":"%","source_ref":{"format":"docx","table":1}}
+        first={**base,"timepoint":"Initial","result":"98 %","value":98}
+        second={**base,"timepoint":"6M","result":"97 %","value":97}
+        for field,value in [("analyte","S"),("method","Other method"),("entity","substance"),("basis","dry"),("unit","mg")]:
+            other={**base,field:value,"timepoint":"6M","result":"74.6","value":74.6}
+            self.assertEqual(observation_timeline([first,other],first),"")
+            graph=observation_timeline([first,second,other],first)
+            self.assertNotIn("74.6",graph)
+            self.assertIn("97 %",graph)
+
+    def test_timepoint_missing_unit_never_imputes_a_value_or_joins_ambiguous_units(self):
+        from ctd_visuals import observation_timeline
+        base={"record_kind":"timepoint_observation","document_id":"source","test":"Assay","batch":"SYN","basis":"label","unit":"%","source_ref":{"format":"docx","table":1}}
+        first={**base,"timepoint":"Initial","result":"98 %","value":98}
+        blank={**base,"timepoint":"12M","result":"","value":None,"unit":""}
+        nd={**base,"timepoint":"9M","result":"ND","value":None,"unit":""}
+        graph=observation_timeline([first,blank,nd],first)
+        self.assertIn("12M",graph)
+        self.assertIn("미기재",graph)
+        self.assertNotIn("9M",graph)
+        self.assertIsNone(blank["value"])
+        self.assertEqual(blank["unit"],"")
+        other={**base,"timepoint":"6M","result":"4 mg","value":4,"unit":"mg"}
+        self.assertEqual(observation_timeline([first,blank,other],first),"")
+
     def test_ranges_and_inclusive_boundaries(self):
         for result, expected in (("98.0", "within"), ("102", "within"), ("97.99", "outside"), ("102.01", "outside")):
             with self.subTest(result=result):

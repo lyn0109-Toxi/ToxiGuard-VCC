@@ -69,6 +69,7 @@ def _clear() -> None:
     st.session_state.pop(STATE_KEY, None)
     st.session_state.pop("_ctd_analysis_cache", None)
     st.session_state.pop("_vcc_comparison_choices", None)
+    st.session_state.pop("_vcc_intelligence_choices", None)
     st.session_state["ctd_upload_epoch"] = st.session_state.get("ctd_upload_epoch", 0) + 1
 
 
