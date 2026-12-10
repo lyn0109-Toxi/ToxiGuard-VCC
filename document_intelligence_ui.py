@@ -249,16 +249,18 @@ def _quality(data, lang, prefix):
     if composition:
         preview, seen = [], set()
         for row in composition:
-            token = tuple(str(row.get(key, "")) for key in ("component", "amount", "function"))
+            token = tuple(str(row.get(key, "")) for key in ("component", "amount", "function", "strength", "evidence_status"))
             if token not in seen:
                 seen.add(token)
                 preview.append(row)
         st.html('<div class="vcc-composition">' + ''.join(
-            f'<div class="vcc-component"><b>{escape(str(row.get("component", "")))}</b><span>{escape(str(row.get("amount", "")))}</span><span>{escape(str(row.get("function", "")))}</span></div>'
+            f'<div class="vcc-component"><b>{escape(str(row.get("component", "")))}</b><span>{escape(str(row.get("amount", "")))}</span><span>{escape(str(row.get("strength", "")))} · {escape(str(row.get("function") or _t(lang,"역할 미기재","Role unstated")))}</span></div>'
             for row in preview[:3]) + '</div>')
         with st.expander(_t(lang, f"조성 전체 · 원문 {len(composition)}행", f"All composition · {len(composition)} source rows"), expanded=False):
             st.dataframe(pd.DataFrame([{
                 _t(lang,"성분","Component"):row.get("component",""), _t(lang,"분량","Amount"):row.get("amount",""),
+                _t(lang,"제품 함량 열","Presentation strength"):row.get("strength",""),
+                _t(lang,"값의 종류","Value kind"):row.get("evidence_status","source wording"),
                 _t(lang,"역할","Function"):row.get("function",""), _t(lang,"출처 문서","Source document"):row.get("document_name",""),
                 _t(lang,"원문 위치","Source location"):row.get("location",""),
                 _t(lang,"문서 식별자","Document ID"):str(row.get("document_id",""))[:16]

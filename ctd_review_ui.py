@@ -11,6 +11,7 @@ import streamlit as st
 from ctd_metrics import extract_ctd_metrics
 from ctd_review import build_ctd_review
 from ctd_digest import build_section_digest
+from ctd_overview import build_document_overview, overview_memo
 from ctd_visuals import STYLE, checklist_map, identity_cards, metric_range, observation_timeline, results_overview, risk_overview, section_lane, section_summary
 from document_insights import MAX_FILE_BYTES, extract_document
 from document_intelligence import build_document_intelligence
@@ -21,7 +22,7 @@ from document_comparison_ui import render as render_document_comparison
 STATE_KEY = "ctd_reading_documents"
 MAX_DOCUMENTS = 10
 MAX_TOTAL_BYTES = 100 * 1024 * 1024
-ANALYSIS_BUILD = "2026-12-10.2"
+ANALYSIS_BUILD = "2026-12-10.3"
 SCOPES = {
     "quality": ("품질 전체 · 원료 + 완제", "Quality · substance + product"),
     "substance": ("원료의약품 · 3.2.S", "Drug substance · 3.2.S"),
@@ -70,6 +71,9 @@ def _clear() -> None:
     st.session_state.pop("_ctd_analysis_cache", None)
     st.session_state.pop("_vcc_comparison_choices", None)
     st.session_state.pop("_vcc_intelligence_choices", None)
+    for key in list(st.session_state):
+        if key.startswith("ctd_overview_"):
+            st.session_state.pop(key, None)
     st.session_state["ctd_upload_epoch"] = st.session_state.get("ctd_upload_epoch", 0) + 1
 
 
@@ -82,7 +86,7 @@ def _analysis(records, scope):
         report = build_ctd_review(records, scope)
         metrics = extract_ctd_metrics(report.get("sections", []))
         cached = {"signature": signature, "report": report, "metrics": metrics,
-                  "intelligence": build_document_intelligence(report, metrics), "digests": {}, "exports": {}}
+                  "intelligence": build_document_intelligence(report, metrics), "digests": {}, "exports": {}, "overviews": {}}
         st.session_state["_ctd_analysis_cache"] = cached
     return cached
 
@@ -355,12 +359,38 @@ def _gaps(report: dict, metrics: list[dict], lang: str) -> None:
                       "M4Q(R2) draft is kept separate from the R1 structure. M4 does not determine the studies needed for a particular application."))
 
 
+def _overview(report, metrics, lang, overview):
+    bi = lambda ko, en: ko if lang == "ko" else en
+    fingerprint = sha256('|'.join(str(d.get('id',d.get('file_id',''))) for d in report.get('documents',[])).encode()).hexdigest()[:10]
+    st.html('''<style>
+.ctd-brief{margin:12px 0 20px}.ctd-brief h3{font-size:1.35rem!important;margin:0 0 8px!important;padding:0!important;color:#214b56}.ctd-brief p{color:#526d76;line-height:1.75;margin:5px 0 14px}.ctd-brief-table{border-collapse:collapse;width:100%;font-size:.87rem}.ctd-brief-table th{width:20%;min-width:110px;text-align:left;vertical-align:top;color:#245d61;padding:14px 12px 14px 0;border-bottom:1px solid #dbe6e8}.ctd-brief-table td{padding:14px 0;border-bottom:1px solid #dbe6e8;line-height:1.8;color:#34545f}.ctd-brief-table small{display:block;font-size:.72rem;font-weight:400;color:#526d76;margin-top:4px}.ctd-brief-table tr.unidentified td{color:#64767d}
+@media(max-width:650px){.ctd-brief-table th{width:28%;min-width:85px}.ctd-brief-table{font-size:.82rem}}
+</style>'''+ '<section class="ctd-brief"><h3>'+escape(overview["title"])+ '</h3><p>'+escape(overview["intro"])+ '</p><table class="ctd-brief-table" aria-label="'+bi("문서 핵심 요약 7개 항목","Seven-category document overview")+'"><tbody>'+ ''.join(
+        '<tr class="'+('unidentified' if item['status']=='not_identified' else '')+'"><th scope="row">'+escape(item['title'])+'<small>'+escape(' · '.join(item['subgroups']))+'</small></th><td>'+escape(item['summary'])+'</td></tr>' for item in overview['categories'])+'</tbody></table></section>')
+    with st.expander(bi("항목별 세부 요약·근거 위치", "Category details and source locations"), expanded=False):
+        choices={item['key']:item for item in overview['categories']}
+        key=st.selectbox(bi("자세히 볼 항목", "Category to inspect"),list(choices),format_func=lambda value:choices[value]['title'],key="ctd_overview_category")
+        item=choices[key]
+        st.write(item['summary'])
+        if item['records']:
+            st.dataframe(pd.DataFrame([{bi('내용','Content'):row['text'],bi('문서','Document'):row.get('document_name',''),bi('위치','Location'):row.get('location','')} for row in item['records']]),hide_index=True,width='stretch')
+        sources=item['sources']
+        if sources:
+            index=st.selectbox(bi('연결된 섹션·위치','Linked section / location'),list(range(len(sources))),format_func=lambda n:f"{sources[n]['document_name']} · {sources[n].get('section_code') or '—'} · {sources[n]['location']}",key='ctd_overview_source_'+key+'_'+fingerprint)
+            source=sources[index]
+            section=next((s for s in report.get('sections',[]) if s['id']==source['section_id']),None)
+            if section:
+                st.html(section_summary(build_section_digest(section,metrics,lang),lang))
+            st.caption(bi('숫자·조건의 원문 위치입니다. 기준 적용·시험 성공·자료 완전성을 확정하지 않습니다.','Source locations support inspection; they do not establish applicability, successful tests or completeness.'))
+    st.download_button(bi('핵심 요약 받기','Download concise overview'),overview_memo(overview),file_name='VCC_CTD_overview.txt',mime='text/plain',key='ctd_overview_download',on_click='ignore')
+
+
 def render(lang: str = "ko") -> None:
     bi = lambda ko, en: ko if lang == "ko" else en
     st.html(STYLE + '<header class="ctd-hero"><div class="ctd-eyebrow">VCC / CTD READING DESK</div>'
             f'<h2>{bi("제품·품질·독성을, 한눈에.", "Product, quality and toxicology at a glance.")}</h2>'
-            f'<p>{bi("업로드 문서에서 원료·완제품 관리, 전임상 독성, 이슈 해결 근거를 연결하세요.", "Connect substance and product controls, nonclinical toxicology and issue-resolution evidence from your documents.")}</p>'
-            f'<div class="ctd-flow"><span>01 · {bi("제품·성분", "Product / ingredient")}</span><span>02 · {bi("품질 관리", "Quality controls")}</span><span>03 · {bi("전임상 독성", "Nonclinical toxicology")}</span><span>04 · {bi("해결 근거", "Resolution evidence")}</span></div></header>')
+            f'<p>{bi("문서를 불러오면 주요 내용을 7개 항목으로 간단히 요약하고 근거 위치를 연결합니다.", "Import documents for a concise seven-category overview linked to source locations.")}</p>'
+            '<div class="ctd-flow">'+''.join(f'<span>{i:02d} · {escape(ko if lang=="ko" else en)}</span>' for i,(ko,en) in enumerate((("제품정보","Product"),("품질관리","Quality"),("의약품동등성","Equivalence"),("안정성","Stability"),("전임상","Nonclinical"),("부작용 및 주의사항","Adverse effects / precautions"),("기타","Other")),1))+'</div></header>')
     _import_panel(lang, expanded=not st.session_state.get(STATE_KEY))
     records = st.session_state.get(STATE_KEY, [])
     if not records:
@@ -373,13 +403,18 @@ def render(lang: str = "ko") -> None:
     report, metrics, intelligence = analysis["report"], analysis["metrics"], analysis["intelligence"]
     if lang not in analysis["digests"]:
         analysis["digests"][lang] = {section["id"]:build_section_digest(section, metrics, lang) for section in report.get("sections", [])}
+    if lang not in analysis["overviews"]:
+        analysis["overviews"][lang] = build_document_overview(report, metrics, intelligence, lang)
+    overview = analysis["overviews"][lang]
+    _overview(report, metrics, lang, overview)
     display_report = {**report, "conflicts": intelligence["profile_conflicts"],
                       "risks": [risk for risk in report.get("risks", []) if risk.get("id") not in intelligence["excluded_identity_conflict_ids"]]}
-    st.html(identity_cards(intelligence["quality"].get("identity", {}), lang))
     stats = ((len(records), bi("가져온 문서", "Imported documents")),
              (sum(section.get("kind") == "content" for section in report.get("sections", [])), bi("식별한 본문 구간", "Located body sections")),
              (len(metrics), bi("표에서 읽은 결과", "Results read from tables")))
-    st.html('<div class="ctd-stats">' + ''.join(f'<span><b>{count}</b>{escape(label)}</span>' for count, label in stats) + '</div>')
+    with st.expander(bi("제품 세부정보·가져오기 현황", "Product details and import status"), expanded=False):
+        st.html(identity_cards(intelligence["quality"].get("identity", {}), lang))
+        st.html('<div class="ctd-stats">' + ''.join(f'<span><b>{count}</b>{escape(label)}</span>' for count, label in stats) + '</div>')
     if not intelligence["quality"].get("identity", {}).get("product") and not intelligence["quality"].get("identity", {}).get("ingredient"):
         st.warning(bi("이 문서가 어떤 제품의 CTD인지 아직 식별하지 못했습니다. 제품·성분 표기와 가이드라인·서식 여부를 확인하세요. 섹션 식별은 제품의 실제 제출 근거 확보와 별개입니다.",
                       "The CTD product has not been identified. Check product/ingredient wording and whether the source is guidance or a template. Located headings do not establish product-specific submission evidence."))
@@ -430,8 +465,8 @@ def render(lang: str = "ko") -> None:
     download, clear = st.columns([3, 1])
     if lang not in analysis["exports"]:
         snapshot = {**report, "metrics": metrics, "document_intelligence": intelligence, "section_digests": list(analysis["digests"][lang].values()),
-                    "summary_method": "structured_source_digest", "review_status": "unconfirmed"}
-        analysis["exports"][lang] = {"memo":summary_memo(display_report, metrics, lang, intelligence=intelligence),
+                    "document_overview": overview, "summary_method": "source_linked_category_summary", "review_status": "unconfirmed"}
+        analysis["exports"][lang] = {"memo":overview_memo(overview)+"\n\n"+summary_memo(display_report, metrics, lang, intelligence=intelligence),
                                      "json":json.dumps(snapshot, ensure_ascii=False, indent=2)}
     download.download_button(bi("섹션 요약·확인 메모 받기", "Download summaries and review memo"),
                              analysis["exports"][lang]["memo"], file_name="VCC_CTD_summary.md",

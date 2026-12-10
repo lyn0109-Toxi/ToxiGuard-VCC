@@ -41,6 +41,7 @@ jobs:
       - run: python scripts/validate_ctd_metrics.py
       - run: python scripts/validate_ctd_review_ui.py
       - run: python scripts/validate_ctd_digest.py
+      - run: python scripts/validate_ctd_overview.py
       - run: python scripts/validate_document_summary_ui.py
       - run: python scripts/validate_ctd_quality_insights.py
       - run: python scripts/validate_ctd_nonclinical.py
