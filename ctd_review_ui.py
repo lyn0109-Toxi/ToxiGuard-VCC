@@ -11,15 +11,17 @@ import streamlit as st
 from ctd_metrics import extract_ctd_metrics
 from ctd_review import build_ctd_review
 from ctd_digest import build_section_digest
-from ctd_visuals import STYLE, checklist_map, identity_cards, metric_range, results_overview, risk_overview, section_lane, section_summary
+from ctd_visuals import STYLE, checklist_map, identity_cards, metric_range, observation_timeline, results_overview, risk_overview, section_lane, section_summary
 from document_insights import MAX_FILE_BYTES, extract_document
 from document_intelligence import build_document_intelligence
 from document_intelligence_ui import render as render_document_intelligence
+from document_comparison_ui import render as render_document_comparison
 
 
 STATE_KEY = "ctd_reading_documents"
 MAX_DOCUMENTS = 10
 MAX_TOTAL_BYTES = 100 * 1024 * 1024
+ANALYSIS_BUILD = "2026-12-10.2"
 SCOPES = {
     "quality": ("품질 전체 · 원료 + 완제", "Quality · substance + product"),
     "substance": ("원료의약품 · 3.2.S", "Drug substance · 3.2.S"),
@@ -27,6 +29,7 @@ SCOPES = {
     "full": ("전체 CTD · 모듈 1–5", "Full CTD · modules 1–5"),
 }
 REASONS = {
+    "criterion_not_linked_to_observation": ("시점별 기재값입니다. 해당 결과와 기준의 적용 관계는 검토 전이며, 다른 표의 기준을 자동 연결하지 않았습니다.", "Reported time-point observation. Criterion applicability is unreviewed; limits from other tables were not joined automatically."),
     "ambiguous_units": ("단위 표기가 여러 가지입니다.", "Several units are declared."),
     "unit_not_declared": ("단위가 명시되지 않았습니다.", "No explicit unit is declared."),
     "unit_mismatch": ("기준과 결과의 단위가 다릅니다.", "Criterion and result units differ."),
@@ -64,7 +67,24 @@ def _follow_up(code: str) -> str:
 
 def _clear() -> None:
     st.session_state.pop(STATE_KEY, None)
+    st.session_state.pop("_ctd_analysis_cache", None)
+    st.session_state.pop("_vcc_comparison_choices", None)
+    st.session_state.pop("_vcc_intelligence_choices", None)
     st.session_state["ctd_upload_epoch"] = st.session_state.get("ctd_upload_epoch", 0) + 1
+
+
+def _analysis(records, scope):
+    """Reuse source analysis within this session, never in a shared cache."""
+    signature = sha256(json.dumps([ANALYSIS_BUILD, scope, [(record["file_id"],record["name"],record["result"]) for record in records]],
+                                  ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+    cached = st.session_state.get("_ctd_analysis_cache", {})
+    if cached.get("signature") != signature:
+        report = build_ctd_review(records, scope)
+        metrics = extract_ctd_metrics(report.get("sections", []))
+        cached = {"signature": signature, "report": report, "metrics": metrics,
+                  "intelligence": build_document_intelligence(report, metrics), "digests": {}, "exports": {}}
+        st.session_state["_ctd_analysis_cache"] = cached
+    return cached
 
 
 def _source(item: dict) -> None:
@@ -183,6 +203,7 @@ def _import_panel(lang: str, *, expanded: bool) -> None:
                 with st.status(bi("문서 구조와 근거를 읽고 있습니다…", "Reading structure and evidence…"), expanded=True) as status:
                     records = import_documents(files, lambda i, n, name: st.text(f"{i}/{n} · {name}"))
                     st.session_state[STATE_KEY] = records
+                    st.session_state.pop("_ctd_analysis_cache", None)
                     status.update(label=bi("가져오기 완료", "Import complete"), state="complete", expanded=False)
                 st.rerun()
             except ValueError as exc:
@@ -191,7 +212,7 @@ def _import_panel(lang: str, *, expanded: bool) -> None:
                       "Files and analysis remain in this session. Identified source information is summarised and visualised without sending documents to external AI services."))
 
 
-def _outline(report: dict, records: list[dict], metrics: list[dict], lang: str) -> None:
+def _outline(report: dict, records: list[dict], metrics: list[dict], lang: str, *, digests=None) -> None:
     bi = lambda ko, en: ko if lang == "ko" else en
     sections = report.get("sections", [])
     if not sections:
@@ -205,7 +226,7 @@ def _outline(report: dict, records: list[dict], metrics: list[dict], lang: str) 
     if not document_sections:
         st.warning(bi("이 파일에서 읽을 수 있는 텍스트를 찾지 못했습니다.", "No readable text was found in this file."))
         return
-    digests = {section["id"]: build_section_digest(section, metrics, lang) for section in document_sections}
+    digests = digests or {section["id"]: build_section_digest(section, metrics, lang) for section in document_sections}
     rows = [{bi("순서", "Order"): i, "CTD": section.get("code") or "—", bi("내용", "Content"): digests[section["id"]]["title"],
              bi("핵심 요약", "Summary"): digests[section["id"]]["overview"]}
             for i, section in enumerate(document_sections, 1)]
@@ -236,7 +257,7 @@ def _outline(report: dict, records: list[dict], metrics: list[dict], lang: str) 
             _source(section)
     record = next(record for record in records if record["file_id"] == file_id)
     st.download_button(bi("선택 문서 원본 받기", "Download original document"), record["content"],
-                       file_name=record["name"], key="ctd_original", icon=":material/download:")
+                       file_name=record["name"], key="ctd_original", icon=":material/download:", on_click="ignore")
 
 
 def _data(metrics: list[dict], lang: str) -> None:
@@ -250,12 +271,15 @@ def _data(metrics: list[dict], lang: str) -> None:
               "unassessed": bi("수치 대조 보류", "Numeric comparison pending")}
     rows = [{"CTD": m.get("section_code", ""), bi("시험항목", "Test"): m.get("test", ""),
              bi("배치", "Batch"): m.get("batch", ""), bi("기준", "Criterion"): m.get("criterion", ""),
-             bi("결과", "Result"): m.get("result", ""), bi("수치 대조", "Comparison"): labels[m["comparison"]],
+             bi("결과", "Result"): m.get("result", ""), bi("시점", "Time point"): m.get("timepoint", ""), bi("수치 대조", "Comparison"): labels[m["comparison"]],
              bi("출처", "Source"): f"{m.get('document_name', '')} · {m.get('location', '')}"} for m in metrics]
     with st.expander(bi("기준·결과 전체표", "All criteria and results"), expanded=False):
         st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
     metric = metrics[st.selectbox(bi("근거와 그래프로 볼 항목", "Choose a result to inspect"), list(range(len(metrics))),
-                                  format_func=lambda i: f"{i+1}. {metrics[i].get('test', '')} · {metrics[i].get('batch', '')}", key="ctd_metric")]
+                                  format_func=lambda i: f"{i+1}. {metrics[i].get('test', '')} · {metrics[i].get('batch', '')} · {metrics[i].get('timepoint', '')}", key="ctd_metric")]
+    timeline = observation_timeline(metrics, metric, lang)
+    if timeline:
+        st.html(timeline)
     if metric.get("comparison") == "outside":
         st.warning(bi("원문 기준과 단순 수치 대조에서 범위를 벗어났습니다. 시험법·배치·단위·환산·전사 오류부터 확인하세요.",
                       "The numeric value falls outside the source criterion. Check method, batch, units, conversion and transcription."))
@@ -280,8 +304,8 @@ def _data(metrics: list[dict], lang: str) -> None:
         st.caption(REASONS.get(metric["reason"], ("원문과 조건을 확인하세요.", "Check the source and conditions."))[lang != "ko"])
     with st.expander(bi("이 결과의 근거 원문·출처 상세", "Result source and evidence details"), expanded=False):
         _source(metric)
-    st.caption(bi("원문 표의 숫자를 대조한 참고 결과입니다. 출하 적합 판정이나 OOS 확정은 아닙니다. 최대 100개 결과를 표시하며, 비정형·이미지 표는 원문 확인이 필요합니다.",
-                  "A numeric comparison of source-table values; release suitability and OOS require review. At most 100 results are shown. Inspect unstructured and image tables in the original."))
+    st.caption(bi("원문 표의 참고 결과입니다. 출하 적합 판정이나 OOS 확정은 아닙니다. 최대 1,000개 결과를 표시하며, 비정형·이미지 표는 원문 확인이 필요합니다.",
+                  "Source-table reference values; release suitability and OOS require review. At most 1,000 results are shown. Inspect unstructured and image tables in the original."))
 
 
 def _gaps(report: dict, metrics: list[dict], lang: str) -> None:
@@ -345,9 +369,10 @@ def render(lang: str = "ko") -> None:
         return
     scope = st.selectbox(bi("누락을 확인할 범위", "Scope for evidence-gap review"), list(SCOPES),
                          format_func=lambda value: SCOPES[value][lang != "ko"], key="ctd_scope")
-    report = build_ctd_review(records, scope)
-    metrics = extract_ctd_metrics(report.get("sections", []))
-    intelligence = build_document_intelligence(report, metrics)
+    analysis = _analysis(records, scope)
+    report, metrics, intelligence = analysis["report"], analysis["metrics"], analysis["intelligence"]
+    if lang not in analysis["digests"]:
+        analysis["digests"][lang] = {section["id"]:build_section_digest(section, metrics, lang) for section in report.get("sections", [])}
     display_report = {**report, "conflicts": intelligence["profile_conflicts"],
                       "risks": [risk for risk in report.get("risks", []) if risk.get("id") not in intelligence["excluded_identity_conflict_ids"]]}
     st.html(identity_cards(intelligence["quality"].get("identity", {}), lang))
@@ -390,24 +415,29 @@ def render(lang: str = "ko") -> None:
                                        for row in report["composition"]]), hide_index=True, width="stretch")
             st.caption(bi("원문에 명시된 역할만 사용합니다. 첨가제를 유효성분으로 추정하지 않습니다.",
                           "Only explicitly stated functions are used to identify active ingredients."))
-    tabs = st.tabs([bi("제품·핵심 정보", "Product and key information"), bi("문서 순서 · 섹션 요약", "Document order · summaries"), bi("기준 · 결과", "Criteria · results"), bi("누락 · 검토 신호", "Gaps · review signals")])
+    tabs = st.tabs([bi("제품·핵심 정보", "Product and key information"), bi("문서 비교", "Document comparison"), bi("문서 순서 · 섹션 요약", "Document order · summaries"), bi("기준 · 결과", "Criteria · results"), bi("누락 · 검토 신호", "Gaps · review signals")])
     with tabs[0]:
         render_document_intelligence(report, metrics, lang, prefix="ctd_intelligence", intelligence=intelligence)
     with tabs[1]:
-        _outline(report, records, metrics, lang)
+        render_document_comparison(report, metrics, intelligence, lang)
     with tabs[2]:
-        _data(metrics, lang)
+        _outline(report, records, metrics, lang, digests=analysis["digests"][lang])
     with tabs[3]:
+        _data(metrics, lang)
+    with tabs[4]:
         _gaps(display_report, metrics, lang)
     st.divider()
     download, clear = st.columns([3, 1])
-    snapshot = {**report, "metrics": metrics, "document_intelligence": intelligence, "section_digests": [build_section_digest(section, metrics, lang) for section in report.get("sections", [])],
-                "summary_method": "structured_source_digest", "review_status": "unconfirmed"}
+    if lang not in analysis["exports"]:
+        snapshot = {**report, "metrics": metrics, "document_intelligence": intelligence, "section_digests": list(analysis["digests"][lang].values()),
+                    "summary_method": "structured_source_digest", "review_status": "unconfirmed"}
+        analysis["exports"][lang] = {"memo":summary_memo(display_report, metrics, lang, intelligence=intelligence),
+                                     "json":json.dumps(snapshot, ensure_ascii=False, indent=2)}
     download.download_button(bi("섹션 요약·확인 메모 받기", "Download summaries and review memo"),
-                             summary_memo(display_report, metrics, lang, intelligence=intelligence), file_name="VCC_CTD_summary.md",
-                             mime="text/markdown", key="ctd_memo_download", icon=":material/download:")
+                             analysis["exports"][lang]["memo"], file_name="VCC_CTD_summary.md",
+                             mime="text/markdown", key="ctd_memo_download", icon=":material/download:", on_click="ignore")
     clear.button(bi("CTD 분석 비우기", "Clear CTD analysis"), key="ctd_clear", on_click=_clear)
     with st.expander(bi("구조화한 분석 데이터 받기", "Download structured analysis data")):
         st.download_button(bi("근거·확인목록 JSON", "Evidence and checklist JSON"),
-                           json.dumps(snapshot, ensure_ascii=False, indent=2), file_name="VCC_CTD_review.json",
-                           mime="application/json", key="ctd_download")
+                           analysis["exports"][lang]["json"], file_name="VCC_CTD_review.json",
+                           mime="application/json", key="ctd_download", on_click="ignore")

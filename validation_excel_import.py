@@ -379,17 +379,40 @@ def _numeric(cell: dict, *, numeric_text: bool, cached_formulas: bool, percent_m
     return value, True
 
 
-def map_sheet(workbook: dict, sheet_name: str, header_row: int, mapping: dict,
+def map_sheet(workbook: dict, sheet_name: str, header_row: int | None, mapping: dict,
               *, profile_key: str, context: dict, unit_mode: str = "column", unit_constant: str = "",
               unitless_blanks: bool = False, numeric_text: bool = False,
-              cached_formulas: bool = False, percent_mode: str = "reject", end_row: int | None = None) -> dict:
-    headers = sheet_headers(workbook, sheet_name, header_row)
+              cached_formulas: bool = False, percent_mode: str = "reject", end_row: int | None = None,
+              start_row: int | None = None, item_mode: str = "column") -> dict:
+    """Map an explicit table or headerless cell block, without filling merges.
+
+    ``header_row=None`` requires a deliberate start row. Coordinate identifiers
+    are opt-in source locators; they do not assert sample or independent-run IDs.
+    """
+    sheet = next((s for s in workbook["sheets"] if s["name"] == sheet_name), None)
+    if sheet is None:
+        raise ExcelImportError("Select a sheet")
+    if header_row is None:
+        if type(start_row) is not int or not 1 <= start_row <= len(sheet["rows"]):
+            raise ExcelImportError("A headerless block requires an explicit first data row")
+        headers = [{"column": column_letter(i + 1), "index": i, "header": ""} for i in range(sheet["max_column"])]
+    else:
+        headers = sheet_headers(workbook, sheet_name, header_row)
+        if start_row is None:
+            start_row = header_row + 1
+        if type(start_row) is not int or not header_row < start_row <= len(sheet["rows"]):
+            raise ExcelImportError("Select a first data row after the header")
+    if item_mode not in {"column", "coordinate"}:
+        raise ExcelImportError("Choose a mapped item identifier or an explicit source-coordinate identifier")
     columns = {h["column"]: h["index"] for h in headers}
     if not isinstance(mapping, dict) or set(mapping) - set(FIELDS):
         raise ExcelImportError("Unknown target mapping fields")
     chosen = {field: col for field, col in mapping.items() if col}
-    if not {"Item", "Result"}.issubset(chosen) or any(col not in columns for col in chosen.values()):
+    required = {"Item", "Result"} if item_mode == "column" else {"Result"}
+    if not required.issubset(chosen) or any(col not in columns for col in chosen.values()):
         raise ExcelImportError("Explicit Item and Result column mappings are required")
+    if item_mode == "coordinate" and "Item" in chosen:
+        raise ExcelImportError("Do not map an Item column when source-coordinate identifiers are selected")
     if len(set(chosen.values())) != len(chosen):
         raise ExcelImportError("One source column cannot ambiguously fill multiple target fields")
     if unit_mode not in {"column", "constant", "unitless"} or unit_mode == "column" and "Unit" not in chosen:
@@ -397,24 +420,26 @@ def map_sheet(workbook: dict, sheet_name: str, header_row: int, mapping: dict,
     if unit_mode == "constant" and not unit_constant.strip():
         raise ExcelImportError("Enter the declared unit")
     scope = context_fingerprint(profile_key, context)
-    sheet = next(s for s in workbook["sheets"] if s["name"] == sheet_name)
     if end_row is None:
         end_row = len(sheet["rows"])
-    if type(end_row) is not int or not header_row < end_row <= len(sheet["rows"]):
-        raise ExcelImportError("Select a valid last data row after the header")
+    if type(end_row) is not int or not start_row <= end_row <= len(sheet["rows"]):
+        raise ExcelImportError("Select a valid last data row at or after the first data row")
     rows, provenance, seen = [], [], set()
-    for row_number, source_row in enumerate(sheet["rows"][header_row:end_row], header_row + 1):
+    for row_number, source_row in enumerate(sheet["rows"][start_row - 1:end_row], start_row):
         selected = {field: deepcopy(source_row[columns[col]]) for field, col in chosen.items()}
         if any(cell.get("merged_range") for cell in selected.values()):
             raise ExcelImportError("Mapped merged cells are ambiguous; select explicit unmerged row identifiers and values")
-        if all(cell["kind"] in {"blank", "blank_text"} for cell in selected.values()):
+        if item_mode == "column" and all(cell["kind"] in {"blank", "blank_text"} for cell in selected.values()):
             continue
         if any(cell["kind"] == "error" or cell.get("cache_status") == "cached_error" for cell in selected.values()):
             raise ExcelImportError(f"A mapped cell contains an Excel error at row {row_number}")
-        item_cell = selected["Item"]
-        if item_cell["kind"] not in {"text", "number"} or item_cell["raw"] is None or not str(item_cell["raw"]).strip():
-            raise ExcelImportError(f"A row needs an unambiguous item identifier at row {row_number}")
-        item = str(item_cell["raw"])
+        if item_mode == "coordinate":
+            item = f"{sheet_name}!{selected['Result']['coordinate']}"
+        else:
+            item_cell = selected["Item"]
+            if item_cell["kind"] not in {"text", "number"} or item_cell["raw"] is None or not str(item_cell["raw"]).strip():
+                raise ExcelImportError(f"A row needs an unambiguous item identifier at row {row_number}")
+            item = str(item_cell["raw"])
         if _norm(item) in seen:
             raise ExcelImportError("Duplicate item labels need explicit row identifiers before summary import")
         seen.add(_norm(item))
@@ -451,6 +476,7 @@ def map_sheet(workbook: dict, sheet_name: str, header_row: int, mapping: dict,
         coordinates = ", ".join(f"{field}:{cell['coordinate']}" for field, cell in selected.items())
         out.update({"Source file": workbook["filename"], "Source sheet": sheet_name, "Source cells": coordinates,
                     "Source SHA256": workbook["sha256"], "Import context": scope,
+                    "Row identifier basis": "Source coordinate only; not a sample/run ID" if item_mode == "coordinate" else "Mapped source Item",
                     "Import status": "Formula cache unverified · Info only" if formula_used else "Source snapshot · review required"})
         for field, cell in selected.items():
             cell.update({"field": field, "sheet": sheet_name, "source_sha256": workbook["sha256"]})
@@ -458,13 +484,14 @@ def map_sheet(workbook: dict, sheet_name: str, header_row: int, mapping: dict,
         rows.append(out)
         provenance.append({"source_row": row_number, "source_cells": selected, "source_rule": rule,
                            "numeric_text_conversion": numeric_text, "percent_mode": percent_mode,
-                           "unit_mode": unit_mode, "unit_constant": unit_constant})
+                           "unit_mode": unit_mode, "unit_constant": unit_constant, "item_mode": item_mode})
     if not rows:
         raise ExcelImportError("The selected mapping contains no data rows")
     packet = {"schema": 1, "profile_key": profile_key, "context": deepcopy(context), "context_fingerprint": scope,
               "source": {"filename": workbook["filename"], "sha256": workbook["sha256"], "format": workbook["format"],
                          "sheet": sheet_name, "header_row": header_row, "end_row": end_row}, "mapping": deepcopy(chosen),
               "rows": rows, "provenance": provenance, "stale": False, "formula_policy": workbook["formula_policy"]}
+    packet["source"].update(start_row=start_row, layout="cell_block" if header_row is None else "header_table", item_mode=item_mode)
     packet["import_id"] = sha256(_canonical(packet)).hexdigest()
     return packet
 

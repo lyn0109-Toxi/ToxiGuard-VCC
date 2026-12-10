@@ -130,11 +130,9 @@ def _row_unit(location: str, reference: dict, cells: list[tuple]) -> dict:
         spans.append({"cell": cell, "start": offset, "end": offset + len(value)})
         offset += len(value) + 1
     raw = "\t".join(parts)
-    trim = len(raw) - len(raw.lstrip())
-    for span in spans:
-        span["start"] -= trim
-        span["end"] -= trim
-    return {"location": location, "text": raw.strip(), "source_ref": reference,
+    # Leading/trailing empty cells are evidence. Stripping tabs shifts a value
+    # into a different column and loses unreported final time points.
+    return {"location": location, "text": raw, "source_ref": reference,
             "_source_spans": spans}
 
 
@@ -275,14 +273,35 @@ def _extract(name: str, content: bytes, *, pdf_layout: bool = False) -> dict:
         with zipfile.ZipFile(io.BytesIO(content)) as archive:
             _check_archive(archive)
             root = _xml(archive, "word/document.xml")
+            styles = _xml(archive, "word/styles.xml") if "word/styles.xml" in archive.namelist() else None
         ns = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
         if root.tag != ns + "document":
             raise ValueError("Invalid document")
         chars = 0
+        style_levels = {}
+        if styles is not None:
+            for style in styles.findall(ns + "style")[:2000]:
+                level = style.find(ns + "pPr/" + ns + "outlineLvl")
+                value = level.get(ns + "val", "") if level is not None else ""
+                if value.isdigit() and 0 <= int(value) <= 8:
+                    style_levels[style.get(ns + "styleId", "")] = int(value)
         row_refs = {}
         for table_number, table in enumerate(root.iter(ns + "tbl"), 1):
             for row_number, row in enumerate(table.findall(ns + "tr"), 1):
-                row_refs[id(row)] = {"format": "docx", "table": table_number, "row": row_number}
+                grid_cells, grid_column = [], 1
+                before = row.find(ns + "trPr/" + ns + "gridBefore")
+                if before is not None and before.get(ns + "val", "").isdigit():
+                    grid_column += min(int(before.get(ns + "val")), 1000)
+                for cell in row.findall(ns + "tc"):
+                    span = cell.find(ns + "tcPr/" + ns + "gridSpan")
+                    width = span.get(ns + "val", "1") if span is not None else "1"
+                    width = min(max(int(width), 1), 1000) if width.isdigit() else 1
+                    merge = cell.find(ns + "tcPr/" + ns + "vMerge")
+                    grid_cells.append({"column": grid_column, "span": width,
+                                       "vertical_merge": (merge.get(ns + "val", "continue") if merge is not None else "")})
+                    grid_column += width
+                row_refs[id(row)] = {"format": "docx", "table": table_number, "row": row_number,
+                                     "grid_cells": grid_cells}
         table_paragraphs = {id(p) for row in root.iter(ns + "tr") for p in row.iter(ns + "p")}
         blocks = [node for node in root.iter() if node.tag == ns + "tr"
                   or (node.tag == ns + "p" and id(node) not in table_paragraphs)]
@@ -308,8 +327,18 @@ def _extract(name: str, content: bytes, *, pdf_layout: bool = False) -> dict:
                 unit = _row_unit(f"Table row {number}", reference, cells)
             else:
                 paragraph_number += 1
+                pstyle = paragraph.find(ns + "pPr/" + ns + "pStyle")
+                outline = paragraph.find(ns + "pPr/" + ns + "outlineLvl")
+                style_id = pstyle.get(ns + "val", "") if pstyle is not None else ""
+                raw_level = outline.get(ns + "val", "") if outline is not None else ""
+                level = int(raw_level) if raw_level.isdigit() and 0 <= int(raw_level) <= 8 else style_levels.get(style_id)
+                paragraph_ref = {"format": "docx", "paragraph": paragraph_number}
+                if style_id:
+                    paragraph_ref["paragraph_style"] = style_id
+                if level is not None:
+                    paragraph_ref["heading_level"] = level
                 unit = {"location": f"Paragraph {number}", "text": block_text(paragraph).strip(),
-                        "source_ref": {"format": "docx", "paragraph": paragraph_number}}
+                        "source_ref": paragraph_ref}
             text = unit["text"]
             if text.strip():
                 units.append(unit)

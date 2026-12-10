@@ -23,6 +23,33 @@ def check(result, code):
 
 
 class CTDReviewChecks(unittest.TestCase):
+    def test_word_outline_headings_keep_legacy_roles_without_inventing_ctd_codes(self):
+        source = doc(unit("원료", "paragraph 1", format="docx", paragraph=1, heading_level=1),
+                     unit("시험기준", "paragraph 2", format="docx", paragraph=2, heading_level=2),
+                     unit("Test\tSpecification\tMethod\nAssay\t98–102%\tHPLC", "table 1", format="docx", table=1, row=1),
+                     unit("완제의약품", "paragraph 3", format="docx", paragraph=3, heading_level=1),
+                     unit("Drug product reported controls.", "paragraph 4", format="docx", paragraph=4),
+                     unit("제조", "paragraph 5", format="docx", paragraph=5, heading_level=0),
+                     unit("Independent manufacturing narrative.", "paragraph 6", format="docx", paragraph=6))
+        report = core.build_ctd_review([source])
+        scoped = [section for section in report["sections"] if section.get("quality_scope")]
+        self.assertEqual([section["quality_scope"]["entity"] for section in scoped], ["substance", "substance", "product"])
+        self.assertTrue(all(not section["code"] for section in report["sections"]))
+        self.assertNotIn("quality_scope", report["sections"][-1])
+        self.assertEqual(check(report, "3.2.S.4.1")["status"], "not_identified")
+
+    def test_ordinary_source_units_continue_past_section_size_without_losing_later_evidence(self):
+        source = doc(unit("Unnumbered source introduction."),
+                     *[unit("Complete source narrative " + str(i) + ".", "paragraph " + str(i), paragraph=i) for i in range(30)],
+                     unit("Study ID: SYN-LAST\nSpecies: Rat\nNOAEL: Not established", "paragraph 31", paragraph=31))
+        with patch.object(core, "MAX_SECTION_CHARS", 180):
+            report = core.build_ctd_review([source], "full")
+        self.assertFalse(report["limited"])
+        self.assertIn("SYN-LAST", "\n".join(section["text"] for section in report["sections"]))
+        self.assertTrue(any(section.get("continuation_of") for section in report["sections"]))
+        self.assertTrue(all(len(section["text"]) <= 180 for section in report["sections"]))
+        self.assertEqual(sum(len(section["source_units"]) for section in report["sections"]), 32)
+
     def test_empty_review_is_not_a_regulatory_missing_finding(self):
         result = core.build_ctd_review([])
         self.assertEqual(len(result["checklist"]), 38)
@@ -118,6 +145,12 @@ class CTDReviewChecks(unittest.TestCase):
         self.assertEqual(check(result, "3.2.P.8.3")["status"], "out_of_scope")
         self.assertEqual(result["sections"][0]["code"], "3.2.P.8.3")
         self.assertFalse(any(risk["id"] == "coverage_3.2.P.8.3" for risk in result["risks"]))
+
+    def test_identity_label_inside_a_table_header_does_not_name_its_next_header(self):
+        source=doc(unit("시험물질\t성분명\tBatch No.\t순도", "table 1 row 1",format="docx",table=1,row=1),
+                   unit("Active ingredient: Synthetic active", "paragraph 2",paragraph=2))
+        report=core.build_ctd_review([source])
+        self.assertEqual([row["value"] for row in report["identity"]["ingredient"]],["Synthetic active"])
 
     def test_identity_is_explicit_and_never_derived_from_filename(self):
         result = core.build_ctd_review([doc(unit("Product name\tFixture tablet\nActive ingredient: Fixture active\nStrength: 5 mg/tablet\nDosage form: Tablet\nManufacturer: Fixture plant\nRoute: Oral\nAssay: 99.2%"), name="DifferentProduct99mg.pdf")])

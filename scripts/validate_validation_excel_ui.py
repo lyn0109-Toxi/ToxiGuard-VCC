@@ -186,6 +186,37 @@ class ValidationExcelUIChecks(unittest.TestCase):
         self.assertTrue(page.warning)
         self.assertNotIn("runs", page.session_state[ui.IMPORTS_KEY]["assay"]["packet"])
 
+    def test_explicit_block_bypasses_unselected_merged_heading_and_applies(self):
+        book = Workbook();sheet = book.active
+        sheet.append(["Synthetic heading"]);sheet.merge_cells("A1:C1")
+        sheet.append(["Source label", 5, "ug/mL"])
+        output = BytesIO();book.save(output)
+        page = start();upload(page, output.getvalue())
+        self.assertFalse(any(item.key and item.key.endswith("_apply") for item in page.button))
+        control(page, "selectbox", "_layout").set_value("block");clean(page)
+        control(page, "number_input", "_start").set_value(2);clean(page)
+        for field, column in (("Item", "A"), ("Result", "B"), ("Unit", "C")):
+            control(page, "selectbox", "_map_" + field).set_value(column)
+        clean(page);apply(page)
+        record = page.session_state[ui.IMPORTS_KEY]["assay"]
+        self.assertEqual(record["packet"]["source"]["layout"], "cell_block")
+        self.assertEqual(record["packet"]["rows"][0]["Result"], 5)
+        self.assertEqual(record["packet"]["provenance"][0]["source_cells"]["Result"]["coordinate"], "B2")
+
+    def test_coordinate_block_cache_is_explicit_and_not_sample_identity(self):
+        page = start();upload(page, cached_formula())
+        control(page, "selectbox", "_layout").set_value("block");clean(page)
+        control(page, "number_input", "_start").set_value(2);clean(page)
+        control(page, "selectbox", "_item_mode").set_value("coordinate");clean(page)
+        control(page, "selectbox", "_map_Result").set_value("B")
+        control(page, "selectbox", "_unit_mode").set_value("unitless");clean(page)
+        control(page, "checkbox", "_cached").set_value(True);clean(page);apply(page)
+        row = page.session_state.validation_ext_tables["assay"].iloc[0]
+        self.assertEqual(row["Item"], "Fixture results!B2")
+        self.assertEqual(row["Result"], 2)
+        self.assertEqual(row["Rule"], "info")
+        self.assertIn("not a sample/run ID", row["Row identifier basis"])
+
     def test_xls_upload_preserves_formula_identity(self):
         page = start();upload(page, legacy_xls(), "fixture.xls")
         control(page, "checkbox", "_cached").set_value(True)

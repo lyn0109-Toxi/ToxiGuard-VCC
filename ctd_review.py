@@ -73,6 +73,7 @@ _HEADING = re.compile(r"^\s*(?:CTD\s*[:：-]?\s*)?(?P<code>" + _CODE + r")(?=$|[
 _MODULE = re.compile(r"^\s*(?:Module|모듈)\s*([1-5])\b\s*[:：.\-–]?\s*(.*?)\s*$", re.I)
 _BARE_MODULE = re.compile(r"^\s*([1-5])\s*[.\-:]?\s+(Administrative|Regional|CTD summaries|Quality|Nonclinical|Clinical|행정|지역별|CTD 요약|품질|비임상|임상)(.*)$", re.I)
 _TOC_TITLE = re.compile(r"^\s*(?:(?:table\s+of\s+)?contents|목\s*차)\s*$", re.I)
+_SOURCE_TITLE = re.compile(r"^(?:합성|기준\s*및\s*시험방법|시험기준|시험방법|원료|완제(?:의약품)?|원료약품\s*(?:및\s*그\s*)?분량|(?:가속|장기)?\s*안정성에\s*(?:관한|대한)\s*자료|(?:단회|반복)\s*투여\s*독성(?:시험)?|독성시험|비임상시험)(?:\s*$|\s*[:：])", re.I)
 # Only the bounded suffix of a leader is needed. Unbounded repeated leaders
 # followed by non-page text otherwise cause quadratic backtracking.
 _TOC_LEADER = re.compile(r"(?:\.{2,80}|…{2,80}|(?:\.\s{0,4}){4,40}|\t{1,40}| {2,80})\s{0,8}(?:\d{1,7}|[ivxlcdm]{1,12})\s{0,8}$", re.I)
@@ -87,6 +88,7 @@ _IDENTITY_LABELS = {
 }
 _IDENTITY = {field: re.compile(r"(?:^|[|;\t])\s*(?:" + labels + r")\s*(?:[:：=]|\t)\s*([^\n\r;|\t]{1,300})", re.I)
              for field, labels in _IDENTITY_LABELS.items()}
+_IDENTITY_HEADER_ATOMS = {"시험물질","성분명","원료명","batchno","batchnumber","lotno","purity","순도","함량","단위","규격","성분","ingredient","component","testarticle","testsubstance","amount","function","role"}
 _IMPORTANT = re.compile(r"specification|criteri|limit|assay|purity|result|validation|batch|manufactur|process|stability|storage|retest|shelf.life|not (?:submitted|provided|available|performed)|no data|temperature|\bpH\b|column|flow|\d\s*(?:%|mg|mL|°C)|조건|규격|기준|함량|결과|밸리데이션|안정성|제조|불순물|미제출|미기재|제출되지|확인되지|자료.*없|공정|배치", re.I)
 _GAP = re.compile(r"\bnot\s+(?:yet\s+)?(?:been\s+)?(?:submitted|provided|available|performed|completed|included)\b|\b(?:pending|to be (?:submitted|provided))\b|\bno\s+[^.!?\n]{0,45}(?:data|evidence|reports?|results?)\b[^.!?\n]{0,45}\b(?:available|provided|submitted)\b|미제출|미제공|미수행|미완료|(?:자료|데이터)\s*(?:가|는)?\s*없|추후\s*제출|제출\s*예정|제출되지\s*않|제공되지\s*않", re.I)
 
@@ -157,7 +159,27 @@ def _noise_line(line: str) -> bool:
     return bool(re.match(r"^\s*(?:page\s+\d|confidential(?:\s*[-·|].*)?$|Table\s+\d+\s*[:.])", line, re.I)) and not re.search(r"\d\s*(?:%|mg|mL|°C)", line, re.I)
 
 
-def _split_unit(text: str, toc_context: bool = False) -> tuple[list[dict], bool]:
+def _source_title(line: str) -> bool:
+    value = re.sub(r"^\s*\d+(?:\.\d+)*\.?\s*", "", line).strip()
+    return bool(len(value) <= 200 and "\t" not in value and not _TOC_LEADER.search(line)
+                and (_SOURCE_TITLE.search(value) or re.fullmatch(r"(?:표|Table)\s*\d+[.:]?\s*.{1,120}(?:시험기준|specifications?)", value, re.I)))
+
+
+def _quality_scope(text: str, location: str, reference: dict) -> dict | None:
+    """Explicit source roles only; never invent a CTD code for legacy headings."""
+    value = re.sub(r"^\s*\d+(?:\.\d+)*\.?\s*", "", text).strip()
+    substance = bool(re.fullmatch(r"원료(?:의약품)?|drug substance|API", value, re.I)
+                     or re.search(r"(?:원료(?:의약품)?의?\s*(?:시험기준|규격)|\(원료\)|drug substance.{0,35}specifications?)", value, re.I))
+    product = bool(re.fullmatch(r"완제(?:의약품)?|완제품|drug product", value, re.I)
+                   or re.search(r"원료약품\s*(?:및\s*그\s*)?분량|완제(?:의약품)?\s*(?:시험기준|규격)|drug product.{0,35}specifications?", value, re.I)
+                   or (len(value) <= 150 and re.search(r"[A-Z]{2,10}[- ]\d{2,10}\s*(?:주|정|캡슐|tablets?|injection)(?:\s|\d|$)", value, re.I)))
+    if substance == product:
+        return None
+    return {"entity": "substance" if substance else "product", "status": "explicit_heading",
+            "evidence": {"text": text, "location": location, "source_ref": deepcopy(reference)}}
+
+
+def _split_unit(text: str, toc_context: bool = False, *, structural_heading: bool = False) -> tuple[list[dict], bool]:
     lines = text.splitlines(keepends=True)
     pieces = []
     current = None
@@ -165,15 +187,21 @@ def _split_unit(text: str, toc_context: bool = False) -> tuple[list[dict], bool]
     for line in lines:
         plain = line.rstrip("\r\n")
         heading = _heading(plain)
+        source_heading = _source_title(plain) or (structural_heading and len(plain) <= 240 and "\t" not in plain)
+        # A legacy chapter such as "4.1 Stability" must keep its source title;
+        # numeric resemblance alone does not establish an ICH module.
+        if _source_title(plain):
+            heading = None
         toc = bool(_TOC_TITLE.match(plain) or (heading and _TOC_LEADER.search(plain)))
         reference = bool(heading and _xref_only(plain))
-        if _TOC_TITLE.match(plain) or heading:
+        if _TOC_TITLE.match(plain) or heading or source_heading:
             if current:
                 pieces.append(current)
             code, title = heading if heading else ("", plain.strip())
             current = {"offset": offset, "text": line, "code": code if not reference else "", "title": title,
                        "kind": "toc" if toc else "unclassified" if reference else "content",
-                       "heading_text": plain, "heading_only": bool(heading and not reference)}
+                       "heading_text": plain, "heading_only": bool(heading and not reference),
+                       "heading_scheme": "ctd" if heading else "source_heading"}
         elif current:
             current["text"] += line
         else:
@@ -249,6 +277,8 @@ def _sections(doc: dict, units: list[dict], budget: dict) -> list[dict]:
     sections = []
     current = None
     toc_context = False
+    quality_scope = None
+    quality_level = None
     for unit_index, unit in enumerate(units):
         if budget["units"] >= MAX_UNITS or budget["chars"] >= MAX_TOTAL_CHARS or len(sections) + budget["sections"] >= MAX_SECTIONS:
             doc["limitations"].append("review_bound_reached")
@@ -269,16 +299,36 @@ def _sections(doc: dict, units: list[dict], budget: dict) -> list[dict]:
             doc["limitations"].append("source_reference_limited")
         doc["characters"] += len(text)
         doc["units_read"] += 1
-        pieces, toc_context = _split_unit(text, toc_context)
+        pieces, toc_context = _split_unit(text, toc_context, structural_heading=type(reference.get("heading_level")) is int and 0 <= reference["heading_level"] <= 8)
         for piece_index, piece in enumerate(pieces):
             if not piece["text"].strip():
                 continue
             is_heading = bool(piece.get("heading_text"))
+            if is_heading and piece["kind"] != "toc":
+                level = reference.get("heading_level")
+                if type(level) is int and (quality_level is None or level <= quality_level):
+                    quality_scope = None
+                    quality_level = None
+                declared = _quality_scope(piece["heading_text"], location, reference)
+                if declared:
+                    quality_scope = declared
+                    if type(level) is int:
+                        quality_level = level
+                elif re.search(r"(?:비임상|전임상|독성|임상시험|nonclinical|toxicology|clinical stud)", piece["heading_text"], re.I):
+                    quality_scope = None
+                elif piece.get("code", "").startswith(("3.2.S", "2.3.S")):
+                    quality_scope = {"entity": "substance", "status": "explicit_heading", "evidence": {"text": piece["heading_text"], "location": location, "source_ref": deepcopy(reference)}}
+                elif piece.get("code", "").startswith(("3.2.P", "2.3.P")):
+                    quality_scope = {"entity": "product", "status": "explicit_heading", "evidence": {"text": piece["heading_text"], "location": location, "source_ref": deepcopy(reference)}}
             if current and current["kind"] == "toc" and current.get("toc_candidate") and not is_heading and piece["kind"] == "unclassified" and any(_body_line(line) for line in piece["text"].splitlines()):
                 current["kind"] = "content"
                 current["toc_candidate"] = False
             same_kind = current and piece["kind"] == current["kind"]
             continuation = current and not is_heading and (current["kind"] == "content" or same_kind)
+            split_continuation = bool(continuation and current["text"] and len(current["text"]) + 1 + len(piece["text"]) > MAX_SECTION_CHARS)
+            previous = current if split_continuation else None
+            if split_continuation:
+                continuation = False
             if not continuation:
                 if current:
                     sections.append(current)
@@ -286,12 +336,18 @@ def _sections(doc: dict, units: list[dict], budget: dict) -> list[dict]:
                     current = None
                     doc["limitations"].append("section_bound_reached")
                     break
-                code = piece["code"]
+                code = previous["code"] if previous else piece["code"]
                 current = {"id": "section_" + _digest(doc["id"], unit_index, piece_index, code, location, piece["text"][:200]),
-                           "code": code, "title": piece["title"] or _TITLES.get(code, ""),
+                           "code": code, "title": previous["title"] if previous else piece["title"] or _TITLES.get(code, ""),
                            "document_id": doc["id"], "document_name": doc["name"], "location": location, "text": "", "summary": [],
-                           "source_ref": deepcopy(reference), "kind": piece["kind"], "heading_text": piece.get("heading_text", ""),
+                           "source_ref": deepcopy(reference), "kind": previous["kind"] if previous else piece["kind"], "heading_text": piece.get("heading_text", ""),
                            "source_units": [], "line_sources": [], "limited": False, "toc_candidate": piece.get("toc_candidate", False)}
+                if previous:
+                    current["continuation_of"] = previous.get("continuation_of", previous["id"])
+                if piece.get("heading_scheme") == "source_heading" or (previous and previous.get("heading_scheme") == "source_heading"):
+                    current["heading_scheme"] = "source_heading"
+                if quality_scope and current["kind"] != "toc":
+                    current["quality_scope"] = deepcopy(quality_scope)
             elif current.get("toc_candidate"):
                 current["toc_candidate"] = False
             separator = "\n" if current["text"] and not current["text"].endswith("\n") else ""
@@ -386,6 +442,10 @@ def _identity(sections: list[dict], composition: list[dict]) -> tuple[dict, list
             for field, pattern in _IDENTITY.items():
                 for match in pattern.finditer(line["text"]):
                     value = match[1].strip()
+                    cells = re.split(r"\t|\|| {2,}", line["text"])
+                    atom = lambda text: re.sub(r"[\s.:_-]+", "", text).casefold()
+                    if atom(value) in _IDENTITY_HEADER_ATOMS and sum(atom(cell) in _IDENTITY_HEADER_ATOMS for cell in cells) >= 3:
+                        continue
                     if field == "strength" and ("%" in value or not re.search(r"\d\s*(?:[µμu]g|mcg|ng|mg|g|mL|IU|units?)\b", value, re.I)):
                         continue
                     if not value or len(value) > 240 or len(identity[field]) >= MAX_IDENTITY_VALUES:

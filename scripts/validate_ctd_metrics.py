@@ -25,6 +25,104 @@ def one(criterion, result, test="Assay (dry basis, %)", **overrides):
 
 
 class CTDMetricsChecks(unittest.TestCase):
+    def native_stability(self, rows):
+        sources = []
+        texts = []
+        offset = 0
+        for i, (values, geometry) in enumerate(rows, 1):
+            text = "\t".join(values)
+            ref = {"format":"docx", "table":1, "row":i,
+                   "grid_cells":[{"column":c,"span":w,"vertical_merge":m} for c,w,m in geometry]}
+            sources.append({"text":text,"source_ref":ref,"location":f"Table 1 row {i}","offset":offset,"length":len(text)})
+            texts.append(text)
+            offset += len(text)+1
+        return section("\n".join(texts), code="", source_units=sources, quality_scope={"entity":"product","status":"explicit_heading"})
+
+    def test_native_timepoints_preserve_vertical_batch_merge_and_missing_final_value(self):
+        source = self.native_stability([
+            (["Batch No.","Item","Initial","3M","6M"],[(1,1,""),(2,1,""),(3,1,""),(4,1,""),(5,1,"")]),
+            (["SYN-001","Impurity A","0.1 %","0.2 %",""],[(1,1,"restart"),(2,1,""),(3,1,""),(4,1,""),(5,1,"")]),
+            (["","Impurity B","ND","-","0.3 %"],[(1,1,"continue"),(2,1,""),(3,1,""),(4,1,""),(5,1,"")])])
+        rows = extract_ctd_metrics([source])
+        self.assertEqual(len(rows),6)
+        self.assertEqual([row["result"] for row in rows],["0.1 %","0.2 %","","ND","-","0.3 %"])
+        self.assertTrue(all(row["comparison"]=="unassessed" and not row["criterion"] for row in rows))
+        self.assertTrue(all(row["batch"]=="SYN-001" for row in rows))
+        self.assertEqual(rows[3]["batch_merge_source_ref"]["row"],2)
+        self.assertIsNone(rows[2]["value"])
+        self.assertEqual(rows[2]["timepoint"],"6M")
+
+    def test_native_multirow_timepoint_and_analyte_headers_use_explicit_grid_spans(self):
+        source = self.native_stability([
+            (["Batch No.","Initial","6M"],[(1,1,"restart"),(2,2,""),(4,2,"")]),
+            (["","Strand A","Strand B","Strand A","Strand B"],[(1,1,"continue"),(2,1,""),(3,1,""),(4,1,""),(5,1,"")]),
+            (["SYN-002","99 %","101 %","98 %",""],[(1,1,""),(2,1,""),(3,1,""),(4,1,""),(5,1,"")])])
+        rows=extract_ctd_metrics([source])
+        self.assertEqual([(row["timepoint"],row["analyte"],row["result"]) for row in rows],[("Initial","Strand A","99 %"),("Initial","Strand B","101 %"),("6M","Strand A","98 %"),("6M","Strand B","")])
+        self.assertEqual(rows[-1]["source_ref"]["result_cell"],5)
+        self.assertEqual(rows[-1]["subheader_source_ref"]["row"],2)
+
+    def test_unnamed_row_label_column_preserves_explicit_strands(self):
+        source=self.native_stability([
+            (["Batch No.","","Initial","12M"],[(1,1,""),(2,1,""),(3,1,""),(4,1,"")]),
+            (["SYN-004","AS","99 %",""],[(1,1,"restart"),(2,1,""),(3,1,""),(4,1,"")]),
+            (["","S","98 %",""],[(1,1,"continue"),(2,1,""),(3,1,""),(4,1,"")])])
+        rows=extract_ctd_metrics([source])
+        self.assertEqual([row["analyte"] for row in rows],["AS","AS","S","S"])
+        self.assertEqual({row["test"] for row in rows},{"AS","S"})
+        self.assertEqual([row["result"] for row in rows],["99 %","","98 %",""])
+
+    def test_native_timepoints_never_fill_an_unmarked_blank_batch(self):
+        source = self.native_stability([
+            (["Batch No.","Item","Initial","6M"],[(1,1,""),(2,1,""),(3,1,""),(4,1,"")]),
+            (["SYN-003","Assay","99 %","98 %"],[(1,1,""),(2,1,""),(3,1,""),(4,1,"")]),
+            (["","Water","0.1 %","0.2 %"],[(1,1,""),(2,1,""),(3,1,""),(4,1,"")])])
+        rows=extract_ctd_metrics([source])
+        self.assertEqual(len(rows),2)
+        broken=deepcopy(source)
+        broken["source_units"][0]["source_ref"]["grid_cells"][1]["column"]=1
+        self.assertEqual(extract_ctd_metrics([broken]),[])
+
+    def test_timepoint_graph_keeps_missing_and_qualitative_values_and_escapes_html(self):
+        from ctd_visuals import observation_timeline
+        common={"document_id":"source","batch":"SYN","test":"Example","record_kind":"timepoint_observation","source_ref":{"table":1},"unit":"%"}
+        rows=[{**common,"timepoint":"Initial","result":"0 %","value":0},
+              {**common,"timepoint":"6M","result":"","value":None},
+              {**common,"timepoint":"12M","result":"<img src=x>","value":None}]
+        result=observation_timeline(rows,rows[0])
+        self.assertIn("0 %",result)
+        self.assertIn("미기재",result)
+        self.assertNotIn("<img",result)
+        self.assertIn("&lt;img",result)
+        self.assertEqual(observation_timeline(rows,{**rows[0],"record_kind":"different"}),"")
+
+    def test_shared_timepoint_graph_never_combines_other_analytes_or_conditions(self):
+        from ctd_visuals import observation_timeline
+        base={"record_kind":"timepoint_observation","document_id":"source","test":"Assay","batch":"SYN","analyte":"AS","method":"HPLC","entity":"product","basis":"label","unit":"%","source_ref":{"format":"docx","table":1}}
+        first={**base,"timepoint":"Initial","result":"98 %","value":98}
+        second={**base,"timepoint":"6M","result":"97 %","value":97}
+        for field,value in [("analyte","S"),("method","Other method"),("entity","substance"),("basis","dry"),("unit","mg")]:
+            other={**base,field:value,"timepoint":"6M","result":"74.6","value":74.6}
+            self.assertEqual(observation_timeline([first,other],first),"")
+            graph=observation_timeline([first,second,other],first)
+            self.assertNotIn("74.6",graph)
+            self.assertIn("97 %",graph)
+
+    def test_timepoint_missing_unit_never_imputes_a_value_or_joins_ambiguous_units(self):
+        from ctd_visuals import observation_timeline
+        base={"record_kind":"timepoint_observation","document_id":"source","test":"Assay","batch":"SYN","basis":"label","unit":"%","source_ref":{"format":"docx","table":1}}
+        first={**base,"timepoint":"Initial","result":"98 %","value":98}
+        blank={**base,"timepoint":"12M","result":"","value":None,"unit":""}
+        nd={**base,"timepoint":"9M","result":"ND","value":None,"unit":""}
+        graph=observation_timeline([first,blank,nd],first)
+        self.assertIn("12M",graph)
+        self.assertIn("미기재",graph)
+        self.assertNotIn("9M",graph)
+        self.assertIsNone(blank["value"])
+        self.assertEqual(blank["unit"],"")
+        other={**base,"timepoint":"6M","result":"4 mg","value":4,"unit":"mg"}
+        self.assertEqual(observation_timeline([first,blank,other],first),"")
+
     def test_ranges_and_inclusive_boundaries(self):
         for result, expected in (("98.0", "within"), ("102", "within"), ("97.99", "outside"), ("102.01", "outside")):
             with self.subTest(result=result):

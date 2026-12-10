@@ -68,9 +68,10 @@ def apply_packet(packet: dict, profile_key: str, context: dict) -> dict:
     return record
 
 
-def _preview_frame(sheet: dict, headers: list[dict], header_row: int) -> pd.DataFrame:
+def _preview_frame(sheet: dict, headers: list[dict], header_row: int, end_row: int | None = None) -> pd.DataFrame:
     rows = []
-    for number, cells in enumerate(sheet["rows"][header_row:header_row + 50], header_row + 1):
+    stop = min(header_row + 50, end_row if end_row is not None else len(sheet["rows"]))
+    for number, cells in enumerate(sheet["rows"][header_row:stop], header_row + 1):
         row = {"Excel row": number}
         for header in headers:
             cell = cells[header["index"]]
@@ -147,19 +148,39 @@ def render(lang: str, profile_key: str, context: dict) -> dict | None:
                 return None
             # Sheet-specific keys prevent mapping a previous sheet accidentally.
             key += "_" + sha256(sheet_name.encode()).hexdigest()[:8]
-            header = st.number_input(_t(lang, "헤더 행 (Excel 1부터)", "Header row (Excel starts at 1)"),
-                                     min_value=1, max_value=len(sheet["rows"]), value=1, step=1, key=key + "_header")
-            headers = excel.sheet_headers(workbook, sheet_name, int(header))
-            if int(header) >= len(sheet["rows"]):
-                st.info(_t(lang, "헤더 다음에 데이터 행이 없습니다.", "There are no data rows after this header."))
-                return None
+            layout = st.selectbox(_t(lang, "가져올 영역 형태", "Source layout"), ["table", "block"],
+                                  format_func=lambda mode: _t(lang, "헤더가 있는 표" if mode == "table" else "셀 블록 직접 지정 (헤더 없음)",
+                                                             "Table with a header" if mode == "table" else "Explicit cell block (no header)"), key=key + "_layout")
+            start_row, item_mode = None, "column"
+            if layout == "table":
+                header = st.number_input(_t(lang, "헤더 행 (Excel 1부터)", "Header row (Excel starts at 1)"),
+                                         min_value=1, max_value=len(sheet["rows"]), value=1, step=1, key=key + "_header")
+                headers = excel.sheet_headers(workbook, sheet_name, int(header))
+                if int(header) >= len(sheet["rows"]):
+                    st.info(_t(lang, "헤더 다음에 데이터 행이 없습니다.", "There are no data rows after this header."))
+                    return None
+                start_row = int(header) + 1
+                row_key = key + f"_h{header}"
+            else:
+                st.caption(_t(lang, "시작·끝 행과 원문 열을 직접 지정합니다. 선택한 병합셀은 자동으로 풀거나 값을 이어받지 않습니다.",
+                                   "Choose first/last rows and original columns. Selected merged cells are never filled or inferred."))
+                start_row = int(st.number_input(_t(lang, "첫 데이터 행", "First data row"), min_value=1, max_value=len(sheet["rows"]), value=1, step=1, key=key + "_start"))
+                header = None
+                headers = [{"column": excel.column_letter(i + 1), "index": i, "header": ""} for i in range(sheet["max_column"])]
+                row_key = key + f"_block_s{start_row}"
+                item_mode = st.selectbox(_t(lang, "행 식별 기준", "Row identifier basis"), ["column", "coordinate"],
+                    format_func=lambda mode: _t(lang, "원문 항목 열 매핑" if mode == "column" else "결과 셀 좌표를 식별자로 사용",
+                                               "Mapped source Item column" if mode == "column" else "Use Result cell coordinates as identifiers"), key=row_key + "_item_mode")
+                if item_mode == "coordinate":
+                    st.caption(_t(lang, "좌표는 원문 위치입니다. 검체명·실험 ID·독립 시험 수를 뜻하지 않습니다. 선택 범위의 공란도 Info로 보존합니다.",
+                                       "Coordinates identify source cells, not samples, run IDs or independent tests. Selected blanks remain Info."))
             end_row = st.number_input(_t(lang, "마지막 데이터 행 (서명·주석 행 제외)", "Last data row (exclude signatures/footnotes)"),
-                                      min_value=int(header) + 1, max_value=len(sheet["rows"]), value=len(sheet["rows"]), step=1,
-                                      key=key + f"_h{header}_end")
-            st.dataframe(_preview_frame(sheet, headers, int(header)), hide_index=True, width="stretch")
+                                      min_value=start_row, max_value=len(sheet["rows"]), value=len(sheet["rows"]), step=1,
+                                      key=row_key + "_end")
+            st.dataframe(_preview_frame(sheet, headers, start_row - 1, int(end_row)), hide_index=True, width="stretch")
             st.caption(_t(lang, "미리보기는 원문 셀 값입니다. 퍼센트 서식의 저장 소수와 표시 백분율을 구분하세요. 첫 50행만 표시합니다.",
                                "Preview shows raw cells, including stored percent fractions. First 50 rows only."))
-            key += f"_h{header}"
+            key = row_key + ("_coords" if item_mode == "coordinate" else "")
             options = ["", *[h["column"] for h in headers]]
             names = {h["column"]: f"{h['column']} · {h['header'] or '(blank header)'}" for h in headers}
             labels = {"Item": ("항목/행 식별자", "Item / row identifier"), "Result": ("결과", "Result"), "Unit": ("단위", "Unit"),
@@ -170,6 +191,9 @@ def render(lang: str, profile_key: str, context: dict) -> dict | None:
                                "Only exact unique header aliases are suggested. User choices are retained; preview and explicit confirmation are still required."))
             columns = st.columns(2)
             for index, field in enumerate(excel.FIELDS):
+                if field == "Item" and item_mode == "coordinate":
+                    mapping[field] = ""
+                    continue
                 mapping[field] = columns[index % 2].selectbox(_t(lang, *labels[field]), options,
                     index=options.index(suggested.get(field, "")),
                     format_func=lambda col: names.get(col, _t(lang, "매핑 안 함", "Not mapped")), key=key + "_map_" + field)
@@ -185,9 +209,10 @@ def render(lang: str, profile_key: str, context: dict) -> dict | None:
                                                                   {"reject": "Not selected · block percent formatting", "stored": "Stored fraction", "display": "Displayed percent (×100)"}[mode]), key=key + "_percent")
             if unit_mode != "column":
                 mapping["Unit"] = ""
-            packet = excel.map_sheet(workbook, sheet_name, int(header), mapping, profile_key=profile_key, context=context,
+            packet = excel.map_sheet(workbook, sheet_name, int(header) if header is not None else None, mapping, profile_key=profile_key, context=context,
                                      unit_mode=unit_mode, unit_constant=unit_constant, unitless_blanks=unitless_blanks,
-                                     numeric_text=numeric_text, cached_formulas=cached_formulas, percent_mode=percent_mode, end_row=int(end_row))
+                                     numeric_text=numeric_text, cached_formulas=cached_formulas, percent_mode=percent_mode, end_row=int(end_row),
+                                     start_row=start_row, item_mode=item_mode)
             st.markdown("**" + _t(lang, "적용할 결과표", "Result table to apply") + "**")
             st.dataframe(_display_frame(packet["rows"]), hide_index=True, width="stretch")
             st.caption(_t(lang, "누락 규칙은 info, 한도는 공란입니다. 수식·공란·대시·정성 결과는 Info로 남습니다. 실제 시험 실행·밸리데이션 승인과 구분합니다.",
