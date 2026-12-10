@@ -13,6 +13,8 @@ from ctd_review import build_ctd_review
 from ctd_digest import build_section_digest
 from ctd_visuals import STYLE, checklist_map, identity_cards, metric_range, results_overview, risk_overview, section_lane, section_summary
 from document_insights import MAX_FILE_BYTES, extract_document
+from document_intelligence import build_document_intelligence
+from document_intelligence_ui import render as render_document_intelligence
 
 
 STATE_KEY = "ctd_reading_documents"
@@ -107,15 +109,29 @@ def import_documents(files: list[dict], progress=None) -> list[dict]:
     return records
 
 
-def summary_memo(report: dict, metrics: list[dict], lang: str = "ko") -> str:
+def summary_memo(report: dict, metrics: list[dict], lang: str = "ko", *, intelligence: dict | None = None) -> str:
     """Readable structured summaries in source order, with source locators."""
     bi = lambda ko, en: ko if lang == "ko" else en
     lines = ["# VCC · CTD", bi("핵심 정보 요약 · 검토 전", "Structured information summary · unconfirmed"), ""]
-    for field, candidates in report.get("identity", {}).items():
+    intelligence = intelligence or build_document_intelligence(report, metrics)
+    for field, candidates in intelligence["quality"].get("identity", {}).items():
         if isinstance(candidates, list):
             for candidate in candidates:
                 if isinstance(candidate, dict):
                     lines.append(f"- {field}: {candidate.get('value', '')} [{candidate.get('document_name', '')} · {candidate.get('location', '')}]")
+    lines += ["", "## " + bi("원료·완제품 관리", "Substance and product controls")]
+    for row in intelligence["quality"].get("controls", []):
+        lines.append(f"- {row.get('entity', '')} · {row.get('test', '')}: {row.get('criterion') or '—'} / {row.get('result') or '—'} · {row.get('method', '')} [{row.get('document_name', '')} · {row.get('location', '')}]")
+    lines += ["", "## " + bi("전임상 독성", "Nonclinical toxicology")]
+    for study in intelligence["nonclinical"].get("studies", []):
+        lines += [f"- {study.get('study_id', '')} · {study.get('study_type', '')} · {study.get('status', '')}",
+                  f"  {study.get('species', '')} / {study.get('route', '')} / {study.get('duration', '')} / NOAEL {study.get('noael', '')}",
+                  f"  {study.get('outcome', '')} [{study.get('document_name', '')} · {study.get('location', '')}]"]
+    lines += ["", "## " + bi("이슈 해결·보완 근거", "Issue resolution and supporting evidence")]
+    for issue in intelligence["resolution"].get("issues", []):
+        lines += [f"- {issue.get('issue', '')} · {issue.get('status', '')}",
+                  f"  {issue.get('cause', '')} → {issue.get('action', '')}",
+                  f"  {issue.get('evidence', '')} / {issue.get('outcome', '')} · unverified [{issue.get('document_name', '')} · {issue.get('location', '')}]"]
     for section in report.get("sections", []):
         digest = build_section_digest(section, metrics, lang)
         lines += ["", f"## {section.get('code', '')} {digest['title']}",
@@ -318,38 +334,41 @@ def _gaps(report: dict, metrics: list[dict], lang: str) -> None:
 def render(lang: str = "ko") -> None:
     bi = lambda ko, en: ko if lang == "ko" else en
     st.html(STYLE + '<header class="ctd-hero"><div class="ctd-eyebrow">VCC / CTD READING DESK</div>'
-            f'<h2>{bi("한 문서에서, 제품부터 근거까지.", "From product identity to evidence.")}</h2>'
-            f'<p>{bi("제품과 성분을 확인하고, 문서 순서대로 읽고, 빠진 근거를 찾아보세요.", "Identify the product, read in source order and locate evidence gaps.")}</p>'
-            f'<div class="ctd-flow"><span>01 · {bi("제품 파악", "Identity")}</span><span>02 · {bi("섹션 요약", "Section summaries")}</span><span>03 · {bi("수치 대조", "Compare results")}</span><span>04 · {bi("보완 신호", "Review signals")}</span></div></header>')
+            f'<h2>{bi("제품·품질·독성을, 한눈에.", "Product, quality and toxicology at a glance.")}</h2>'
+            f'<p>{bi("업로드 문서에서 원료·완제품 관리, 전임상 독성, 이슈 해결 근거를 연결하세요.", "Connect substance and product controls, nonclinical toxicology and issue-resolution evidence from your documents.")}</p>'
+            f'<div class="ctd-flow"><span>01 · {bi("제품·성분", "Product / ingredient")}</span><span>02 · {bi("품질 관리", "Quality controls")}</span><span>03 · {bi("전임상 독성", "Nonclinical toxicology")}</span><span>04 · {bi("해결 근거", "Resolution evidence")}</span></div></header>')
     _import_panel(lang, expanded=not st.session_state.get(STATE_KEY))
     records = st.session_state.get(STATE_KEY, [])
     if not records:
-        st.info(bi("CTD 파일을 가져오면 제품 정보와 실제 원문 기반 요약이 여기에 표시됩니다.",
-                   "Import CTD files to see product information and source-based summaries here."))
+        st.info(bi("문서를 가져오면 제품·성분, 원료·완제품 관리항목, 독성시험과 보완 전략을 정리합니다. 명시되지 않은 값은 미식별로 표시합니다.",
+                   "Import documents to organise product/ingredient information, controls, toxicology studies and resolution strategies. Unstated values remain unidentified."))
         return
     scope = st.selectbox(bi("누락을 확인할 범위", "Scope for evidence-gap review"), list(SCOPES),
                          format_func=lambda value: SCOPES[value][lang != "ko"], key="ctd_scope")
     report = build_ctd_review(records, scope)
     metrics = extract_ctd_metrics(report.get("sections", []))
-    st.html(identity_cards(report.get("identity", {}), lang))
+    intelligence = build_document_intelligence(report, metrics)
+    display_report = {**report, "conflicts": intelligence["profile_conflicts"],
+                      "risks": [risk for risk in report.get("risks", []) if risk.get("id") not in intelligence["excluded_identity_conflict_ids"]]}
+    st.html(identity_cards(intelligence["quality"].get("identity", {}), lang))
     stats = ((len(records), bi("가져온 문서", "Imported documents")),
              (sum(section.get("kind") == "content" for section in report.get("sections", [])), bi("식별한 본문 구간", "Located body sections")),
              (len(metrics), bi("표에서 읽은 결과", "Results read from tables")))
     st.html('<div class="ctd-stats">' + ''.join(f'<span><b>{count}</b>{escape(label)}</span>' for count, label in stats) + '</div>')
-    if not report.get("identity", {}).get("product") and not report.get("identity", {}).get("ingredient"):
+    if not intelligence["quality"].get("identity", {}).get("product") and not intelligence["quality"].get("identity", {}).get("ingredient"):
         st.warning(bi("이 문서가 어떤 제품의 CTD인지 아직 식별하지 못했습니다. 제품·성분 표기와 가이드라인·서식 여부를 확인하세요. 섹션 식별은 제품의 실제 제출 근거 확보와 별개입니다.",
                       "The CTD product has not been identified. Check product/ingredient wording and whether the source is guidance or a template. Located headings do not establish product-specific submission evidence."))
     if report.get("limited"):
         st.warning(bi("추출되지 않았거나 일부만 읽은 내용이 있습니다. 미식별 항목은 원본·OCR·나머지 분할 파일에서 확인하세요.",
                       "Some input is unreadable or only partly extracted. Check unidentified items in the originals, OCR text and remaining parts."))
     with st.expander(bi("제품 정보의 근거·상충 후보 확인", "Inspect identity evidence and conflicting candidates")):
-        for field, candidates in report.get("identity", {}).items():
+        for field, candidates in intelligence["quality"].get("identity", {}).items():
             if isinstance(candidates, list):
                 for candidate in candidates:
                     if isinstance(candidate, dict):
                         st.text(f"{field} · {candidate.get('value', '')}")
                         _source(candidate)
-        for conflict in report.get("conflicts", []):
+        for conflict in intelligence["profile_conflicts"]:
             st.warning(bi("서로 다른 원문 표기를 확인하세요.", "Review different source wordings."))
             st.text(f"{conflict.get('field', '')} · " + " / ".join(map(str, conflict.get("values", []))))
         for record in records:
@@ -371,19 +390,21 @@ def render(lang: str = "ko") -> None:
                                        for row in report["composition"]]), hide_index=True, width="stretch")
             st.caption(bi("원문에 명시된 역할만 사용합니다. 첨가제를 유효성분으로 추정하지 않습니다.",
                           "Only explicitly stated functions are used to identify active ingredients."))
-    tabs = st.tabs([bi("문서 순서 · 섹션 요약", "Document order · summaries"), bi("기준 · 결과", "Criteria · results"), bi("누락 · 검토 신호", "Gaps · review signals")])
+    tabs = st.tabs([bi("제품·핵심 정보", "Product and key information"), bi("문서 순서 · 섹션 요약", "Document order · summaries"), bi("기준 · 결과", "Criteria · results"), bi("누락 · 검토 신호", "Gaps · review signals")])
     with tabs[0]:
-        _outline(report, records, metrics, lang)
+        render_document_intelligence(report, metrics, lang, prefix="ctd_intelligence", intelligence=intelligence)
     with tabs[1]:
-        _data(metrics, lang)
+        _outline(report, records, metrics, lang)
     with tabs[2]:
-        _gaps(report, metrics, lang)
+        _data(metrics, lang)
+    with tabs[3]:
+        _gaps(display_report, metrics, lang)
     st.divider()
     download, clear = st.columns([3, 1])
-    snapshot = {**report, "metrics": metrics, "section_digests": [build_section_digest(section, metrics, lang) for section in report.get("sections", [])],
+    snapshot = {**report, "metrics": metrics, "document_intelligence": intelligence, "section_digests": [build_section_digest(section, metrics, lang) for section in report.get("sections", [])],
                 "summary_method": "structured_source_digest", "review_status": "unconfirmed"}
     download.download_button(bi("섹션 요약·확인 메모 받기", "Download summaries and review memo"),
-                             summary_memo(report, metrics, lang), file_name="VCC_CTD_summary.md",
+                             summary_memo(display_report, metrics, lang, intelligence=intelligence), file_name="VCC_CTD_summary.md",
                              mime="text/markdown", key="ctd_memo_download", icon=":material/download:")
     clear.button(bi("CTD 분석 비우기", "Clear CTD analysis"), key="ctd_clear", on_click=_clear)
     with st.expander(bi("구조화한 분석 데이터 받기", "Download structured analysis data")):

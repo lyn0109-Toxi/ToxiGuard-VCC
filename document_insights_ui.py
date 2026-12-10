@@ -328,41 +328,50 @@ def render_insight_result(
     matched = sorted((topic for topic in result["topics"] if topic["matches"]),
                      key=lambda topic: topic["matches"], reverse=True)
     unmatched = [topic[lang] for topic in result["topics"] if not topic["matches"]]
-    summary = (
-        (bi("약물명 후보", "Drug name candidates"), len(result["drugs"]), "method"),
-        (bi("원문의 CTD 섹션", "CTD sections in source"), len(result["sections"]), "intake"),
-        (bi("키워드 일치 주제", "Topics with matches"), len(matched), "dashboard"),
-    )
-    topic_key = f"{prefix}_topic"
-    style = INSIGHTS_STYLE.replace(".st-key-doc_insights_topic", f".st-key-{topic_key}")
-    st.html(style + '<dl class="vcc-insight-summary">' + "".join(
-        f'<div><dt>{escape(label)}</dt><dd>{count}{insight_art(art)}</dd></div>'
-        for label, count, art in summary
-    ) + '</dl>')
-    if result["drugs"]:
-        st.html('<div class="vcc-insight-identities">' + ''.join(
-            f'<div class="vcc-insight-identity"><small>{bi("원문 명칭 후보", "Source name candidate")}</small><strong>{escape(str(drug["name"]))}</strong></div>'
-            for drug in result["drugs"][:6]) + '</div>')
-        if len(result["drugs"]) > 6:
-            st.caption(bi("추가 명칭 후보는 근거 원문·출처 상세에서 확인할 수 있습니다.", "Additional name candidates are in Source evidence and provenance."))
+    from ctd_review import build_ctd_review
+    from ctd_metrics import extract_ctd_metrics
+    from document_intelligence_ui import render as render_intelligence
+    intelligence_report = build_ctd_review([{"file_id": file_id, "name": name, "result": result}], "full")
+    intelligence_metrics = extract_ctd_metrics(intelligence_report["sections"])
+    render_intelligence(intelligence_report, intelligence_metrics, lang,
+                        prefix=f"{prefix}_intelligence_{file_id[:12]}", show_identity=True)
     topic = None
-    if matched:
-        chart, digest = st.columns([1, 1.2], gap="medium")
-        with chart.container(border=True):
-            render_panel_heading(bi("주제별 분석 내용", "Topics in the analysed text"), "dashboard")
-            topic = choose_topic(matched, lang, topic_key)
-            st.caption(bi("숫자는 키워드가 일치한 원문 블록 수입니다.", "Counts show source text blocks with matching keywords."))
-        with digest.container(border=True):
-            with st.container(key=f"vcc_insight_preview_{prefix}_{file_id}_{topic['key']}", gap="small"):
-                _render_topic_summary(topic, result, lang)
-    else:
-        st.info(bi("분석 범위에서 일치한 주제가 없습니다. 추출한 원문을 확인하세요.",
-                   "No topics matched in the analysed text. Inspect the extracted text."))
-    if unmatched:
-        with st.expander(bi(f"키워드가 일치하지 않은 주제 ({len(unmatched)})", f"Topics without keyword matches ({len(unmatched)})")):
-            st.text(" · ".join(unmatched))
-            st.caption(bi("분석한 텍스트의 키워드 결과입니다. 해당 주제는 원문과 다른 자료에서 확인하세요.",
-                          "Keyword results cover the analysed text. Check the original and related documents for these topics."))
+    with st.expander(bi("문서 주제별 탐색", "Explore document topics"), expanded=False):
+        summary = (
+            (bi("약물명 후보", "Drug name candidates"), len(result["drugs"]), "method"),
+            (bi("원문의 CTD 섹션", "CTD sections in source"), len(result["sections"]), "intake"),
+            (bi("키워드 일치 주제", "Topics with matches"), len(matched), "dashboard"),
+        )
+        topic_key = f"{prefix}_topic"
+        style = INSIGHTS_STYLE.replace(".st-key-doc_insights_topic", f".st-key-{topic_key}")
+        st.html(style + '<dl class="vcc-insight-summary">' + "".join(
+            f'<div><dt>{escape(label)}</dt><dd>{count}{insight_art(art)}</dd></div>'
+            for label, count, art in summary
+        ) + '</dl>')
+        if result["drugs"]:
+            st.html('<div class="vcc-insight-identities">' + ''.join(
+                f'<div class="vcc-insight-identity"><small>{bi("원문 명칭 후보", "Source name candidate")}</small><strong>{escape(str(drug["name"]))}</strong></div>'
+                for drug in result["drugs"][:6]) + '</div>')
+            if len(result["drugs"]) > 6:
+                st.caption(bi("추가 명칭 후보는 근거 원문·출처 상세에서 확인할 수 있습니다.", "Additional name candidates are in Source evidence and provenance."))
+        topic = None
+        if matched:
+            chart, digest = st.columns([1, 1.2], gap="medium")
+            with chart.container(border=True):
+                render_panel_heading(bi("주제별 분석 내용", "Topics in the analysed text"), "dashboard")
+                topic = choose_topic(matched, lang, topic_key)
+                st.caption(bi("숫자는 키워드가 일치한 원문 블록 수입니다.", "Counts show source text blocks with matching keywords."))
+            with digest.container(border=True):
+                with st.container(key=f"vcc_insight_preview_{prefix}_{file_id}_{topic['key']}", gap="small"):
+                    _render_topic_summary(topic, result, lang)
+        else:
+            st.info(bi("분석 범위에서 일치한 주제가 없습니다. 추출한 원문을 확인하세요.",
+                       "No topics matched in the analysed text. Inspect the extracted text."))
+        if unmatched:
+            with st.expander(bi(f"키워드가 일치하지 않은 주제 ({len(unmatched)})", f"Topics without keyword matches ({len(unmatched)})")):
+                st.text(" · ".join(unmatched))
+                st.caption(bi("분석한 텍스트의 키워드 결과입니다. 해당 주제는 원문과 다른 자료에서 확인하세요.",
+                              "Keyword results cover the analysed text. Check the original and related documents for these topics."))
     with st.expander(bi("근거 원문·출처 상세", "Source evidence and provenance"), expanded=False):
         if topic is not None:
             render_panel_heading(topic[lang], "response")
