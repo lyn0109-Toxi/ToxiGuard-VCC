@@ -173,9 +173,9 @@ class TesseractOCR:
                 self.available = False
                 self.error = 'ocr_engine_unavailable'
 
-    def _data(self, path, timeout):
+    def _data(self, path, timeout, *, psm=3):
         result = subprocess.run([self.command, str(path), 'stdout', '-l', self.languages,
-                                 '--psm', '3', 'tsv'], capture_output=True, text=True,
+                                 '--psm', str(psm), 'tsv'], capture_output=True, text=True,
                                 timeout=max(.1, timeout), env={**os.environ, 'OMP_THREAD_LIMIT': '1'})
         if result.returncode:
             raise RuntimeError('ocr_engine_failed')
@@ -210,10 +210,64 @@ class TesseractOCR:
                 image = image.rotate(-rotation, expand=True)
                 image.save(path)
             words = self._data(path, timeout - (time.monotonic() - started))
+            # PSM 3 can read the prose yet omit every word inside a ruled
+            # table. Supplement only such physically located empty tables.
+            # The same upright image keeps both OCR passes in one coordinate
+            # system; no primary word or source blank is rewritten.
+            remaining = timeout - (time.monotonic() - started)
+            if remaining > 3:
+                try:
+                    cells = _unread_raster_cells(image, words)
+                    remaining = timeout - (time.monotonic() - started)
+                    if cells and remaining > 3:
+                        sparse = self._data(path, min(12., remaining), psm=11)
+                        words = _supplement_table_words(words, sparse, cells)
+                except (ImportError, OSError, RuntimeError, ValueError, subprocess.TimeoutExpired):
+                    # A supplemental pass must not discard readable primary
+                    # prose or turn it into a page-level OCR failure.
+                    pass
             return words, rotation
 
     def close(self):
         pass
+
+
+def _unread_raster_cells(image, words):
+    """Physical cell boxes only from ruled tables with no primary OCR text."""
+    def row_unit(location, reference, cells):
+        return {'source_ref': reference, 'text': ''}
+    rows, tables, _ = _raster_table(image, words, 1, 0, row_unit, 'tesseract', 0)
+    unread = {index for index, table in enumerate(tables, 1)
+              if not any(_inside(word, table['bbox']) for word in words)}
+    return [box for _, row in rows if row['source_ref']['table'] in unread
+            for box in row['source_ref']['cell_bboxes']]
+
+
+def _supplement_table_words(primary, sparse, cells):
+    """Append nonoverlapping sparse words contained in a physical empty cell."""
+    result = list(primary)
+    for word in sparse:
+        values = [word.get(key) for key in ('left', 'top', 'width', 'height')]
+        if (not str(word.get('text', '')).strip() or
+                not all(isinstance(v, (int, float)) and math.isfinite(v) for v in values)):
+            continue
+        x, y, width, height = values
+        if width <= 0 or height <= 0:
+            continue
+        right, bottom = x + width, y + height
+        if not any(a - 1 <= x and b - 1 <= y and right <= c + 1 and bottom <= d + 1
+                   for a, b, c, d in cells):
+            continue
+        overlap = False
+        for existing in result:
+            area = max(0., min(right, existing['left'] + existing['width']) - max(x, existing['left'])) * max(
+                0., min(bottom, existing['top'] + existing['height']) - max(y, existing['top']))
+            if area > min(width * height, existing['width'] * existing['height']) * .15:
+                overlap = True
+                break
+        if not overlap:
+            result.append({**word, 'recognition_pass': 'sparse_table_psm11'})
+    return result
 
 
 def _ocr_engine():

@@ -154,6 +154,7 @@ def check_review_invalidation_and_snapshot_refresh() -> None:
     run = state(page)["runs"][rid]
     assert run["source_status"] == "stale" and run["recheck_required"]
     assert run["method_snapshot"]["version"] == "R1"
+    assert page.selectbox(key="ev_runs_selector_ko").value == rid
     detail_tables = [table.value for table in page.dataframe if list(table.value.columns) == ["항목", "기록값"]]
     assert any("방법명" in list(table["항목"]) and "R1" in list(table["기록값"]) for table in detail_tables)
     assert any(expander.label == "스냅샷 전체 JSON (선택)" for expander in page.expander)
@@ -220,10 +221,48 @@ assert app.build_decision_packet({{}}) == "Original memo"
     assert [metric.value for metric in page.metric] == ["0", "0", "0", "0"]
 
 
+def check_record_selector_cleanup_clear_and_scope_boundaries() -> None:
+    source = f'''import sys
+sys.path.insert(0, {str(ROOT)!r})
+import streamlit as st
+from evidence_workbench_ui import _record_selector
+if 'fixture_records' not in st.session_state:
+    st.session_state.fixture_records={{'methods':{{'a':{{'name':'Method A','version':'R1'}}}},'runs':{{'a':{{'run_label':'Run A','batch':'B'}}}}}}
+kind=st.selectbox('Kind',['methods','runs'],key='qa_kind')
+lang=st.selectbox('Language',['ko','en'],key='qa_lang')
+show=st.checkbox('Render source selector',value=True,key='qa_show')
+if show:
+    st.session_state.qa_selected=_record_selector(st.session_state.fixture_records,kind,lang)
+'''
+    page = clean(AppTest.from_string(source))
+    page.selectbox(key="ev_methods_selector_ko").set_value("a"); clean(page)
+    page.checkbox(key="qa_show").uncheck(); clean(page)
+    page.checkbox(key="qa_show").check(); clean(page)
+    assert page.selectbox(key="ev_methods_selector_ko").value == "a"
+    page.selectbox(key="ev_methods_selector_ko").set_value(None); clean(page)
+    page.checkbox(key="qa_show").uncheck(); clean(page)
+    page.checkbox(key="qa_show").check(); clean(page)
+    assert page.selectbox(key="ev_methods_selector_ko").value is None
+    page.selectbox(key="ev_methods_selector_ko").set_value("a"); clean(page)
+    page.selectbox(key="qa_kind").set_value("runs"); clean(page)
+    assert page.selectbox(key="ev_runs_selector_ko").value is None
+    page.selectbox(key="qa_kind").set_value("methods"); clean(page)
+    assert page.selectbox(key="ev_methods_selector_ko").value == "a"
+    page.selectbox(key="qa_lang").set_value("en"); clean(page)
+    assert page.selectbox(key="ev_methods_selector_en").value is None
+    page.selectbox(key="qa_lang").set_value("ko"); clean(page)
+    assert page.selectbox(key="ev_methods_selector_ko").value == "a"
+    page.session_state["fixture_records"] = {"methods":{},"runs":{"a":{"run_label":"Run A","batch":"B"}}}
+    clean(page)
+    assert page.selectbox(key="ev_methods_selector_ko").value is None
+    assert page.session_state["ev_record_choices"]["methods_ko"] is None
+    assert page.session_state["fixture_records"] == {"methods":{},"runs":{"a":{"run_label":"Run A","batch":"B"}}}
+
+
 if __name__ == "__main__":
     checks = (check_empty_and_localization, check_same_batch_independent_runs_and_censoring,
               check_review_invalidation_and_snapshot_refresh, check_explicit_conflict_resolution_and_reopening,
-              check_idempotent_app_integration)
+              check_idempotent_app_integration, check_record_selector_cleanup_clear_and_scope_boundaries)
     for check in checks:
         check()
         print("PASS", check.__name__)

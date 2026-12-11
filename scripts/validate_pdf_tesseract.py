@@ -12,11 +12,111 @@ import re
 import shutil
 import sys
 import unittest
+from copy import deepcopy
+from types import SimpleNamespace
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from document_insights import _row_unit
-from pdf_extraction import MAX_RENDER_PIXELS, TesseractOCR, extract_pdf
+from pdf_extraction import (MAX_RENDER_PIXELS, TesseractOCR, extract_pdf,
+                            _raster_table, _unread_raster_cells)
+
+
+class SparseTableProtocolChecks(unittest.TestCase):
+    """The real smoke below must still exercise an installed Linux engine."""
+    @staticmethod
+    def ruled_image():
+        from PIL import Image, ImageDraw
+        image=Image.new('RGB',(900,1000),'white');draw=ImageDraw.Draw(image)
+        for x in (60,320,840):draw.line((x,100,x,500),fill='black',width=3)
+        for y in (100,300,500):draw.line((60,y,840,y),fill='black',width=3)
+        return image
+
+    @staticmethod
+    def word(text,left,top,width=90,height=20):
+        return {'text':text,'left':left,'top':top,'width':width,'height':height,'confidence':.92}
+
+    @staticmethod
+    def engine():
+        engine=TesseractOCR.__new__(TesseractOCR)
+        engine.command='tesseract';engine.languages='eng';engine.available=True
+        return engine
+
+    def test_sparse_pass_only_adds_words_inside_empty_physical_cells(self):
+        image=self.ruled_image();primary=[self.word('Body',80,40)]
+        sparse=[self.word('Result',600,200),self.word('Assay',100,350),self.word('99.2%',600,350),
+                self.word('duplicate/conflict',601,351),self.word('Outside',80,700),
+                self.word('Crossing divider',300,350,50)]
+        original=deepcopy([primary,sparse]);engine=self.engine()
+        with patch('pdf_extraction.subprocess.run',return_value=SimpleNamespace(stdout='Rotate: 0',returncode=0)), \
+                patch.object(engine,'_data',side_effect=[primary,sparse]) as data:
+            words,rotation=engine.recognize(image,30)
+        self.assertEqual(data.call_count,2);self.assertEqual(data.call_args_list[1].kwargs,{'psm':11})
+        self.assertEqual([word['text'] for word in words],['Body','Result','Assay','99.2%'])
+        self.assertEqual(words[-1]['left'],600);self.assertEqual(words[-1]['top'],350)
+        self.assertEqual([primary,sparse],original);self.assertEqual(rotation,0)
+        self.assertEqual(words[-1]['recognition_pass'],'sparse_table_psm11')
+        rows,_,count=_raster_table(image,words,1,0,_row_unit,'tesseract',rotation)
+        self.assertEqual(count,1)
+        self.assertEqual([row['text'] for _,row in rows],['\tResult','Assay\t99.2%'])
+        for _,row in rows:
+            self.assertEqual(row['source_ref']['verification'],'ocr_unverified')
+            self.assertTrue(row['source_ref']['ocr'])
+            self.assertEqual(row['source_ref']['bbox_units'],'upright_image_pixels')
+
+    def test_primary_table_content_is_never_replaced_or_reocrd(self):
+        image=self.ruled_image();primary=[self.word('Body',80,40),self.word('Existing',100,350)]
+        self.assertEqual(_unread_raster_cells(image,primary),[])
+        engine=self.engine()
+        with patch('pdf_extraction.subprocess.run',return_value=SimpleNamespace(stdout='',returncode=0)), \
+                patch.object(engine,'_data',return_value=primary) as data:
+            words,_=engine.recognize(image,30)
+        self.assertEqual(data.call_count,1);self.assertEqual(words,primary)
+
+    def test_secondary_failure_preserves_primary_and_blank_cells(self):
+        import subprocess
+        image=self.ruled_image();primary=[self.word('Body',80,40)];engine=self.engine()
+        with patch('pdf_extraction.subprocess.run',return_value=SimpleNamespace(stdout='',returncode=0)), \
+                patch.object(engine,'_data',side_effect=[primary,subprocess.TimeoutExpired('tesseract',1)]):
+            words,_=engine.recognize(image,30)
+        self.assertEqual(words,primary)
+        rows,_,_=_raster_table(image,words,1,0,_row_unit,'tesseract',0)
+        self.assertEqual([row['text'] for _,row in rows],['\t','\t'])
+
+    def test_no_grid_or_insufficient_remaining_budget_does_not_request_sparse_ocr(self):
+        from PIL import Image
+        for image,timeout in ((Image.new('RGB',(900,1000),'white'),30),(self.ruled_image(),3)):
+            engine=self.engine();primary=[self.word('Body',80,40)]
+            with patch('pdf_extraction.subprocess.run',return_value=SimpleNamespace(stdout='',returncode=0)), \
+                    patch.object(engine,'_data',return_value=primary) as data:
+                words,_=engine.recognize(image,timeout)
+            self.assertEqual(data.call_count,1);self.assertEqual(words,primary)
+
+    def test_both_passes_use_the_same_rotated_image_and_upright_coordinates(self):
+        from PIL import Image
+        image=Image.new('RGB',(100,200),'white');engine=self.engine()
+        primary=[self.word('Body',10,10,20,10)];sparse=[self.word('99.2%',150,20,25,10)]
+        seen=[]
+        def read(path,timeout,**kwargs):
+            with Image.open(path) as source:seen.append((source.size,kwargs.get('psm',3)))
+            return sparse if kwargs.get('psm')==11 else primary
+        with patch('pdf_extraction.subprocess.run',return_value=SimpleNamespace(stdout='Rotate: 90',returncode=0)), \
+                patch('pdf_extraction._unread_raster_cells',return_value=[[100,0,200,100]]) as cells, \
+                patch.object(engine,'_data',side_effect=read):
+            words,rotation=engine.recognize(image,30)
+        self.assertEqual(seen,[((200,100),3),((200,100),11)])
+        self.assertEqual(cells.call_args.args[0].size,(200,100));self.assertEqual(rotation,90)
+        self.assertEqual((words[-1]['left'],words[-1]['top']),(150,20))
+
+    def test_data_pass_uses_requested_psm_and_literal_word_geometry(self):
+        engine=self.engine()
+        tsv='level\tleft\ttop\twidth\theight\tconf\ttext\n5\t600\t350\t90\t20\t92\t99.2%\n'
+        with patch('pdf_extraction.subprocess.run',return_value=SimpleNamespace(stdout=tsv,returncode=0)) as run:
+            words=engine._data(Path('fixture.png'),3,psm=11)
+        command=run.call_args.args[0]
+        self.assertEqual(command[command.index('--psm')+1],'11')
+        self.assertEqual(words,[self.word('99.2%',600.,350.,90.,20.)])
 
 
 def synthetic_scan():

@@ -44,7 +44,7 @@ def visible(page: AppTest) -> str:
     for frame in page.dataframe:
         parts.append(frame.value.to_string(index=False))
     for element in page.get("html"):
-        parts.append(unescape(re.sub(r"<[^>]*>", " ", element.value)))
+        parts.append(unescape(re.sub(r"<[^>]*>", " ", element.proto.body)))
     return "\n".join(parts)
 
 
