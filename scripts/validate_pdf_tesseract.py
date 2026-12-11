@@ -5,6 +5,7 @@ this test. Environments without the engine explicitly skip it; a skip does not
 claim Linux OCR validation. No customer files or remote OCR services are used.
 """
 import io
+import json
 import math
 import os
 from pathlib import Path
@@ -20,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from document_insights import _row_unit
 from pdf_extraction import (MAX_RENDER_PIXELS, TesseractOCR, extract_pdf,
-                            _raster_table, _unread_raster_cells)
+                            _raster_table, _unread_raster_cells, _glyph_cell_crop)
 
 
 class SparseTableProtocolChecks(unittest.TestCase):
@@ -118,6 +119,67 @@ class SparseTableProtocolChecks(unittest.TestCase):
         self.assertEqual(command[command.index('--psm')+1],'11')
         self.assertEqual(words,[self.word('99.2%',600.,350.,90.,20.)])
 
+    def test_unread_ink_cells_use_psm6_with_exact_page_offsets(self):
+        from PIL import ImageDraw, ImageFont
+        image=self.ruled_image();draw=ImageDraw.Draw(image);font=ImageFont.load_default(size=32)
+        draw.text((100,350),'Assay',font=font,fill='black')
+        draw.text((600,350),'99.2%',font=font,fill='black')
+        primary=[self.word('Body',80,40)];headers=[self.word('Test',100,200),self.word('Result',600,200)]
+        cells=_unread_raster_cells(image,primary);offsets=[]
+        for cell in cells:
+            prepared=_glyph_cell_crop(image,cell)
+            if prepared:
+                crop,offset=prepared;offsets.append(offset);crop.close()
+        self.assertEqual(len(offsets),2)
+        reads=[];engine=self.engine()
+        def read(path,timeout,*,psm=3):
+            reads.append((psm,timeout))
+            if psm==3:return primary
+            if psm==11:return headers
+            index=sum(mode==6 for mode,_ in reads)-1
+            x,y=offsets[index]
+            return [self.word('Assay' if index==0 else '99.2%',(100 if index==0 else 600)-x,350-y)]
+        with patch('pdf_extraction.subprocess.run',return_value=SimpleNamespace(stdout='',returncode=0)), \
+                patch.object(engine,'_data',side_effect=read):
+            words,rotation=engine.recognize(image,30)
+        self.assertEqual([mode for mode,_ in reads],[3,11,6,6])
+        self.assertTrue(all(0<limit<=3 for mode,limit in reads if mode==6))
+        self.assertEqual([(w['text'],w['left'],w['top']) for w in words[-2:]],[('Assay',100,350),('99.2%',600,350)])
+        self.assertTrue(all(w['recognition_pass']=='cell_psm6' for w in words[-2:]))
+        rows,_,_=_raster_table(image,words,1,0,_row_unit,'tesseract',rotation)
+        self.assertEqual([row['text'] for _,row in rows],['Test\tResult','Assay\t99.2%'])
+        self.assertTrue(all(row['source_ref']['verification']=='ocr_unverified' for _,row in rows))
+
+    def test_source_blank_and_empty_cell_ocr_result_are_never_filled(self):
+        from PIL import ImageDraw, ImageFont
+        image=self.ruled_image();draw=ImageDraw.Draw(image)
+        draw.text((100,350),'Unread source',font=ImageFont.load_default(size=32),fill='black')
+        primary=[self.word('Body',80,40)];headers=[self.word('Test',100,200),self.word('Result',600,200)]
+        reads=[];engine=self.engine()
+        def read(path,timeout,*,psm=3):
+            reads.append(psm)
+            return primary if psm==3 else headers if psm==11 else []
+        with patch('pdf_extraction.subprocess.run',return_value=SimpleNamespace(stdout='',returncode=0)), \
+                patch.object(engine,'_data',side_effect=read):
+            words,rotation=engine.recognize(image,30)
+        self.assertEqual(reads,[3,11,6])  # blank bottom-right cell is not sent to OCR
+        rows,_,_=_raster_table(image,words,1,0,_row_unit,'tesseract',rotation)
+        self.assertEqual([row['text'] for _,row in rows],['Test\tResult','\t'])
+        self.assertEqual(words,primary+[{**w,'recognition_pass':'sparse_table_psm11'} for w in headers])
+
+    def test_cell_pass_count_is_bounded_even_when_every_result_is_empty(self):
+        from PIL import Image
+        engine=self.engine();image=Image.new('RGB',(4000,600),'white');modes=[]
+        def read(path,timeout,*,psm=3):modes.append(psm);return []
+        cells=[[n*150,100,n*150+100,200] for n in range(20)]
+        def glyph(source,cell):return Image.new('RGB',(80,80),'white'),(cell[0]+10,cell[1]+10)
+        with patch('pdf_extraction.subprocess.run',return_value=SimpleNamespace(stdout='',returncode=0)), \
+                patch('pdf_extraction._unread_raster_cells',return_value=cells), \
+                patch('pdf_extraction._glyph_cell_crop',side_effect=glyph), \
+                patch.object(engine,'_data',side_effect=read):
+            words,_=engine.recognize(image,30)
+        self.assertEqual(modes.count(6),12);self.assertEqual(words,[])
+
 
 def synthetic_scan():
     from PIL import Image, ImageDraw, ImageFont
@@ -176,11 +238,19 @@ class ActualTesseractPDFSmoke(unittest.TestCase):
         content = synthetic_scan()
         reader = PdfReader(io.BytesIO(content))
         self.assertEqual((reader.pages[0].extract_text() or "").strip(), "")
-        units, metadata, truncated = extract_pdf(
-            content, max_pages=2, max_chars=20000, max_units=100,
-            row_unit=_row_unit, pdf_layout=True, time_budget=60,
-            engine_factory=lambda: (TesseractOCR(), "tesseract"),
-        )
+        engine=TesseractOCR();actual_data=engine._data;trace=[]
+        def diagnostic_data(path,timeout,*,psm=3):
+            from PIL import Image
+            with Image.open(path) as source:size=list(source.size)
+            words=actual_data(path,timeout,psm=psm)
+            trace.append({'pass':psm,'image':Path(path).name,'size':size,'words':words})
+            return words
+        with patch.object(engine,'_data',side_effect=diagnostic_data):
+            units, metadata, truncated = extract_pdf(
+                content, max_pages=2, max_chars=20000, max_units=100,
+                row_unit=_row_unit, pdf_layout=True, time_budget=60,
+                engine_factory=lambda: (engine, "tesseract"),
+            )
         self.assertFalse(truncated)
         self.assertEqual(metadata["pdf_pages"], 1)
         self.assertEqual(metadata["processed_pages"], [1])
@@ -194,7 +264,8 @@ class ActualTesseractPDFSmoke(unittest.TestCase):
             self.assertTrue(unit["source_ref"]["ocr"])
             self.assertEqual(unit["source_ref"]["verification"], "ocr_unverified")
             self.assertEqual(unit["source_ref"]["extraction_method"], "tesseract")
-        self.assertRegex("\n".join(unit["text"] for unit in units), r"99\.2\s*%")
+        self.assertRegex("\n".join(unit["text"] for unit in units), r"99\.2\s*%",
+                         msg='Generated fixture OCR diagnostics only: '+json.dumps(trace,ensure_ascii=False))
 
         # Checking the known value's own cell catches orientation/coordinate
         # mismatches that a text-only OCR assertion would miss.

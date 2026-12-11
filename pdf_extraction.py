@@ -215,6 +215,7 @@ class TesseractOCR:
             # The same upright image keeps both OCR passes in one coordinate
             # system; no primary word or source blank is rewritten.
             remaining = timeout - (time.monotonic() - started)
+            cells = []
             if remaining > 3:
                 try:
                     cells = _unread_raster_cells(image, words)
@@ -226,6 +227,39 @@ class TesseractOCR:
                     # A supplemental pass must not discard readable primary
                     # prose or turn it into a page-level OCR failure.
                     pass
+            # Sparse layout can find a header while still skipping a data
+            # row. Inspect only the initially unread physical cells that
+            # remain empty and contain non-ruling ink. Crop coordinates are
+            # translated back into this same upright page, never rescaled.
+            cell_deadline = min(started + timeout, time.monotonic() + 12.)
+            attempted = 0
+            for cell in cells:
+                if attempted >= 12 or cell_deadline - time.monotonic() < 1:
+                    break
+                if any(_inside(word, cell) for word in words):
+                    continue
+                crop = None
+                try:
+                    prepared = _glyph_cell_crop(image, cell)
+                    if prepared is None:
+                        continue
+                    crop, (left, top) = prepared
+                    crop_path = Path(td) / f'cell-{attempted}.png'
+                    crop.save(crop_path)
+                    if cell_deadline - time.monotonic() < 1:
+                        break
+                    attempted += 1
+                    local = self._data(crop_path, min(3., cell_deadline - time.monotonic()), psm=6)
+                    local = _supplement_table_words([], local, [[0, 0, crop.width, crop.height]],
+                                                    recognition_pass='cell_psm6')
+                    positioned = [{**word, 'left': word['left'] + left, 'top': word['top'] + top}
+                                  for word in local]
+                    words = _supplement_table_words(words, positioned, [cell], recognition_pass='cell_psm6')
+                except (ImportError, OSError, RuntimeError, ValueError, subprocess.TimeoutExpired):
+                    pass
+                finally:
+                    if crop is not None:
+                        crop.close()
             return words, rotation
 
     def close(self):
@@ -243,7 +277,30 @@ def _unread_raster_cells(image, words):
             for box in row['source_ref']['cell_bboxes']]
 
 
-def _supplement_table_words(primary, sparse, cells):
+def _glyph_cell_crop(image, cell):
+    """Return an inner cell crop only when non-border ink can be inspected."""
+    import numpy as np
+    left, top, right, bottom = cell
+    inset = max(3, min(12, round(min(right - left, bottom - top) * .02)))
+    bounds = (max(0, math.ceil(left + inset)), max(0, math.ceil(top + inset)),
+              min(image.width, math.floor(right - inset)), min(image.height, math.floor(bottom - inset)))
+    if bounds[2] - bounds[0] < 16 or bounds[3] - bounds[1] < 16:
+        return None
+    crop = image.crop(bounds)
+    ink = np.asarray(crop.convert('L')) < 150
+    # Residual straight borders are not evidence that a blank cell has text.
+    horizontal = ink.sum(axis=1) > max(20, ink.shape[1] * .65)
+    vertical = ink.sum(axis=0) > max(20, ink.shape[0] * .65)
+    ink[horizontal, :] = False
+    ink[:, vertical] = False
+    ys, xs = np.nonzero(ink)
+    if len(xs) < 20 or xs.max() - xs.min() < 2 or ys.max() - ys.min() < 2:
+        crop.close()
+        return None
+    return crop, bounds[:2]
+
+
+def _supplement_table_words(primary, sparse, cells, *, recognition_pass='sparse_table_psm11'):
     """Append nonoverlapping sparse words contained in a physical empty cell."""
     result = list(primary)
     for word in sparse:
@@ -266,7 +323,7 @@ def _supplement_table_words(primary, sparse, cells):
                 overlap = True
                 break
         if not overlap:
-            result.append({**word, 'recognition_pass': 'sparse_table_psm11'})
+            result.append({**word, 'recognition_pass': recognition_pass})
     return result
 
 
