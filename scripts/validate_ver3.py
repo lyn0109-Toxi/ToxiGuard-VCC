@@ -64,7 +64,7 @@ def collect_visible_text(page: AppTest) -> str:
         blocks += [getattr(item, "label", "") for item in collection]
     for element in page.get("html"):
         parser = RenderedHTMLText()
-        parser.feed(element.value)
+        parser.feed(element.proto.body)
         parser.close()
         blocks.append("".join(parser.parts))
     blocks += [expander.label for expander in page.get("expander")]
@@ -262,9 +262,9 @@ def assert_workspace_ingredient_lookup() -> None:
         assert_current_page(page, "method")
 
     def reference_details() -> str:
-        return "\n".join(element.value for element in page.get("html")
-                         if 'class="ref-test-detail"' in element.value or 'class="ref-identity"' in element.value
-                         or 'class="ref-card ref-identity"' in element.value)
+        return "\n".join(element.proto.body for element in page.get("html")
+                         if 'class="ref-test-detail"' in element.proto.body or 'class="ref-identity"' in element.proto.body
+                         or 'class="ref-card ref-identity"' in element.proto.body)
 
     search("am_guide_chemical", "텔미사르탄")
     assert page.radio(key="am_reference_ingredient").value is None
@@ -333,7 +333,7 @@ def assert_public_reference_search() -> None:
     assert all(country in texts for country in ("대한민국", "미국", "유럽연합"))
     assert "트윈스타" in texts
     assert all(widget.key != "reference_country_test" for widget in page.selectbox)
-    overview_html = [element.value for element in page.get("html")]
+    overview_html = [element.proto.body for element in page.get("html")]
     summary = next(element for element in overview_html if '<section class="ref-criteria-summary"' in element)
     assert "국가·지역별 허용기준" in summary
     assert summary.index("<h4>대한민국</h4>") < summary.index("98.0–101.0%") < summary.index("<h4>미국</h4>")
@@ -382,7 +382,7 @@ def assert_public_reference_search() -> None:
     texts = collect_visible_text(page)
     assert "98.0–101.0%" in texts and "98.0–102.0%" in texts
     assert "비수 전위차적정" in texts and "이 출처에서 미확인" in texts
-    review_html = [element.value for element in page.get("html")]
+    review_html = [element.proto.body for element in page.get("html")]
     review_summary = next(element for element in review_html if '<section class="ref-criteria-summary"' in element)
     review_matrix = next(element for element in review_html if '<section class="ref-test-matrix"' in element)
     assay = next(element for element in review_html if "비수 전위차적정" in element)
@@ -428,7 +428,7 @@ def assert_public_reference_search() -> None:
     assert page.text_input(key="reference_query_input").value == "텔미사르탄"
     assert all(widget.key != "reference_country_test" for widget in page.selectbox)
     assert "Acceptance criteria by country or region" in collect_visible_text(page)
-    english_matrix = next(element.value for element in page.get("html") if '<section class="ref-test-matrix"' in element.value)
+    english_matrix = next(element.proto.body for element in page.get("html") if '<section class="ref-test-matrix"' in element.proto.body)
     assert reference_matrix_rows(english_matrix)["product"]["Dissolution"] == ("unknown", "unknown", "mentioned")
     assert "Assay" in reference_matrix_rows(english_matrix)["api"]
     page.button(key="reference_home").click().run(timeout=30)
@@ -464,7 +464,7 @@ def assert_product_reference_scope() -> None:
     assert all(widget.key != "reference_country_test" for widget in page.selectbox)
     assert "관련 원료 근거" in collect_visible_text(page)
 
-    overview_html = [element.value for element in page.get("html")]
+    overview_html = [element.proto.body for element in page.get("html")]
     summaries = [element for element in overview_html if '<section class="ref-criteria-summary"' in element]
     direct = next(section for section in summaries if "국가·지역별 허용기준" in section)
     related = next(section for section in summaries if "관련 원료 허용기준" in section)

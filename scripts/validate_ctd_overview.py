@@ -49,6 +49,22 @@ def fixture():
 
 
 class OverviewChecks(unittest.TestCase):
+    def test_verified_table_layout_links_ocr_candidates_without_inventing_ctd_heading(self):
+        s=section('scan-results','Assay','Duration of Stab. (months)\tTO\t12 months')
+        metric={'section_id':'scan-results','record_kind':'timepoint_observation',
+                'table_layout':'pdf_stability_passport','test':'Assay of Example',
+                'result':'99.2%','batch':'EXAMPLE-1','timepoint':'12 months',
+                'source_ref':{'format':'pdf','page':1,'table':1,'row':7,'ocr':True}}
+        overview=build_document_overview({'sections':[s]},[metric],{'quality':{}})
+        item=next(c for c in overview['categories'] if c['key']=='stability')
+        self.assertEqual(item['status'],'identified')
+        self.assertIn('안정성 관련 자료',item['summary'])
+        self.assertIn('99.2%',item['summary'])
+        self.assertIn('EXAMPLE-1',item['summary'])
+        self.assertIn('원문 대조',item['summary'])
+        self.assertTrue(any(r.get('source_ref',{}).get('row')==7 for r in item['records']))
+        self.assertNotIn('적합',item['summary'])
+
     def test_user_seven_categories_and_actual_content_are_visible(self):
         report,intelligence=fixture();overview=build_document_overview(report,[],intelligence)
         self.assertEqual([c['title'] for c in overview['categories']],['제품정보','품질관리','의약품동등성','안정성','전임상','부작용 및 주의사항','기타'])

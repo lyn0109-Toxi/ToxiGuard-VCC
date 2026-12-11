@@ -3,6 +3,13 @@ from base64 import b64encode
 from html import escape
 
 
+def line_icon(path, *, color='#168a7b', viewbox='0 0 24 24', class_name=''):
+    """Data images keep vector icons visible through Streamlit sanitisation."""
+    svg=('<svg xmlns="http://www.w3.org/2000/svg" viewBox="'+escape(viewbox,quote=True)+'">'
+         '<path d="'+escape(path,quote=True)+'" fill="none" stroke="'+escape(color,quote=True)+'" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>')
+    return '<img class="'+escape(class_name,quote=True)+'" src="data:image/svg+xml;base64,'+b64encode(svg.encode()).decode()+'" alt=""/>'
+
+
 SHELL_STYLE = """
 <style>
 :root {
@@ -199,10 +206,12 @@ NAV_STYLE = """
 
 def workspace_header(lang: str) -> str:
     note = "원문에서 판단 근거까지" if lang == "ko" else "From source to review evidence"
+    from nora_character import nora_companion_html
+    companion = nora_companion_html(lang=lang, state='review', compact=True, caption=note)
     return ('<header class="vcc-workspace-header"><div class="vcc-brand">'
             '<span class="vcc-brand-mark" aria-hidden="true"></span><div class="vcc-brand-copy">'
             '<h1>ToxiGuard VCC</h1><small>Validation &amp; CMC Review</small></div></div>'
-            f'<div class="vcc-workspace-note">{escape(note)}</div></header>')
+            f'<div class="vcc-workspace-companion">{companion}</div></header>')
 
 
 def hero_visual(lang: str) -> str:
@@ -248,3 +257,82 @@ def hero_visual(lang: str) -> str:
            f'{svg_style}{lines}{routes}{"".join(nodes)}</svg>')
     uri = "data:image/svg+xml;base64," + b64encode(svg.encode("utf-8")).decode("ascii")
     return f'<img class="vcc-map" src="{uri}" width="420" height="275" alt=""><span class="vcc-map-caption">{caption}</span>'
+
+
+VISUAL_REFRESH_STYLE = """<style>
+:root{--vcc-ink:#173d46;--vcc-muted:#58717a;--vcc-accent:#168a7b;--vcc-line:#dce9e4;--vcc-canvas:#f7faf8;--vcc-violet:#8878b6;--vcc-amber:#c9924e}
+[data-testid="stAppViewContainer"]{background:radial-gradient(ellipse at 12% 0%,#eaf5ef 0,transparent 48%),var(--vcc-canvas);color:var(--vcc-ink)}
+[data-testid="stHeader"]{background:rgba(247,250,248,.94);backdrop-filter:blur(14px)}
+[data-testid="stSidebar"]{background:#f0f6f2;border-right:1px solid #dce8e1}
+.block-container{max-width:1420px;padding:3.1rem 2.6rem 3rem}
+h1,h2,h3,h4{color:var(--vcc-ink);font-weight:650;letter-spacing:-.04em}
+[data-testid="stCaptionContainer"] p{line-height:1.65;color:#5e747c}
+[data-testid="stMetric"]{background:linear-gradient(145deg,#fff,#f8fcf9);border:1px solid #dce9e3;border-radius:18px;padding:18px 21px;box-shadow:0 7px 24px #173d4605}
+[data-testid="stMetricValue"]{font-size:2rem;letter-spacing:-.045em;line-height:1.2;font-weight:650}
+[data-testid="stExpander"]{border-radius:15px;border-color:#dce8e2;background:#ffffffb8;box-shadow:0 2px 10px #173d4603}
+[data-testid="stExpander"] summary{font-size:.84rem;min-height:49px;color:#46656d}
+[data-testid="stForm"]{border-radius:17px;border-color:#dce9e4;background:#fff}
+[data-testid="stTabs"] [role="tablist"]{border-bottom:0;gap:7px;padding:5px;background:#edf4ef;border:1px solid #dfeae4;border-radius:14px;margin-bottom:10px}
+[data-testid="stTabs"] [role="tab"]{border-radius:10px;font-size:.82rem;min-height:40px;padding:9px 13px}
+[data-testid="stTabs"] [role="tab"][aria-selected="true"]{background:#fff;color:#176c60;box-shadow:0 2px 8px #183d4610}
+[data-testid="stTabs"] [data-baseweb="tab-highlight"]{display:none}
+[data-testid="stDataFrame"]{border-radius:15px;border-color:#dce8e3;box-shadow:0 3px 14px #173d4603}
+.stButton button,.stDownloadButton button,[data-testid="stFormSubmitButton"] button{border-radius:12px;border-color:#d5e4dc;font-weight:550}
+.stButton button[data-testid="stBaseButton-primary"],[data-testid="stFormSubmitButton"] button[data-testid="stBaseButton-primaryFormSubmit"]{background:#187b6d;border-color:#187b6d;color:#fff;box-shadow:0 4px 12px #187b6d18}
+.stButton button:not(:disabled):hover,.stDownloadButton button:not(:disabled):hover{border-color:#75b5a3;background-color:#eef8f2;color:#175b50}
+.stButton button[data-testid="stBaseButton-primary"]:hover{background:#126c60;color:#fff}
+.vcc-brand-mark{background:linear-gradient(140deg,#1c6864,#2c9d85);box-shadow:0 5px 12px #123b4214}
+.vcc-workspace-header{border-bottom:0;background:#ffffffb8;border:1px solid #dfebe4;border-radius:18px;padding:12px 20px;margin:3px 0 20px;min-height:83px;box-shadow:0 6px 22px #173d4604}
+.vcc-workspace-header .vcc-brand{font-size:1.22rem}.vcc-workspace-companion{max-width:290px;min-width:0}.vcc-workspace-companion .nora-companion{margin:0}
+.vcc-sidebar-brand{display:flex;align-items:center;gap:10px;color:#173d46;font-size:1.05rem;font-weight:750;letter-spacing:-.035em;padding:6px 0 15px}.vcc-sidebar-brand small{display:block;font-size:.64rem;font-weight:500;color:#66847f;letter-spacing:.13em;margin-top:3px}
+.vcc-hero{grid-template-columns:1.1fr 1fr;border:1px solid #d4e5da;border-radius:26px;padding:30px 36px;background:radial-gradient(ellipse at 95% 15%,#d8f1e6,transparent 54%),linear-gradient(120deg,#fff,#f2f8f3);box-shadow:0 12px 36px #174c3a06;min-height:330px;gap:30px}
+.vcc-hero h1{font-size:clamp(2rem,3.1vw,3.1rem);line-height:1.2;color:#173d46;letter-spacing:-.055em;max-width:15ch;margin:0 0 16px}
+.vcc-hero p{color:#5a7479;font-size:.92rem;line-height:1.75;max-width:38ch}
+.vcc-hero-eyebrow{color:#438476;font-size:.65rem;letter-spacing:.13em;font-weight:650;margin-bottom:18px}
+.vcc-hero-eyebrow::before{background:#68b99e;width:20px}
+.vcc-hero-visual{min-height:260px;position:relative;display:flex;align-items:center;justify-content:center;width:100%}
+.vcc-nora-scene{position:relative;width:100%;max-width:420px;min-height:270px;display:grid;place-items:center;isolation:isolate}
+.vcc-nora-scene::before{content:"";position:absolute;z-index:-1;width:235px;height:235px;border:1px dashed #a7d5c3;border-radius:50%;background:radial-gradient(circle,#f6fcf9 45%,#e2f3eb 46%,transparent 72%)}
+.vcc-nora-scene .nora-companion{position:relative;z-index:1}
+.vcc-nora-scene .vcc-nora{position:relative;z-index:1}.vcc-nora-scene .vcc-nora .vcc-nora__stage{width:250px}.vcc-nora-scene .vcc-nora__caption{display:none}
+.vcc-workspace-companion .vcc-nora--compact .vcc-nora__stage{width:56px}.vcc-workspace-companion .vcc-nora__state{display:none}.vcc-workspace-companion .vcc-nora__caption p{max-width:170px;font-size:.72rem}
+.vcc-scene-chip{position:absolute;z-index:2;display:flex;align-items:center;gap:8px;padding:10px 13px;border:1px solid #d9e8de;border-radius:13px;background:#fffffff2;box-shadow:0 7px 18px #17453608;color:#426b70;font-size:.72rem;font-weight:600;white-space:nowrap}
+.vcc-scene-chip svg{width:22px;height:22px;fill:none;stroke:#308c78;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.vcc-scene-chip img{width:22px;height:22px;flex:none}
+.vcc-scene-chip.chip-source{left:0;top:32px}.vcc-scene-chip.chip-compare{right:0;top:103px}.vcc-scene-chip.chip-evidence{left:17px;bottom:21px}
+.vcc-scene-chip.chip-compare svg{stroke:#8878b6}.vcc-scene-chip.chip-evidence svg{stroke:#ba8a4c}
+.st-key-vcc_landing_actions{margin:18px 0 4px}
+.st-key-vcc_landing_actions .stButton button{min-height:78px;border-radius:16px;padding:16px 18px;justify-content:flex-start;box-shadow:0 5px 18px #173d4603}
+.st-key-vcc_landing_actions .stButton button [data-testid="stIconMaterial"]{font-size:30px}
+.st-key-vcc_landing_actions .stButton button[data-testid="stBaseButton-primary"]{background:linear-gradient(125deg,#1b7a6d,#248c76);border-color:#1b7a6d;box-shadow:0 6px 18px #1b7a6d16;color:#fff}
+.st-key-vcc_landing_actions [data-testid="stCaptionContainer"] p{text-align:left;padding:0 4px;font-size:.74rem}
+.vcc-flow{margin:12px 0!important;gap:12px;--vcc-flow-gap:12px}
+.vcc-flow li{border:1px solid #dfeae3;border-radius:999px;background:#ffffff90;font-size:.75rem;padding:8px 10px}
+.vcc-flow li::after{display:none}.vcc-flow-number{background:#e6f3eb;border:0;color:#348270;width:24px;height:24px}
+.vcc-session-board{padding:21px 24px 17px;border:1px solid #dce8e2;border-radius:20px;background:#fff;margin:20px 0}
+.vcc-session-heading{display:flex;align-items:center;justify-content:space-between;gap:15px;margin-bottom:18px}.vcc-session-heading h3{font-size:.96rem;margin:0;padding:0;line-height:1.5}.vcc-session-product{font-size:.74rem;padding:5px 10px;color:#307b68;background:#eaf5ef;border-radius:999px;overflow-wrap:anywhere;max-width:50%}
+.vcc-session-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}.vcc-session-tile{display:flex;align-items:center;gap:15px;border-radius:13px;background:#f5faf6;padding:17px;min-width:0}
+.vcc-session-tile:nth-child(2){background:#f1f7fc}.vcc-session-tile:nth-child(3){background:#f5f2fa}.vcc-session-tile:nth-child(4){background:#fcf7ef}
+.vcc-session-icon{width:36px;height:36px;flex:none;color:#418b76}.vcc-session-tile:nth-child(2) .vcc-session-icon{color:#6d9dbb}.vcc-session-tile:nth-child(3) .vcc-session-icon{color:#9281b2}.vcc-session-tile:nth-child(4) .vcc-session-icon{color:#ba965e}
+.vcc-session-icon svg{width:100%;height:100%;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.vcc-session-icon img{width:100%;height:100%;display:block}
+.vcc-session-tile strong{display:block;color:#214b52;font-size:1.85rem;font-weight:650;line-height:1.1;letter-spacing:-.045em;font-variant-numeric:tabular-nums}.vcc-session-tile small{display:block;color:#68817f;font-size:.68rem;margin-top:7px}
+.vcc-session-note{font-size:.68rem;color:#68817f;margin:14px 0 0!important;line-height:1.6}
+@keyframes vcc-chip-in{from{opacity:0;transform:translateY(8px) scale(.96)}to{opacity:1;transform:translateY(0) scale(1)}}
+@media(prefers-reduced-motion:no-preference){.vcc-scene-chip{animation:vcc-chip-in .65s .2s var(--vcc-ease) both}.vcc-scene-chip:nth-of-type(2){animation-delay:.4s}.vcc-scene-chip:nth-of-type(3){animation-delay:.6s}.vcc-session-tile{animation:vcc-reveal .45s var(--tile-delay,0ms) var(--vcc-ease) both}}
+@media(max-width:900px){.block-container{padding:3rem 1.3rem 2rem}.vcc-hero{padding:28px;gap:16px}.vcc-hero h1{font-size:2.25rem}.vcc-scene-chip{font-size:.66rem;padding:8px 10px}.vcc-session-tile{gap:10px;padding:14px}.vcc-session-icon{width:30px;height:30px}.vcc-workspace-companion{max-width:210px}}
+@media(max-width:600px){.block-container{padding:3rem 1rem 2rem}.vcc-hero{grid-template-columns:1fr;padding:25px 24px 15px;gap:5px;border-radius:22px}.vcc-hero h1{font-size:2.2rem;max-width:none}.vcc-hero p{font-size:.84rem}.vcc-hero-visual{display:flex!important;min-height:225px;max-width:360px}.vcc-nora-scene{min-height:225px;max-width:320px}.vcc-nora-scene::before{width:195px;height:195px}.vcc-scene-chip.chip-source{top:18px}.vcc-scene-chip.chip-evidence{bottom:12px}.vcc-scene-chip.chip-compare{top:95px}.vcc-session-board{padding:18px}.vcc-session-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.vcc-session-tile strong{font-size:1.65rem}.vcc-session-heading{align-items:flex-start}.vcc-workspace-header{padding:11px 14px;gap:12px}.vcc-workspace-header .vcc-brand{font-size:1rem}.vcc-workspace-companion{max-width:90px}.vcc-workspace-companion figcaption{display:none}.vcc-brand-copy small{font-size:.6rem}.st-key-vcc_landing_actions .stButton button{min-height:58px}.vcc-flow li{font-size:.66rem;gap:5px;padding:7px 4px}.vcc-flow-number{width:20px;height:20px;font-size:.6rem}}
+@media(max-width:600px){.vcc-nora-scene .vcc-nora .vcc-nora__stage{width:210px}.vcc-workspace-companion .vcc-nora__caption{display:none}.vcc-workspace-companion{min-width:56px}}
+@media(prefers-reduced-motion:reduce){.vcc-scene-chip,.vcc-session-tile{animation:none!important;transition:none!important}}
+</style>"""
+
+SHELL_STYLE += VISUAL_REFRESH_STYLE
+LANDING_STYLE += VISUAL_REFRESH_STYLE
+
+
+def motion_style(enabled=True):
+    if enabled:
+        return '<style>:root{--vcc-motion-enabled:1}</style>'
+    # Includes SVG animation inside data images via the NORA static variant;
+    # this rule also stops scoped HTML/SVG motions throughout the workbench.
+    return '<style>[data-testid="stAppViewContainer"] *,[data-testid="stAppViewContainer"] *::before,[data-testid="stAppViewContainer"] *::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}</style>'

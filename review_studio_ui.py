@@ -16,7 +16,7 @@ import review_workspace as workspace
 from review_report import review_text
 
 STATE_KEY = "vcc_review_studio"
-BUILD = "review-studio-2026-12-09-workspace"
+BUILD = "review-studio-2026-12-11-navigation"
 STAGES = ("차이 살펴보기", "근거 연결", "가설과 검증", "영향 검토", "검토 기록")
 STAGES_EN = ("Observe", "Connect sources", "Hypotheses & checks", "Assess impact", "Review record")
 TOPIC_LABELS = {"formulation": ("처방과 전체량", "Formula & mass"), "impurities": ("유연물질 계산", "Impurity calculations"),
@@ -183,10 +183,32 @@ def _state(data: dict) -> dict:
     return saved
 
 
-def _save(story: dict, row: dict, message: str) -> None:
+def _save(story: dict, row: dict, message: str, *, rerun: bool = True) -> None:
     st.session_state[STATE_KEY]["investigations"][story["id"]] = row
     st.session_state.rvs_notice = message
-    st.rerun()
+    if rerun:
+        st.rerun()
+
+
+def _submit_impact(story_id: str, lang: str) -> None:
+    """Commit before the render, so the next navigation click is not dropped.
+
+    An inline rerun while an impact form was being rendered could leave the
+    first following step click without a registered callback. A form callback
+    uses the newly submitted values and completes the ordinary render instead.
+    """
+    row = st.session_state[STATE_KEY]['investigations'][story_id]
+    reviewer = st.session_state.get('rvs_impact_reviewer_' + story_id, '')
+    try:
+        updated = investigations.record_impact(row,
+            st.session_state.get('rvs_impact_note_' + story_id, ''),
+            st.session_state.get('rvs_impact_scope_' + story_id, ''), reviewer)
+    except ValueError as exc:
+        st.session_state.rvs_form_error = _t(lang, '평가 범위·내용·검토자를 입력해 주세요.',
+                                             'Enter the scope, assessment and reviewer.') + ' ' + str(exc)
+    else:
+        st.session_state.rvs_reviewer = reviewer
+        _save({'id': story_id}, updated, _t(lang, '영향평가를 저장했습니다.', 'Impact assessment saved.'), rerun=False)
 
 
 def _status_copy(key: str, lang: str) -> str:
@@ -424,17 +446,15 @@ def _impact(data: dict, story: dict, row: dict, lang: str) -> None:
     st.html(f'<div class="rvs-brief">{escape(_text(impact.get("next_action", "")))}</div>')
     with st.expander(_t(lang, "영향평가 기록", "Record an impact assessment")):
         with st.form("rvs_impact_form_"+story["id"]):
-            scope = st.text_input(_t(lang, "평가한 배치·문서·기간", "Assessed batches, documents and period"), key="rvs_impact_scope_"+story["id"])
-            assessment = st.text_area(_t(lang, "확인된 영향과 남은 미확인", "Established impact and remaining uncertainty"), key="rvs_impact_note_"+story["id"])
-            reviewer = st.text_input(_t(lang, "검토자", "Reviewer"), value=st.session_state.get("rvs_reviewer", ""), key="rvs_impact_reviewer_"+story["id"])
-            if st.form_submit_button(_t(lang, "영향평가 저장", "Save impact assessment"), type="primary"):
-                try:
-                    updated = investigations.record_impact(row, assessment, scope, reviewer)
-                except ValueError as exc:
-                    st.error(_t(lang, "평가 범위·내용·검토자를 입력해 주세요.", "Enter the scope, assessment and reviewer.") + " " + str(exc))
-                else:
-                    st.session_state.rvs_reviewer = reviewer
-                    _save(story, updated, _t(lang, "영향평가를 저장했습니다.", "Impact assessment saved."))
+            saved = row.get('impact') or {}
+            st.text_input(_t(lang, "평가한 배치·문서·기간", "Assessed batches, documents and period"),
+                          value=saved.get('scope', ''), key="rvs_impact_scope_"+story["id"])
+            st.text_area(_t(lang, "확인된 영향과 남은 미확인", "Established impact and remaining uncertainty"),
+                         value=saved.get('assessment', ''), key="rvs_impact_note_"+story["id"])
+            st.text_input(_t(lang, "검토자", "Reviewer"), value=saved.get('reviewer', st.session_state.get("rvs_reviewer", "")),
+                          key="rvs_impact_reviewer_"+story["id"])
+            st.form_submit_button(_t(lang, "영향평가 저장", "Save impact assessment"), type="primary",
+                                  on_click=_submit_impact, args=(story['id'], lang))
     with st.expander(_t(lang, "작업용 값 잠정 채택", "Select a provisional working value")):
         st.caption(_t(lang, "값의 채택은 원인 확인이나 조사 종결 상태를 바꾸지 않습니다.", "A value decision does not confirm a cause or close the investigation."))
         with st.form("rvs_value_form_"+story["id"]):
@@ -599,6 +619,8 @@ def render(lang: str = "ko", go_to_page: Callable | None = None, go_home: Callab
     notice = st.session_state.pop("rvs_notice", None)
     if notice:
         st.info(notice)
+    if error := st.session_state.pop('rvs_form_error', None):
+        st.error(error)
     if st.session_state.get("rvs_overview_open", False):
         _overview(data, state, lang)
         return
@@ -621,7 +643,7 @@ def render(lang: str = "ko", go_to_page: Callable | None = None, go_home: Callab
     with replay:
         st.button(_t(lang, "연결 재생" if stage == 1 else "근거 흐름", "Replay" if stage == 1 else "Evidence flow"), icon=":material/replay:",
                   on_click=_replay if stage == 1 else _change_stage, args=() if stage == 1 else (1,), key="rvs_replay_button", width="stretch")
-    animate = preferences.get("animate", True)
+    animate = bool(preferences.get("animate", True) and st.session_state.get("vcc_motion_preference", True))
     nodes = story.get("evidence_nodes", [])
     if nodes and (stage == 1 or not st.session_state.get("rvs_presentation", True)):
         st.html(visuals.evidence_flow(nodes, active=min(stage, len(nodes)-1), animate=animate, compact=stage != 1,

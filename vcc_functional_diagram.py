@@ -51,8 +51,8 @@ def diagram_svg(lang: str = "ko", animated: bool = True) -> str:
 </svg>'''
 
 
-def diagram_html(lang: str = "ko") -> str:
-    uri = "data:image/svg+xml;base64," + b64encode(diagram_svg(lang).encode()).decode("ascii")
+def diagram_html(lang: str = "ko", *, animated: bool = True) -> str:
+    uri = "data:image/svg+xml;base64," + b64encode(diagram_svg(lang, animated=animated).encode()).decode("ascii")
     label = "VCC 기능 흐름: 입력, 구조화, 분야별 검토, 원인 조사, 결과와 재확인" if lang == "ko" else "VCC functional flow from inputs through review to outputs and recheck"
     return ('<div class="vcc-functional-diagram" style="overflow-x:auto">'
             f'<img src="{uri}" alt="{escape(label)}" style="display:block;width:100%;min-width:720px;height:auto;border-radius:12px"/></div>')

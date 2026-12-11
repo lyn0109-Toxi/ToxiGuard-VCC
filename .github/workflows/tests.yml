@@ -13,12 +13,41 @@ jobs:
           python-version: '3.11'
           cache: pip
       - run: python -m pip install -r requirements.txt
+      - run: sudo apt-get update
+      - run: sudo apt-get install -y tesseract-ocr tesseract-ocr-eng tesseract-ocr-kor tesseract-ocr-osd
       - run: python scripts/validate_calculations.py
       - run: python scripts/validate_ver3.py
+      - run: python scripts/validate_nora_character.py
+      - run: python scripts/validate_vcc_visual_redesign.py
+      - run: python scripts/validate_workspace_visual_data.py
+      - run: python scripts/validate_ctd_visual_dashboard.py
       - run: python scripts/validate_telmisartan.py
       - run: python scripts/validate_document_intake.py
       - run: python scripts/validate_document_upload_ui.py
       - run: python scripts/validate_document_insights.py
+      - run: python scripts/validate_pdf_extraction.py
+      - run: python scripts/validate_pdf_tesseract.py
+        env:
+          VCC_REQUIRE_TESSERACT: '1'
+      - run: python scripts/validate_pdf_ruled_layout.py
+      - run: python scripts/validate_pdf_ctd_link.py
+      - run: python scripts/validate_pdf_ui.py
+      - run: python scripts/validate_pdf_section_structure.py
+      - run: python scripts/validate_pdf_stability_passport.py
+      - run: python scripts/validate_pdf_passport_identity.py
+      - run: python scripts/validate_pdf_development_batches.py
+      - run: python scripts/validate_ctd_header_identity.py
+      - run: python scripts/validate_ctd_development_composition.py
+      - run: python scripts/validate_ctd_dissolution_evidence.py
+      - run: python scripts/validate_ctd_test_catalog.py
+      - run: python scripts/validate_ctd_test_catalog_ui.py
+      - run: python scripts/validate_pdf_figure_ocr.py
+      - run: python scripts/validate_pdf_macos_ocr.py
+      - run: python scripts/validate_document_data_inventory.py
+      - run: python scripts/validate_pdf_semantic_materials.py
+      - run: python scripts/validate_pdf_semantic_manufacturing.py
+      - run: python scripts/validate_pdf_semantic_dissolution.py
+      - run: python scripts/validate_pdf_semantic_data.py
       - run: python scripts/validate_document_trace.py
       - run: python scripts/validate_calculation_basis.py
       - run: python scripts/validate_dosage_checklist.py

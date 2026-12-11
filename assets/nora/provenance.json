@@ -1,0 +1,37 @@
+{
+  "source_project": "ToxiGuard NORA UI / nora-workspace",
+  "source_folder": "dist/assets",
+  "reused_without_image_modification": true,
+  "greeting_atlas": {
+    "columns": 3,
+    "rows": 2,
+    "frames": 6
+  },
+  "assets": [
+    {
+      "name": "nora-idle.png",
+      "sha256": "05cd07c4746b2144a9cbc9ffd9c5d3835faef426081ac04431b9fb1675d1eba4",
+      "bytes": 317635
+    },
+    {
+      "name": "nora-wave.png",
+      "sha256": "ebf4fffcaac98bb84def3995a538fd9c583ab0c9f26ad9dc65a679dd1ffde98f",
+      "bytes": 311472
+    },
+    {
+      "name": "nora-point.png",
+      "sha256": "9e01cfe8b19ce7e05f7c1d975d4ab0b7a55a988061576d11ffd93e769ffde4af",
+      "bytes": 321548
+    },
+    {
+      "name": "nora-talk.png",
+      "sha256": "8245fd5ed1f23488ba1d34f0b253fc37f939dc0799b80e58366898692e816b0a",
+      "bytes": 299917
+    },
+    {
+      "name": "nora-greeting-atlas-v1.png",
+      "sha256": "e79ea0c1f488ee4783497d9bd0b43eb7730129cc33a8107dcd6b7877022d64ba",
+      "bytes": 1817832
+    }
+  ]
+}

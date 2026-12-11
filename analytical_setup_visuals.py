@@ -12,7 +12,7 @@ __all__ = ["theme_css", "setup_hero", "method_snapshot", "compendial_map", "para
 
 _CSS = """
 <style>
-.asv {--asv-ink:#17384b;--asv-muted:#53707e;--asv-line:#d6e4e8;--asv-teal:#087f79;--asv-amber:#8a601b;color:var(--asv-ink);font-family:inherit;min-width:0;max-width:100%;margin:0 0 14px;}
+.asv {--asv-ink:#173d46;--asv-muted:#5b747c;--asv-line:#dce8e3;--asv-teal:#168a7b;--asv-amber:#986a29;color:var(--asv-ink);font-family:inherit;min-width:0;max-width:100%;margin:0 0 14px;}
 .asv * {box-sizing:border-box;min-width:0;}
 .asv .asv-hero {display:grid;grid-template-columns:minmax(0,.95fr) minmax(0,1.3fr);align-items:center;gap:25px;padding:22px 25px;border:1px solid #cce0e3;border-radius:17px;background:linear-gradient(115deg,#edf7f4,#f7fbfc 70%);}
 .asv .asv-eyebrow {font-size:.67rem;font-weight:700;letter-spacing:.08em;color:#3b7976;margin:0 0 7px;}
@@ -37,7 +37,13 @@ _CSS = """
 .asv .asv-method-fields>div {border:1px solid #e0eaed;border-radius:10px;padding:12px 14px;background:#f8fbfc;}
 .asv .asv-method-fields dt {font-size:.7rem;font-weight:650;color:#64808b;margin:0 0 6px;}
 .asv .asv-method-fields dd {font-size:.84rem;line-height:1.7;color:#294f61;margin:0;white-space:pre-line;overflow-wrap:anywhere;}
-.asv .asv-method-fields>div:first-child dd {font-size:.99rem;font-weight:650;color:#1d645f;}
+.asv .asv-method-fields>div:first-child {background:#e7f4ef;border-color:#c9e1d8;}
+.asv .asv-method-fields>div:first-child dd {font-size:1.2rem;font-weight:700;color:#146b5d;letter-spacing:-.025em;}
+.asv .asv-method-fields>div:nth-child(2) {background:#f6f4fa;border-color:#e2ddec;}
+.asv .asv-method-details {margin:0;}
+.asv .asv-method-details summary {cursor:pointer;color:#6c5b95;font-size:.79rem;font-weight:600;line-height:1.6;}
+.asv .asv-method-details summary:focus-visible {outline:2px solid #8878b6;outline-offset:3px;}
+.asv .asv-method-details div {padding-top:9px;color:#4e6571;font-size:.8rem;line-height:1.8;white-space:pre-line;}
 .asv .asv-location {border-top:1px solid #e1eaed;margin-top:12px;padding-top:10px;color:#647e89;font-size:.72rem;line-height:1.6;overflow-wrap:anywhere;}
 .asv .asv-pending {color:#8a601b;}
 .asv .asv-map-heading {display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin:0 0 10px;}
@@ -52,10 +58,13 @@ _CSS = """
 .asv .asv-map-note {font-size:.7rem;line-height:1.6;color:#647e89;margin:9px 0 0;}
 .asv.asv-parameter-wrap {container-type:inline-size;}
 .asv .asv-parameters {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;padding:0;margin:0;}
-.asv .asv-parameter {border:1px solid #d3e3e7;border-radius:13px;padding:16px 18px;background:#fff;box-shadow:0 3px 12px #17384b03;}
+.asv .asv-parameter {position:relative;border:1px solid #dce8e3;border-radius:15px;padding:18px 18px 16px;background:linear-gradient(145deg,#fff,#f7faf8);box-shadow:0 3px 12px #173d4603;overflow:hidden;}
+.asv .asv-parameter::before {content:"";position:absolute;left:0;right:0;top:0;height:3px;background:#168a7b;opacity:.6;}
+.asv .asv-parameter:nth-child(3n+2)::before {background:#8878b6;}
+.asv .asv-parameter:nth-child(3n)::before {background:#c9924e;}
 .asv .asv-parameter dt {font-size:.73rem;font-weight:650;color:#587685;line-height:1.5;margin:0 0 8px;overflow-wrap:anywhere;}
 .asv .asv-parameter dd {margin:0;}
-.asv .asv-parameter-value {display:block;min-height:1.3em;font-size:clamp(1.35rem,2vw,1.65rem);font-weight:700;line-height:1.3;letter-spacing:-.03em;color:#17384b;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;white-space:pre-wrap;}
+.asv .asv-parameter-value {display:block;min-height:1.3em;font-size:clamp(1.5rem,2.4vw,1.95rem);font-weight:750;line-height:1.3;letter-spacing:-.035em;color:#173d46;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;white-space:pre-wrap;}
 .asv .asv-parameter-detail {display:block;margin-top:8px;font-size:.73rem;line-height:1.6;color:#617e8b;overflow-wrap:anywhere;white-space:pre-line;}
 .asv .asv-parameter-missing {color:#8a6b39;font-size:.9rem;font-weight:500;letter-spacing:0;}
 .asv .asv-empty {padding:18px 20px;border:1px dashed #cbdce2;border-radius:12px;color:#667f8a;font-size:.86rem;line-height:1.7;background:#f9fbfc;}
@@ -149,7 +158,9 @@ def method_snapshot(title, criterion="", procedure="", source="", location="", l
     return ('<section class="asv"><article class="asv-snapshot">'
             f'<h3 class="asv-snapshot-title">{_escape(title)}</h3><dl class="asv-method-fields">'
             f'<div><dt>{_escape(_t(lang, "원문 기준", "Source criterion"))}</dt><dd>{_escape(criterion_text)}</dd></div>'
-            f'<div><dt>{_escape(_t(lang, "시험·조제 절차", "Procedure / preparation"))}</dt><dd>{_escape(procedure_text)}</dd></div></dl>'
+            f'<div><dt>{_escape(_t(lang, "시험·조제 절차", "Procedure / preparation"))}</dt><dd>'
+            f'<details class="asv-method-details"><summary>{_escape(_t(lang, "원문 절차 보기", "Source procedure") if _plain(procedure) else procedure_text)}</summary>'
+            f'<div>{_escape(procedure_text)}</div></details></dd></div></dl>'
             f'<div class="asv-location">{_escape(origin)}</div></article></section>')
 
 

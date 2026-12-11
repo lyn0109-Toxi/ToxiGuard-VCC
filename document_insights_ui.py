@@ -8,10 +8,11 @@ import re
 
 import streamlit as st
 
-from document_insights import extract_document
+from document_insights import EXTRACTION_BUILD, extract_document
 from document_trace import source_label
 
 CACHE_KEY = "customer_document_insights"
+CACHE_BUILD_KEY = "_customer_document_insights_builds"
 WORKFLOW_ART = Path(__file__).resolve().parent / "assets" / "workflow"
 
 INSIGHTS_STYLE = """
@@ -264,6 +265,78 @@ def render_excerpt(evidence: dict) -> None:
     st.code(evidence["excerpt"], language=None, wrap_lines=True)
 
 
+def pdf_needs_refresh(record: dict) -> bool:
+    """Old PDF text-only results must not survive an OCR/table reader upgrade."""
+    if Path(str(record.get("name", ""))).suffix.lower() != ".pdf" or not record.get("content"):
+        return False
+    result = record.get("result") or {}
+    return (record.get("extraction_build") != EXTRACTION_BUILD
+            and result.get("extraction_version") != EXTRACTION_BUILD)
+
+
+def refresh_pdf_record(record: dict) -> dict:
+    """Refresh only a stale PDF, preserving source bytes and successful old text."""
+    if not pdf_needs_refresh(record):
+        return record
+    result = extract_document(record["name"], record["content"], pdf_layout=True)
+    previous = record.get("result") or {}
+    if result.get("status") != "ok" and previous.get("status") == "ok":
+        result = {**previous, "pdf_refresh_error": result.get("status", "error")}
+    return {**record, "result": result, "extraction_build": EXTRACTION_BUILD}
+
+
+def _page_numbers(values) -> list[int]:
+    return sorted({value for value in values or [] if type(value) is int and value > 0})
+
+
+def pdf_reading_summary(result: dict, lang: str) -> tuple[str, list[int]]:
+    """Describe recovered text, not merely attempted pages or OCR confidence."""
+    total = result.get("pdf_pages")
+    if type(total) is not int or total < 1:
+        return "", []
+    read = [number for number in _page_numbers([unit.get("source_ref", {}).get("page")
+            for unit in result.get("units", []) if str(unit.get("text", "")).strip()]) if number <= total]
+    ocr = [number for number in _page_numbers(result.get("ocr_pages")) if number <= total]
+    tables = result.get("table_count", 0)
+    tables = tables if type(tables) is int and tables >= 0 else 0
+    missing = set(_page_numbers(result.get("textless_pages"))) - set(ocr)
+    for key in ("unreadable_pages", "ocr_unavailable_pages", "ocr_failed_pages", "pending_pages"):
+        missing.update(_page_numbers(result.get(key)))
+    if lang == "ko":
+        summary = f"PDF {total}쪽 중 {len(read)}쪽 읽음 · 표 {tables}개 · 스캔 자동 인식 {len(ocr)}쪽"
+    else:
+        summary = f"PDF: {len(read)}/{total} pages read · {tables} tables · {len(ocr)} pages recognised by OCR"
+    return summary, sorted(number for number in missing if number <= total)
+
+
+def render_pdf_reading_status(result: dict, lang: str) -> None:
+    summary, missing = pdf_reading_summary(result, lang)
+    if not summary:
+        return
+    st.caption(summary)
+    if result.get("ocr_pages"):
+        st.caption("자동 인식한 숫자·단위·부등호와 표의 연결은 원문 확인 전입니다." if lang == "ko"
+                   else "OCR numbers, units, inequalities and table alignment await source verification.")
+    figure_regions=result.get('figure_ocr_regions',[])
+    if figure_regions:
+        st.caption(f"본문·표와 함께 그림 {len(figure_regions)}개 영역의 문자를 읽었습니다. 그림의 숫자·소수점·단위는 원본 대조 전입니다." if lang=='ko'
+                   else f"Text from {len(figure_regions)} figure regions supplements native text/tables. Verify numbers, decimals and units against the original.")
+    pending_figures=sum(len(result.get(key,[])) for key in ('figure_ocr_failed_regions','figure_ocr_unavailable_regions','figure_ocr_pending_regions'))
+    if pending_figures:
+        st.caption(f"그림 {pending_figures}개 영역의 자동 읽기를 완료하지 못했습니다. 본문·표는 유지했으며 그림 원본을 확인할 수 있습니다." if lang=='ko'
+                   else f"Recognition of {pending_figures} figure regions is incomplete. Native text/tables remain available; inspect the original figures.")
+    if result.get("layout_unresolved_tables"):
+        count = len(result["layout_unresolved_tables"])
+        st.caption(f"표 구조가 불명확한 {count}곳은 본문으로 보존했습니다. 셀별 연결은 원문에서 확인하세요." if lang == "ko"
+                   else f"{count} ambiguous table regions were preserved as text. Review cell alignment in the source.")
+    if missing:
+        pages = ", ".join(map(str, missing[:20])) + (" …" if len(missing) > 20 else "")
+        st.warning(("비어 있거나 아직 읽지 못한 쪽: " if lang == "ko" else "Blank or unread pages: ") + pages)
+    if result.get("pdf_refresh_error"):
+        st.caption("추가 자동 인식을 완료하지 못해 이전에 읽은 본문을 유지했습니다." if lang == "ko"
+                   else "Additional recognition could not finish; previously read text was retained.")
+
+
 def render_insights(state: dict, lang: str) -> None:
     def bi(ko, en):
         return ko if lang == "ko" else en
@@ -271,9 +344,11 @@ def render_insights(state: dict, lang: str) -> None:
     st.subheader(bi("문서 분석 요약", "Document insights"))
     # No shared cache: derived document content stays with the file's session.
     cache = st.session_state.setdefault(CACHE_KEY, {})
-    for key in list(cache):
+    builds = st.session_state.setdefault(CACHE_BUILD_KEY, {})
+    for key in set(cache) | set(builds):
         if key not in state["files"]:
-            del cache[key]
+            cache.pop(key, None)
+            builds.pop(key, None)
     if not state["files"]:
         st.info(bi("‘섹션별 파일 접수’에서 문서를 등록하면 분석 결과가 표시됩니다.",
                    "Register a document in Files by section to see its analysis."))
@@ -281,22 +356,33 @@ def render_insights(state: dict, lang: str) -> None:
     file_id = st.selectbox(bi("분석할 문서", "Document to analyse"), list(state["files"]),
                           format_func=lambda key: state["files"][key]["name"], key="doc_insights_file")
     item = state["files"][file_id]
-    if file_id not in cache:
+    candidate = {**item, "result": cache.get(file_id), "extraction_build": builds.get(file_id)}
+    if file_id not in cache or pdf_needs_refresh(candidate):
         with st.spinner(bi("문서의 텍스트와 검토 항목을 추출하고 있습니다…", "Extracting text and review topics…")):
-            cache[file_id] = extract_document(item["name"], item["content"])
+            from nora_character import nora_status_html
+            companion=st.empty()
+            companion.html(nora_status_html(lang,'reading',animate=st.session_state.get('vcc_motion_preference',True)))
+            if file_id in cache:
+                cache[file_id] = refresh_pdf_record(candidate)["result"]
+            else:
+                cache[file_id] = extract_document(item["name"], item["content"], pdf_layout=True)
+            builds[file_id] = EXTRACTION_BUILD
+            companion.empty()
     def open_ctd():
         from app import go_to_page
         from ctd_review_ui import STATE_KEY
         st.session_state[STATE_KEY] = [{"file_id": file_id, "name": item["name"],
-                                       "content": item["content"], "result": cache[file_id]}]
+                                       "content": item["content"], "result": cache[file_id],
+                                       "extraction_build": builds.get(file_id)}]
         go_to_page("ctd")
     st.button(bi("CTD 섹션 요약·누락 검토로 열기", "Open CTD summaries and evidence gaps"),
               key="doc_insights_ctd", icon=":material/auto_stories:", on_click=open_ctd)
-    render_insight_result(file_id, item["name"], cache[file_id], lang, intake_state=state)
+    render_insight_result(file_id, item["name"], cache[file_id], lang, intake_state=state, source_content=item.get('content'))
 
 
 def render_insight_result(
     file_id: str, name: str, result: dict, lang: str, *, intake_state: dict | None = None,
+    source_content: bytes | None = None,
 ) -> None:
     """Render an extraction result, linking evidence only for intake files."""
     def bi(ko, en):
@@ -305,6 +391,8 @@ def render_insight_result(
     standalone = intake_state is None
     prefix = "doc_extraction" if standalone else "doc_insights"
     extension = Path(name).suffix.lower()
+    if extension == ".pdf":
+        render_pdf_reading_status(result, lang)
     statuses = {
         "unsupported": ("텍스트 추출은 PDF·DOCX·XLSX·TXT를 지원합니다.", "Text extraction supports PDF, DOCX, XLSX and TXT."),
         "encrypted": ("암호화되지 않은 사본을 사용하세요.", "Use an unencrypted copy of the document."),
@@ -319,8 +407,8 @@ def render_insight_result(
     if result["status"] != "ok":
         message = bi(*statuses.get(result["status"], statuses["error"]))
         if result["status"] == "empty" and extension == ".pdf":
-            message += bi(" 이미지로 스캔한 PDF라면 OCR로 텍스트를 추가한 사본을 사용하세요.",
-                          " For an image-only PDF, use a copy with a text layer added by OCR.")
+            message = bi("자동 인식 후에도 읽을 수 있는 본문을 찾지 못했습니다. 원본의 선명도·회전 상태와 읽지 못한 쪽을 확인하세요.",
+                         "No readable body was recovered after automatic recognition. Check source clarity, orientation and unread pages.")
         st.warning(message)
         return
     text = "\n\n".join(f"[{unit['location']}]\n{unit['text']}" for unit in result["units"])
@@ -331,10 +419,21 @@ def render_insight_result(
     from ctd_review import build_ctd_review
     from ctd_metrics import extract_ctd_metrics
     from document_intelligence_ui import render as render_intelligence
-    intelligence_report = build_ctd_review([{"file_id": file_id, "name": name, "result": result}], "full")
+    from document_data_inventory import build_document_inventory
+    from document_data_inventory_ui import render as render_document_data
+    from document_intelligence import build_document_intelligence
+    from pdf_semantic_data import merge_pdf_quality
+    records = [{"file_id": file_id, "name": name, "result": result}]
+    if isinstance(source_content, bytes):
+        records[0]['content'] = source_content
+    intelligence_report = build_ctd_review(records, "full")
     intelligence_metrics = extract_ctd_metrics(intelligence_report["sections"])
+    intelligence = build_document_intelligence(intelligence_report, intelligence_metrics)
+    inventory = build_document_inventory(records, composition=intelligence['quality'].get('composition', []))
+    intelligence['quality'] = merge_pdf_quality(intelligence['quality'], inventory)
+    render_document_data(inventory, lang, prefix=f"{prefix}_data_{file_id[:12]}", records=records)
     render_intelligence(intelligence_report, intelligence_metrics, lang,
-                        prefix=f"{prefix}_intelligence_{file_id[:12]}", show_identity=True)
+                        prefix=f"{prefix}_intelligence_{file_id[:12]}", show_identity=True, intelligence=intelligence)
     topic = None
     with st.expander(bi("문서 주제별 탐색", "Explore document topics"), expanded=False):
         summary = (

@@ -171,6 +171,69 @@ def impact(page: AppTest, sid: str = "fixture_formulation") -> None:
 
 
 class ReviewStudioChecks(unittest.TestCase):
+    def test_global_motion_switch_stops_svg_motion_without_overwriting_local_preference(self):
+        from base64 import b64decode
+        import xml.etree.ElementTree as ET
+        page = start(); stage(page, 1)
+        original = deepcopy(row(page))
+        def svg_states():
+            class Images(HTMLParser):
+                def __init__(self): super().__init__(); self.sources=[]
+                def handle_starttag(self, tag, attrs):
+                    attrs = dict(attrs)
+                    if tag=='img' and attrs.get('src','').startswith('data:image/svg+xml;base64,'):
+                        self.sources.append(attrs['src'])
+            images = Images(); images.feed(html(page))
+            return [ET.fromstring(b64decode(value.split(',',1)[1])).attrib['class']
+                    for value in images.sources if 'class' in ET.fromstring(b64decode(value.split(',',1)[1])).attrib]
+        self.assertIn('rs-animated', svg_states())
+        page.session_state['vcc_motion_preference'] = False; clean(page)
+        self.assertIn('rs-static', svg_states()); self.assertNotIn('rs-animated', svg_states())
+        self.assertTrue(page.session_state['rvs_preferences']['animate'])
+        self.assertEqual(row(page), original)
+        page.session_state['vcc_motion_preference'] = True; clean(page)
+        self.assertIn('rs-animated', svg_states())
+        self.assertTrue(page.session_state['rvs_preferences']['animate'])
+
+    def test_impact_save_then_one_click_opens_record_and_retains_saved_values_and_history(self):
+        page = start(); original_source = deepcopy(page.session_state['_fixture_data'])
+        impact(page)
+        saved = deepcopy(row(page))
+        self.assertEqual(saved['status'], 'open'); self.assertIsNone(saved['closure'])
+        self.assertEqual(saved['impact']['scope'], 'Synthetic document scope only')
+        history = deepcopy(saved['history'])
+        # One actual widget click after the save must enter the requested step.
+        stage(page, 4)
+        self.assertEqual(page.session_state['rvs_stage'], 4)
+        self.assertEqual(page.button(key='rvs_step_4').proto.type, 'primary')
+        self.assertTrue(page.text_area(key='rvs_close_reason_fixture_formulation'))
+        self.assertEqual(row(page), saved)
+        self.assertEqual(page.session_state['_fixture_data'], original_source)
+        clean(page)
+        self.assertEqual(row(page)['history'], history)
+        stage(page, 3)
+        self.assertEqual(page.text_input(key='rvs_impact_scope_fixture_formulation').value, saved['impact']['scope'])
+        self.assertEqual(page.text_area(key='rvs_impact_note_fixture_formulation').value, saved['impact']['assessment'])
+        self.assertEqual(page.text_input(key='rvs_impact_reviewer_fixture_formulation').value, saved['impact']['reviewer'])
+        changed = 'Updated synthetic assessment; no batch disposition established.'
+        page.text_area(key='rvs_impact_note_fixture_formulation').set_value(changed)
+        submit(page, 'rvs_impact_form_fixture_formulation')
+        self.assertEqual(row(page)['impact']['assessment'], changed)
+        self.assertEqual(row(page)['history'][:len(history)], history)
+        self.assertEqual(len(row(page)['history']), len(history) + 1)
+        stage(page, 4)
+        self.assertEqual(page.session_state['rvs_stage'], 4)
+        self.assertIsNone(row(page)['closure'])
+
+    def test_invalid_impact_callback_preserves_records_and_does_not_create_a_save(self):
+        page = start(); stage(page, 3); original = deepcopy(row(page))
+        submit(page, 'rvs_impact_form_fixture_formulation')
+        self.assertTrue(page.error)
+        self.assertEqual(row(page), original)
+        self.assertIsNone(row(page)['impact']); self.assertIsNone(row(page)['closure'])
+        stage(page, 4)
+        self.assertEqual(page.session_state['rvs_stage'], 4)
+
     def assert_no_runs(self, page: AppTest) -> None:
         self.assertEqual(page.session_state['_fixture_data']["evidence_graph"]["runs"], {})
         for investigation in state(page)["investigations"].values():

@@ -43,11 +43,11 @@ STYLE = """
     line-height: 1.25;
 }
 .vc-panel, .vc-flow-node {
-    border: 1px solid #dce6e8;
-    border-radius: 15px;
+    border: 1px solid #dce8e3;
+    border-radius: 17px;
     background: #fff;
-    color: #233b4b;
-    box-shadow: 0 3px 14px #183d3a04;
+    color: #173d46;
+    box-shadow: 0 4px 18px #173d4605;
 }
 .vc-panel { padding: 20px; }
 .vc-statuses, .vc-gate-labels {
@@ -76,19 +76,25 @@ STYLE = """
 .vc-status .tg-icon { width: 16px; height: 16px; }
 .vc-comparison {
     display: grid;
+    grid-template-columns:repeat(2,minmax(0,1fr));
     gap: 15px;
     margin-top: 20px;
 }
 .vc-measure {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr);
     gap: 7px 14px;
     color: #5a7380;
     font-size: .85rem;
     line-height: 1.5;
+    padding:17px 18px;
+    border:1px solid #cfe4db;
+    border-radius:13px;
+    background:#f0f8f4;
 }
+.vc-measure:nth-child(2) {background:#f6f4fa;border-color:#e1ddec;}
 .vc-measure > span { min-width: 0; overflow-wrap: anywhere; }
-.vc-measure strong { color: #233b4b; font-size: 1rem; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; text-align: right; letter-spacing: -.015em; }
+.vc-measure strong { color: #173d46; font-size:clamp(1.35rem,2.5vw,1.9rem); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; text-align: left; letter-spacing: -.035em; }
 .vc-rail {
     grid-column: 1 / -1;
     display: flex;
@@ -98,8 +104,8 @@ STYLE = """
     background: #edf3f1;
 }
 .vc-rail > span { display: block; height: 100%; }
-.vc-fill-actual, .vc-segment-pass { background: #268576; }
-.vc-fill-target { background: #8099aa; }
+.vc-fill-actual, .vc-segment-pass { background: #168a7b; }
+.vc-fill-target { background: #8878b6; }
 .vc-segment-review { background: #bd8844; }
 .vc-segment-info { background: #8298a7; }
 .vc-flow { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; margin: 17px 0; }
@@ -136,6 +142,17 @@ STYLE = """
 .vc-flow-node strong { color: #607984; display: block; font-size: .74rem; font-weight: 600; margin-bottom: 5px; }
 .vc-gate-labels { margin-top: 14px; }
 .vc-gate-labels strong { font-variant-numeric: tabular-nums; }
+.vc-result-board {display:grid;grid-template-columns:130px minmax(0,1fr);gap:25px;align-items:center;}
+.vc-result-donut {position:relative;width:128px;height:128px;border-radius:50%;display:grid;place-items:center;flex:none;}
+.vc-result-donut::before {content:"";position:absolute;inset:13px;background:#fff;border-radius:50%;}
+.vc-result-total {position:relative;text-align:center;color:#5b747c;font-size:.7rem;line-height:1.5;}
+.vc-result-total b {display:block;color:#173d46;font-size:2.15rem;font-weight:750;line-height:1.1;font-variant-numeric:tabular-nums;}
+.vc-result-heading {margin:0 0 12px;font-size:.86rem;font-weight:650;color:#4c6a72;}
+.vc-result-counts {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;}
+.vc-result-count {padding:10px 12px;border-left:3px solid var(--vc-count-tone);background:#f7faf8;border-radius:0 9px 9px 0;min-width:0;}
+.vc-result-count b {display:block;font-size:1.7rem;color:#173d46;font-variant-numeric:tabular-nums;line-height:1.1;font-weight:750;}
+.vc-result-count span {display:block;margin-top:7px;color:#54717a;font-size:.73rem;line-height:1.5;overflow-wrap:anywhere;}
+.vc-result-note {color:#687e84;font-size:.7rem;margin:12px 0 0;line-height:1.6;}
 @media (max-width: 680px) {
     .st-key-vcc_validation_picker [data-testid="stHorizontalBlock"] {
         grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -153,9 +170,14 @@ STYLE = """
 }
 @media (max-width: 500px) {
     .vc-panel { padding: 15px; }
+    .vc-comparison {grid-template-columns:1fr;gap:9px;}
     .vc-measure { grid-template-columns: minmax(0, 1fr); gap: 3px; }
     .vc-measure strong { text-align: left; }
     .vc-measure .vc-rail { margin-top: 4px; }
+    .vc-result-board {grid-template-columns:1fr;gap:16px;}
+    .vc-result-donut {margin:auto;width:112px;height:112px;}
+    .vc-result-count {padding:10px 9px;}
+    .vc-result-count b {font-size:1.5rem;}
 }
 @media (hover:hover) {
     .st-key-vcc_validation_picker button:hover { border-color: #a7cbc0; box-shadow: 0 5px 16px #183d3a09; transform: translateY(-2px); }
@@ -165,7 +187,9 @@ STYLE = """
     @keyframes vc-enter { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
     @keyframes vc-bar-in { from { transform: scaleX(.04); } to { transform: scaleX(1); } }
     @keyframes vc-signal { from { opacity: .15; } 55% { opacity: 1; color: #268576; } to { opacity: 1; } }
-    .vc-panel, .vc-flow-node { animation: vc-enter 400ms cubic-bezier(.22,.7,.25,1) both; }
+    .vc-panel, .vc-flow-node, .vc-result-donut, .vc-result-count { animation: vc-enter 400ms cubic-bezier(.22,.7,.25,1) both; }
+    .vc-result-count:nth-child(2) {animation-delay:60ms;}
+    .vc-result-count:nth-child(3) {animation-delay:120ms;}
     .vc-flow-node:nth-child(2) { animation-delay: 90ms; }
     .vc-flow-node:nth-child(3) { animation-delay: 180ms; }
     .vc-flow-node:not(:last-child)::after { animation: vc-signal 430ms ease-out both; animation-delay: 230ms; }
@@ -175,7 +199,7 @@ STYLE = """
     .vc-flow-node, .st-key-vcc_validation_picker button { transition: border-color 180ms ease, box-shadow 180ms ease, transform 180ms ease; }
 }
 @media (prefers-reduced-motion: reduce) {
-    .vc-panel, .vc-flow-node, .vc-flow-node::after, .vc-rail > span, .st-key-vcc_validation_picker button { animation: none!important; transition: none!important; transform: none!important; }
+    .vc-panel, .vc-flow-node, .vc-result-donut, .vc-result-count, .vc-flow-node::after, .vc-rail > span, .st-key-vcc_validation_picker button { animation: none!important; transition: none!important; transform: none!important; }
 }
 </style>
 """
@@ -243,26 +267,38 @@ def render_preparation(
     st.markdown(f'<div class="vc-flow">{flow}</div>', unsafe_allow_html=True)
 
 
-def render_result_counts(counts: dict[str, int], korean: bool, icon: Callable[[str], str]) -> None:
+def result_counts_html(counts: dict[str, int], korean: bool, icon: Callable[[str], str]) -> str:
+    """Visualise supplied result counts, never a readiness or approval score."""
     total = sum(counts.values())
     if not total:
+        return ''
+    statuses = (
+        ("Pass", "통과" if korean else "Pass", "#168a7b"),
+        ("Review", "검토 필요" if korean else "Review", "#c9924e"),
+        ("Info", "참고·미입력" if korean else "Informational / no result", "#8878b6"),
+    )
+    unknown = total - sum(counts.get(state, 0) for state, _, _ in statuses)
+    if unknown:
+        statuses += (("Other", "기타" if korean else "Other", "#a1b2b1"),)
+    start = 0.; stops = []; cards = []; descriptions = []
+    for state, label, color in statuses:
+        count = unknown if state == 'Other' else counts.get(state, 0)
+        end = start + 360 * count / total
+        stops.append(f'{color} {start:.6f}deg {end:.6f}deg'); start = end
+        cards.append(f'<div class="vc-result-count" data-result-state="{state}" style="--vc-count-tone:{color}">'
+                     f'<b>{count}</b><span>{escape(label)}</span></div>')
+        descriptions.append(f'{label}: {count}')
+    return (f'<section class="vc-panel vc-result-board" aria-label="{escape("입력 결과 분포" if korean else "Entered result distribution")}">'
+            f'<div class="vc-result-donut" style="background:conic-gradient({",".join(stops)})" role="img" aria-label="{escape(" · ".join(descriptions))}">'
+            f'<div class="vc-result-total"><b>{total}</b>{"입력 항목" if korean else "Input records"}</div></div><div>'
+            f'<p class="vc-result-heading">{"항목별 수치 대조" if korean else "Item-level numeric checks"}</p>'
+            f'<div class="vc-result-counts">{"".join(cards)}</div>'
+            f'<p class="vc-result-note">{"입력된 결과의 분포 · 검증 완료·출하 판정과 별도" if korean else "Distribution of entered results · validation and release decisions are separate"}</p></div></section>')
+
+
+def render_result_counts(counts: dict[str, int], korean: bool, icon: Callable[[str], str]) -> None:
+    output = result_counts_html(counts, korean, icon)
+    if not output:
         st.info("검토할 결과를 입력하세요." if korean else "Enter a result to start reviewing.")
         return
-    statuses = (
-        ("Pass", "통과" if korean else "Pass", "shield"),
-        ("Review", "검토 필요" if korean else "Review", "alert"),
-        ("Info", "참고·미입력" if korean else "Informational / no result", "file_pen"),
-    )
-    segments = "".join(
-        f'<span class="vc-segment-{state.lower()}" style="width:{100 * counts.get(state, 0) / total:.6f}%"></span>'
-        for state, _, _ in statuses
-    )
-    labels = "".join(
-        f'<span class="vc-status vc-status-{state.lower()}">{icon(symbol)}{escape(label)} <strong>{counts.get(state, 0)}</strong></span>'
-        for state, label, symbol in statuses
-    )
-    st.markdown(
-        f'<div class="vc-panel"><div class="vc-rail" aria-hidden="true">{segments}</div>'
-        f'<div class="vc-gate-labels">{labels}</div></div>',
-        unsafe_allow_html=True,
-    )
+    st.markdown(output, unsafe_allow_html=True)

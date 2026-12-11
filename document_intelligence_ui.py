@@ -144,7 +144,8 @@ def _evidence(record, lang, label=None):
             st.caption(_t(lang, "출처 식별자: ", "Source identifier: ") + str(record["document_id"]))
         if record.get("excerpt"):
             st.code(record["excerpt"], language=None, wrap_lines=True)
-        for key in ("source_ref", "header_source_ref", "subheader_source_ref", "batch_merge_source_ref"):
+        for key in ("source_ref", "header_source_ref", "subheader_source_ref", "batch_merge_source_ref",
+                    "result_source_ref", "criterion_source_ref", "parameter_source_ref", "batch_source_ref"):
             if record.get(key):
                 st.code(json.dumps({key: record[key]}, ensure_ascii=False), language=None, wrap_lines=True)
         for fact in record.get("facts", []):
@@ -247,6 +248,9 @@ def _control_record(row, series, lang):
 def _quality(data, lang, prefix):
     composition = data.get("composition", [])
     if composition:
+        if any(row.get('composition_context') == 'development_final_formula' for row in composition):
+            st.caption(_t(lang,'제제개발 문서의 최종 처방입니다. 승인된 제조처방의 적용 판본은 별도 확인하세요.',
+                          'Final formulation stated in pharmaceutical development. Confirm the applicable approved manufacturing version separately.'))
         preview, seen = [], set()
         for row in composition:
             token = tuple(str(row.get(key, "")) for key in ("component", "amount", "function", "strength", "evidence_status"))
@@ -268,9 +272,13 @@ def _quality(data, lang, prefix):
             st.caption(_t(lang,"위 카드는 서로 다른 표기 3개를 미리 보여줍니다. 이 표에는 반복된 원문 행도 모두 남기며 성분명·역할의 동등성을 추정하지 않습니다.",
                               "The cards preview three distinct wordings. This table retains repeated source rows without inferring ingredient or role equivalence."))
     controls = data.get("controls", [])
+    if any(row.get('record_scope') == 'development_batch_comparison' for row in controls):
+        st.caption(_t(lang,'제제개발의 배치 비교표를 포함합니다. 해당 표를 승인된 완제품 규격으로 확정하지 않습니다.',
+                      'Includes development batch comparisons; these tables do not establish approved finished-product specifications.'))
     fingerprint = _quality_fingerprint(controls)
     modes = ["criteria", "results", "all"]
-    default = 0 if any(_has_value(row.get("criterion")) for row in controls) else 1 if any(row.get("record_kind") == "timepoint_observation" or _has_value(row.get("result")) for row in controls) else 2
+    development_only = bool(controls) and all(row.get('record_scope')=='development_batch_comparison' for row in controls)
+    default = 1 if development_only else 0 if any(_has_value(row.get("criterion")) for row in controls) else 1 if any(row.get("record_kind") == "timepoint_observation" or _has_value(row.get("result")) for row in controls) else 2
     view_key = f"{prefix}_quality_view_{fingerprint}"
     view = st.radio(_t(lang, "품질 정보 보기", "Quality information"), modes,
                     format_func=lambda value: {"criteria": _t(lang, "관리 기준", "Control criteria"), "results": _t(lang, "배치·시점 결과", "Batch / time-point results"), "all": _t(lang, "전체", "All")}[value],

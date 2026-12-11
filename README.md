@@ -2,6 +2,15 @@
 
 VCC connects reference concentrations with actual sample preparation values and brings guideline-based validation checks together with CMC document review. Review calculations, adjust rules and acceptance limits, inspect document evidence, and download a combined review memo.
 
+The visual workspace reuses NORA's original local character assets: a brief
+greeting on the home page, a compact review companion, and a reading motion
+during document extraction. The sidebar **Motion / 모션 효과** switch persists
+across navigation, and reduced-motion preferences are respected. CTD summaries
+use seven source-linked cards; source counts, extracted-field distributions,
+preparation flows and validation result charts show their actual input scope.
+Detailed text and source evidence remain available in closed panels. Counts and
+motion never indicate completed review, regulatory approval or release status.
+
 ## Evidence and change tracking / 근거·변경 추적
 
 Open **Evidence trace / 근거·변경 추적** from the landing page, workflow navigation,
@@ -46,7 +55,7 @@ python scripts/validate_evidence_workbench_ui.py
 ## Start with the review you need
 
 - **성분별 기준·시험방법 / Standards and methods by ingredient** — search by ingredient or product to see all documented tests by country or region, with each source's method and criterion coverage. Product searches can show related drug-substance references under a separate scope. Open **기시법 검토 / Review methods and criteria** to compare up to two references or load an optional [Drugs@FDA data file](https://www.fda.gov/drugs/drug-approvals-and-databases/drugsfda-data-files) for additional US product identities.
-- **문서 추출 / Document extraction** — extract text from PDF, DOCX, XLSX or TXT and download TXT or JSON. The extraction stays separate from CTD intake. Image-only PDFs require a copy with searchable OCR text.
+- **문서 추출 / Document extraction** — read PDF, DOCX, XLSX or TXT and download TXT or JSON. PDF text and table cells retain page/row provenance. Image-only pages are recognized locally with automatic rotation; OCR values remain unverified candidates.
 - **문서 검토 / Document review** — received documents, source excerpts, confirmed values, CTD evidence, P.5.6 rationale, and DMF linkage.
 - **계산·밸리데이션 / Calculation and validation** — preparation values, reference concentrations, editable rules and limits, Q14, Q3D, and related-substance PDE/TDI checks.
 - **검토 메모 / Review memo** — current inputs, calculations, guideline checks, client questions, and CTD actions in a downloadable memo.
@@ -90,7 +99,18 @@ Open `?enter=1&page=ctd&lang=ko` or choose **CTD 요약·누락 검토**. Import
 files already registered in document intake. Files remain in the current server
 session and are not sent to an external AI service. PDFs are read up to 120 pages
 per file; split larger dossiers. Extraction and review bounds are shown as partial
-coverage, and image-only PDFs need a text layer.
+coverage. Image-only pages are recognized automatically with local OCR, including
+rotated scans; recognized values retain an explicit source-verification label.
+
+The first tab lists all identified test items, criteria and reported batch/time-point
+values. Select a row to open the full criterion, individual results and source
+evidence. Items without a criterion or an assigned substance/product scope remain
+in the default list. The seven-category overview is available under Document summary.
+All document data adds a source-complete inventory of tables, prose and large
+embedded-figure text, grouped into ingredients/origin, excipients, formulations,
+manufacturing, physical/in-process controls, quality, dissolution and packaging.
+Original table cells, repeated metadata and OCR candidates remain traceable.
+Select a figure to compare its unverified text with a local crop of the original.
 
 The desk extracts explicitly labelled product information, preserves source and
 file order, offers structured section digests and opens the underlying
@@ -308,9 +328,35 @@ tables of contents or negated statements. No match does not prove a missing
 section. Extraction never updates product profiles, file-section assignments,
 review status, acceptance criteria or validation results.
 
-Scanned PDFs need OCR first; encrypted or damaged documents show an explanation.
+Scanned PDF pages use local Tesseract (English/Korean) on Linux; `packages.txt`
+installs the OCR engine and language data. macOS uses local Apple Vision when
+Tesseract is unavailable. OCR does not require an external AI service or a second
+upload. Encrypted or damaged documents show an explanation. PDF table rows keep
+page/table/cell provenance and blank cells. OCR numbers are displayed as candidates
+requiring source review, without an automatic within/outside specification judgment.
+Native PDF cells also retain their original line breaks, merged-cell spans and
+line bounding boxes. **전체 문서 데이터 / All document data** automatically
+organises explicit API/material roles, origin relationships, excipient grades and
+suppliers, typical material properties, formulations, batch inputs, manufacturing
+steps, process conditions, IPC, physical properties and dissolution profiles.
+The same view is available in document extraction and document insights.
+Development formulas and general material references retain their original scope.
+Adjacent-page headers require matching document/version and physical column
+geometry. Ambiguous layouts remain candidates in source navigation.
+
+Quality cells containing several child tests or explicit dissolution durations
+are split only when original line positions prove the alignment of criteria and
+both batch-result columns. The first test catalogue then shows those child tests;
+the original compound controls are retained in exported analysis. Dissolution
+plots preserve actual time columns, explicit blanks, labelled mean/SD and
+reported pair-level f2. Blank cells are never shifted, filled or plotted as zero;
+the app makes no automatic equivalence or release decision. Raw evidence stays
+in closed panels. Structured values and all source blocks are included in the
+session JSON export; structured-field counts do not imply document completeness.
 Processing is bounded to 120 PDF pages, 300,000 text characters, 2,000 blocks,
-and an 18-second worker timeout. Partial results are labelled. Parsing runs in
+with a PDF recognition budget of 420 seconds (460-second worker timeout). Other
+formats retain the 18-second worker timeout. Partial results list unread or pending
+pages; an OCR-recovered page is not treated as absent evidence. Parsing runs in
 a disposable local process with memory/CPU limits; documents are not sent to
 external AI services. Results are held only in the same session as uploaded
 files and cleared from the analysis cache when files are removed.

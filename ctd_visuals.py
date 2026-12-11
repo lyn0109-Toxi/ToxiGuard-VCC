@@ -75,7 +75,7 @@ def observation_timeline(rows: list[dict], selected: dict, lang: str = "ko") -> 
     fields = ("document_id", "test", "batch", "entity", "analyte", "method", "basis")
     candidates = [row for row in rows if row.get("record_kind") == "timepoint_observation"
                   and all((row.get(field) or "") == (selected.get(field) or "") for field in fields)
-                  and all(row.get("source_ref", {}).get(field) == reference.get(field) for field in ("format", "part", "sheet", "table"))]
+                  and all(row.get("source_ref", {}).get(field) == reference.get(field) for field in ("format", "part", "sheet", "page", "table"))]
     # A blank is a missing observation, not a declared measurement unit. It can
     # share a navigation context only when the rest of that source series has a
     # single explicit unit. Its source unit remains blank and is never plotted.
@@ -113,6 +113,11 @@ def observation_timeline(rows: list[dict], selected: dict, lang: str = "ko") -> 
     title = "같은 표·배치·항목의 기재값" if lang == "ko" else "Reported values in the same table, batch and test"
     note = ("막대 길이는 같은 단위의 기재값을 상대 비교합니다. 미기재는 보간하지 않으며, 규격 적합·안정성 결론을 뜻하지 않습니다." if lang == "ko" else
             "Bars compare stated values with matching units. Missing values are not interpolated; no specification or stability conclusion is made.")
+    if any(row.get("verification_required") is True or row.get("source_verification") == "ocr_unverified"
+           or row.get("source_ref", {}).get("ocr") is True for row in series):
+        title = "스캔 인식값 · 원문 대조 필요" if lang == "ko" else "OCR values · source verification required"
+        note = ("자동 인식한 숫자·단위·표 연결을 원문에서 확인하세요. 막대는 기재값의 상대 크기이며 수치 적합성 판정이 아닙니다." if lang == "ko" else
+                "Verify OCR numbers, units and table alignment against the source. Bars show relative stated values, not numeric conformity.")
     return '<div class="ctd-range"><strong>'+title+'</strong><div class="ctd-observation-series">'+''.join(points)+'</div><small>'+note+'</small></div>'
 
 
@@ -206,3 +211,26 @@ def risk_overview(risks: list[dict], lang: str = "ko") -> str:
     labels = ("미제출·후속 제출 언급", "식별 정보 대조", "추출 범위 확인", "미식별·부분 확인 항목") if lang == "ko" else ("Mentions of missing / forthcoming evidence", "Identity discrepancies", "Extraction scope checks", "Unidentified / partial checks")
     notes = ("원문에서 확인된 표현", "제품·성분·함량 적용 범위", "나머지 파일·OCR 점검", "선택 범위의 구조 체크항목") if lang == "ko" else ("Statements located in source", "Product, ingredient and strength context", "Remaining files and OCR", "Checklist entries in selected scope")
     return '<div class="ctd-action-grid">' + ''.join(f'<article class="ctd-action"><strong>{count}</strong><p>{label}</p><p>{note}</p></article>' for count, label, note in zip(counts, labels, notes)) + '</div>'
+
+
+def similarity_factor_overview(records: list[dict], lang: str = 'ko') -> str:
+    """Display reported factors with source labels, without a pass/fail scale."""
+    rows = []
+    for record in records[:12]:
+        value = record.get('value')
+        if (record.get('record_kind') != 'reported_similarity_factor'
+            or isinstance(value, bool) or not isinstance(value, (int,float))
+            or not math.isfinite(value) or not 0 <= value <= 100):
+            continue
+        label = ' / '.join(record.get('pair_labels',[])) or ('문서 기재값' if lang=='ko' else 'Reported value')
+        source = record.get('location','')
+        rows.append(f'<div class="ctd-f2-row"><span>{escape(label[:100])}<small>{escape(source)}</small></span>'
+                    f'<div class="ctd-f2-track"><i style="width:{value:.3f}%"></i></div><b>{value:g}</b></div>')
+    if not rows:
+        return ''
+    title = '비교용출 · 문서 기재 f2' if lang=='ko' else 'Dissolution · reported f2'
+    note = ('원문에 기재된 값입니다. 계산의 적용성이나 생물학적동등성을 판정한 그래프가 아닙니다.' if lang=='ko'
+            else 'Values as reported. The chart does not assess calculation applicability or in-vivo bioequivalence.')
+    return '''<style>
+.ctd-f2{padding:18px 20px;margin:12px 0 20px;border:1px solid #d7e6e6;border-radius:13px;background:#fff;color:#245260}.ctd-f2 figcaption{font-size:.95rem;font-weight:650;margin-bottom:15px}.ctd-f2-row{display:grid;grid-template-columns:minmax(120px,1fr) 2fr 35px;gap:14px;align-items:center;margin:12px 0;font-size:.8rem}.ctd-f2-row small{display:block;color:#526d76;margin-top:4px}.ctd-f2-track{height:10px;background:#e9f0f2;border-radius:8px;overflow:hidden}.ctd-f2-track i{display:block;height:100%;background:#458b9c;border-radius:8px;transform-origin:left;animation:ctd-f2-reveal .7s ease-out}.ctd-f2 p{font-size:.76rem;line-height:1.6;color:#526d76;margin-bottom:0}@keyframes ctd-f2-reveal{from{transform:scaleX(0)}to{transform:scaleX(1)}}@media(prefers-reduced-motion:reduce){.ctd-f2-track i{animation:none}}
+</style>'''+f'<figure class="ctd-f2" aria-label="{escape(title)}"><figcaption>{escape(title)}</figcaption>'+''.join(rows)+f'<p>{escape(note)}</p></figure>'
