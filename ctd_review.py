@@ -74,6 +74,12 @@ _MODULE = re.compile(r"^\s*(?:Module|모듈)\s*([1-5])\b\s*[:：.\-–]?\s*(.*?)
 _BARE_MODULE = re.compile(r"^\s*([1-5])\s*[.\-:]?\s+(Administrative|Regional|CTD summaries|Quality|Nonclinical|Clinical|행정|지역별|CTD 요약|품질|비임상|임상)(.*)$", re.I)
 _TOC_TITLE = re.compile(r"^\s*(?:(?:table\s+of\s+)?contents|목\s*차)\s*$", re.I)
 _SOURCE_TITLE = re.compile(r"^(?:합성|기준\s*및\s*시험방법|시험기준|시험방법|원료|완제(?:의약품)?|원료약품\s*(?:및\s*그\s*)?분량|(?:가속|장기)?\s*안정성에\s*(?:관한|대한)\s*자료|(?:단회|반복)\s*투여\s*독성(?:시험)?|독성시험|비임상시험)(?:\s*$|\s*[:：])", re.I)
+_NUMBERED_SOURCE_TITLE = re.compile(r"^\s*\d+(?:\.\d+)*\.?\s*(?:[-–—:]\s*|\s+)(?P<title>[A-Za-z][^\n\t]{1,199})$")
+_EN_SOURCE_TITLE = re.compile(
+    r"^(?:objectives?|reference documentation|safety|study management|subcontractor|study materials|reference items|test items|"
+    r"formula|packaging|equipment|storage(?: site| conditions(?:/orientation)?)?|methods? and specifications?|"
+    r"specifications? for\b.{1,150}|protocol|stability(?: study| schedule)?|sampling storage|controls at each time point|"
+    r"results(?: part\b.{1,40})?|batch\s+\S.{0,150}|comments?|conclusions?|change(?:s)? and deviations?|samples?|archives?)$", re.I)
 # Only the bounded suffix of a leader is needed. Unbounded repeated leaders
 # followed by non-page text otherwise cause quadratic backtracking.
 _TOC_LEADER = re.compile(r"(?:\.{2,80}|…{2,80}|(?:\.\s{0,4}){4,40}|\t{1,40}| {2,80})\s{0,8}(?:\d{1,7}|[ivxlcdm]{1,12})\s{0,8}$", re.I)
@@ -107,6 +113,16 @@ def _reference(value: Any) -> dict:
     try:
         encoded = json.dumps(value, ensure_ascii=False, allow_nan=False)
         if len(encoded) > 8000:
+            if value.get('text_mode') == 'ocr_figure' and isinstance(value.get('ocr_words'), list):
+                # Raw geometry remains in the extraction/inventory. A large
+                # diagram must still keep its page, figure and verification
+                # coordinates in section summaries and linked source evidence.
+                compact = {key: item for key, item in value.items() if key != 'ocr_words'}
+                compact.update(reference_compacted=True, omitted_reference_fields=['ocr_words'],
+                               raw_geometry_location='document_data.items[].units[].source_ref.ocr_words')
+                compact_encoded = json.dumps(compact, ensure_ascii=False, allow_nan=False)
+                if len(compact_encoded) <= 8000:
+                    return json.loads(compact_encoded)
             return {"reference_limited": True}
         return json.loads(encoded)
     except (ValueError, TypeError, RecursionError):
@@ -118,6 +134,10 @@ def _heading(line: str) -> tuple[str, str] | None:
     if match:
         code = re.sub(r"\s+", "", match["code"]).upper()
         if re.match(r"[1245]\.", code) and (not match["title"] or re.match(r"(?:mg|mL|g|[µμu]g|ng|IU|%)\b", match["title"], re.I)):
+            return None
+        if re.match(r"[1245]\.", code) and not re.search(r"[A-Za-z가-힣]", match["title"]):
+            # Decimal measurements such as "1.17\t0.750" are not module 1
+            # headings, even when OCR puts the cells on a standalone line.
             return None
         return code, match["title"]
     match = _MODULE.match(line)
@@ -160,6 +180,9 @@ def _noise_line(line: str) -> bool:
 
 
 def _source_title(line: str) -> bool:
+    numbered = _NUMBERED_SOURCE_TITLE.fullmatch(line.strip())
+    if numbered and not _TOC_LEADER.search(line) and _EN_SOURCE_TITLE.fullmatch(numbered["title"].strip()):
+        return True
     value = re.sub(r"^\s*\d+(?:\.\d+)*\.?\s*", "", line).strip()
     return bool(len(value) <= 200 and "\t" not in value and not _TOC_LEADER.search(line)
                 and (_SOURCE_TITLE.search(value) or re.fullmatch(r"(?:표|Table)\s*\d+[.:]?\s*.{1,120}(?:시험기준|specifications?)", value, re.I)))
@@ -179,22 +202,23 @@ def _quality_scope(text: str, location: str, reference: dict) -> dict | None:
             "evidence": {"text": text, "location": location, "source_ref": deepcopy(reference)}}
 
 
-def _split_unit(text: str, toc_context: bool = False, *, structural_heading: bool = False) -> tuple[list[dict], bool]:
+def _split_unit(text: str, toc_context: bool = False, *, structural_heading: bool = False,
+                structured_table: bool = False) -> tuple[list[dict], bool]:
     lines = text.splitlines(keepends=True)
     pieces = []
     current = None
     offset = 0
     for line in lines:
         plain = line.rstrip("\r\n")
-        heading = _heading(plain)
-        source_heading = _source_title(plain) or (structural_heading and len(plain) <= 240 and "\t" not in plain)
+        heading = None if structured_table else _heading(plain)
+        source_heading = not structured_table and (_source_title(plain) or (structural_heading and len(plain) <= 240 and "\t" not in plain))
         # A legacy chapter such as "4.1 Stability" must keep its source title;
         # numeric resemblance alone does not establish an ICH module.
         if _source_title(plain):
             heading = None
         toc = bool(_TOC_TITLE.match(plain) or (heading and _TOC_LEADER.search(plain)))
         reference = bool(heading and _xref_only(plain))
-        if _TOC_TITLE.match(plain) or heading or source_heading:
+        if (not structured_table and _TOC_TITLE.match(plain)) or heading or source_heading:
             if current:
                 pieces.append(current)
             code, title = heading if heading else ("", plain.strip())
@@ -299,7 +323,10 @@ def _sections(doc: dict, units: list[dict], budget: dict) -> list[dict]:
             doc["limitations"].append("source_reference_limited")
         doc["characters"] += len(text)
         doc["units_read"] += 1
-        pieces, toc_context = _split_unit(text, toc_context, structural_heading=type(reference.get("heading_level")) is int and 0 <= reference["heading_level"] <= 8)
+        pieces, toc_context = _split_unit(
+            text, toc_context,
+            structural_heading=type(reference.get("heading_level")) is int and 0 <= reference["heading_level"] <= 8,
+            structured_table=reference.get("format") == "pdf" and type(reference.get("table")) is int)
         for piece_index, piece in enumerate(pieces):
             if not piece["text"].strip():
                 continue
@@ -551,7 +578,16 @@ def build_ctd_review(documents: list[dict], scope: str = "quality") -> dict:
                "units_read": 0, "characters": 0, "limitations": [], "limited": False}
         doc["pdf_pages"] = result.get("pdf_pages") if type(result.get("pdf_pages")) is int and result["pdf_pages"] >= 0 else None
         doc["textless_pages"] = [page for page in result.get("textless_pages", []) if type(page) is int and page > 0][:1000] if isinstance(result.get("textless_pages", []), list) else []
-        if doc["textless_pages"]:
+        doc["ocr_pages"] = [page for page in result.get("ocr_pages", []) if type(page) is int and page > 0][:1000] if isinstance(result.get("ocr_pages", []), list) else []
+        for key in ('figure_ocr_pages','figure_ocr_regions','figure_ocr_failed_regions','figure_ocr_unavailable_regions','figure_ocr_pending_regions'):
+            doc[key]=deepcopy(result.get(key,[])) if isinstance(result.get(key,[]),list) else []
+        if any(doc[key] for key in ('figure_ocr_failed_regions','figure_ocr_unavailable_regions','figure_ocr_pending_regions')):
+            doc['limitations'].append('embedded_figure_text_incomplete')
+        # Native text absence is not a failed page after successful OCR, nor is
+        # a genuinely blank page missing evidence. Retain legacy metadata support.
+        unreadable = result.get("unreadable_pages", doc["textless_pages"])
+        doc["unreadable_pages"] = [page for page in unreadable if type(page) is int and page > 0][:1000] if isinstance(unreadable, list) else []
+        if doc["unreadable_pages"]:
             doc["limitations"].append("textless_pdf_pages")
         if status != "ok":
             doc["limitations"].append("extraction_" + status)

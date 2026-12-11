@@ -13,7 +13,7 @@ from hashlib import sha256
 import json
 import re
 
-from ctd_metrics import (_bases, _batch_label, _layout_continuation, _line_complete,
+from ctd_metrics import (_bases, _batch_label, _hold_ocr_comparison, _layout_continuation, _line_complete,
                          _norm, _origin, _separator, _split, _table_identity,
                          _units, _without_declarations)
 
@@ -25,9 +25,9 @@ MAX_IDENTITIES = 80
 MAX_COMPOSITION = 500
 IDENTITY_FIELDS = ("product", "ingredient", "strength", "dosage_form", "manufacturer", "route")
 _HEADERS = {
-    "test": {"test", "testitem", "parameter", "시험", "시험항목", "항목"},
+    "test": {"test", "testitem", "parameter", "parameters", "parameterstested", "시험", "시험항목", "항목"},
     "criterion": {"specification", "specifications", "acceptancecriteria", "acceptancecriterion", "criterion", "기준", "규격", "허용기준", "기준규격"},
-    "method": {"method", "testmethod", "analyticalmethod", "analyticalprocedure", "procedure", "시험방법", "시험법", "분석법", "분석절차", "시험법번호"},
+    "method": {"method", "methodreference", "testmethod", "analyticalmethod", "analyticalprocedure", "procedure", "시험방법", "시험법", "분석법", "분석절차", "시험법번호"},
     "result": {"result", "results", "testresult", "testresults", "시험결과", "결과", "측정결과"},
     "unit": {"unit", "units", "단위"}, "basis": {"basis", "reportingbasis", "보고기준", "환산기준"},
     "batch": {"batch", "batchno", "batchnumber", "lot", "lotno", "제조번호", "배치", "배치번호", "로트번호"},
@@ -70,6 +70,20 @@ _RECIPE_ROLES = {_norm(value) for value in ("주성분", "유효성분", "약효
 _ACTIVE_ROLE = re.compile(r"^(?:주성분|유효성분|약효성분|active ingredient|active substance|API)$", re.I)
 _RECIPE_STANDARD = re.compile(r"^(?:KP|USP(?:[- ]?NF)?|EP|Ph\.?\s*Eur\.?|JP|BP|별규|사내규격|in[- ]?house(?: specification)?)$", re.I)
 _IDENTITY_HEADER_ATOMS = {_norm(value) for value in ("Test substance", "Test material", "Ingredient", "Ingredient name", "Component", "Component name", "Batch", "Batch No", "Batch No.", "Lot", "Lot No.", "Purity", "Potency", "Amount", "Quantity", "Unit", "Function", "Role", "Specification", "Result", "Method", "시험물질", "시험물질명", "성분", "성분명", "원료명", "제조번호", "배치", "배치번호", "순도", "역가", "분량", "함량", "단위", "역할", "용도", "규격", "기준", "결과", "시험방법")}
+_PDF_PASSPORT_PRODUCT = re.compile(
+    r"^\s*Product(?:\s+name)?\s*[:：]\s*(?P<product>[^\n\t]{1,180}?)\s+"
+    r"(?:Batch|Lot)\s*(?:No\.?|Number)?\s*[:：]\s*(?P<batch>[A-Za-z0-9][A-Za-z0-9_./-]{0,79})\s*$", re.I)
+_PDF_PASSPORT_STRENGTH = re.compile(
+    r"^\s*Strength\s*[:：]\s*(?P<strength>\d+(?:[.,]\d+)?\s*(?:mg|[µμu]g|mcg|ng|g|IU|units?)"
+    r"(?:\s*/\s*(?:tablets?|capsules?|vials?|mL))?)"
+    r"(?:\s+(?:Packaging|Container(?:\s+closure)?)\s*[:：]\s*[^\n]{1,200})?\s*$", re.I)
+_CTD_PRODUCT_HEADER = re.compile(
+    r"^\s*(?P<ingredient>[A-Za-z][A-Za-z0-9'’., -]{1,100}?)\s*"
+    r"\((?P<product>[A-Za-z][A-Za-z0-9'’ .-]{0,59})\)\s+"
+    r"(?P<strength>\d+(?:\.\d+)?\s*(?:mg|[µμu]g|mcg|ng|g))\s+"
+    r"(?P<dosage_form>(?:film[- ]coated\s+)?(?:tablets?|capsules?))\s+"
+    r"(?P<code>3\.2\.P(?:\.\d{1,2}){0,4})(?:[_ ]\d+(?:\.\d+){0,3})?\s*$", re.I)
+_PRINTED_PAGE = re.compile(r"\bPage\s*[:：]?\s*(?P<page>[1-9]\d{0,4})\s*(?:/|of)\s*(?P<total>[1-9]\d{0,4})\s*$", re.I)
 
 
 def _text(value) -> str:
@@ -252,13 +266,14 @@ def _tables(section: dict, limitations: list[str]) -> list[dict]:
 
 
 def _base_control(section: dict, source: dict, documents: dict, identity) -> dict:
-    return {"id": "quality_" + _id(section.get("id"), identity), "entity": source.get("entity", "unassigned"),
+    result = {"id": "quality_" + _id(section.get("id"), identity), "entity": source.get("entity", "unassigned"),
             "section_id": section.get("id", ""), "section_code": section.get("code", ""), "document_id": section.get("document_id", ""),
             "document_name": section.get("document_name", ""), "location": source.get("location", section.get("location", "")),
             "source_ref": _refs(source.get("source_ref", section.get("source_ref", {}))), "source_hash": _source_hash(section, documents),
             "test": "", "criterion": "", "result": "", "unit": "", "basis": "unspecified", "batch": "", "method": "",
             "comparison": "unassessed", "evidence_status": "mentioned", "excerpt": "", "value": None, "lower": None, "upper": None,
             "entity_scope_evidence": deepcopy(_quality_scope(section))}
+    return _hold_ocr_comparison(result, result["source_ref"])
 
 
 def _wide_pdf_specifications(section: dict, limitations: list[str]) -> list[dict]:
@@ -328,21 +343,50 @@ def _specification_labels(section: dict, documents: dict, limitations: list[str]
     return output
 
 
+def _development_product_scope(section: dict, metric: dict) -> dict:
+    """Keep a physically linked P.2 product comparison distinct from P.5."""
+    scope = metric.get("entity_scope_evidence")
+    if (metric.get("record_scope") != "development_batch_comparison"
+            or metric.get("table_layout") != "pdf_development_multirow_batches"
+            or metric.get("entity") != "product"
+            or not re.match(r"^3\.2\.P\.2(?:\.|$)", _text(section.get("code")), re.I)
+            or not isinstance(scope, dict) or scope.get("entity") != "product"
+            or scope.get("status") != "source_development_header"):
+        return {}
+    evidence = scope.get("evidence")
+    if not isinstance(evidence, dict) or not _text(evidence.get("text")).strip() or not evidence.get("location"):
+        return {}
+    source, header = metric.get("source_ref"), evidence.get("source_ref")
+    if (not isinstance(source, dict) or not isinstance(header, dict)
+            or source.get("format") != "pdf" or header.get("format") != "pdf"
+            or type(source.get("page")) is not int or source["page"] < 1
+            or type(source.get("table")) is not int or source["table"] < 1
+            or _table_identity(source) != _table_identity(header)):
+        return {}
+    return deepcopy(scope)
+
+
 def _from_metric(section: dict, metric: dict, table: dict | None, documents: dict) -> dict:
     source = {"entity": table["entity"] if table else _section_entity(section),
               "location": metric.get("location", ""), "source_ref": metric.get("source_ref", {})}
     result = _base_control(section, source, documents, metric.get("id") or [metric.get("test"), metric.get("result"), metric.get("location"), metric.get("batch")])
-    for key in ("test", "criterion", "result", "unit", "basis", "batch", "excerpt", "value", "lower", "upper", "lower_inclusive", "upper_inclusive", "reason", "evidence_ref", "header_source_ref", "comparison_note", "record_kind", "timepoint", "timepoint_date", "qualifier", "strand", "analyte", "context_evidence"):
+    for key in ("test", "criterion", "result", "unit", "basis", "batch", "excerpt", "value", "lower", "upper", "lower_inclusive", "upper_inclusive", "reason", "evidence_ref", "header_source_ref", "comparison_note", "record_kind", "record_scope", "status", "timepoint", "timepoint_date", "qualifier", "strand", "analyte", "context_evidence", "source_verification", "verification_required", "verification_reason", "batch_source_ref", "timepoint_source_ref", "parameter_header_source_ref", "criterion_header_source_ref", "result_header_source_ref", "product_header_source_ref", "criterion_source_ref", "test_group_source_ref", "timepoint_raw", "timepoint_months_candidate", "timepoint_interpretation", "timepoint_verification_required", "footnote_markers", "table_layout", "batch_label_as_stated", "batch_product_as_stated", "source_scope_note"):
         if key in metric:
             result[key] = deepcopy(metric[key])
     result["method"] = table["method"] if table else ""
     result["comparison"] = metric.get("comparison") if metric.get("comparison") in {"within", "outside", "unassessed"} else "unassessed"
+    development_scope = _development_product_scope(section, metric)
+    if development_scope:
+        result.update(entity="product", entity_scope_evidence=development_scope, comparison="unassessed",
+                      reason="development_comparison_not_release_specification")
     if _PURE_XREF.match(_text(result["criterion"])):
         result["criterion"] = ""
         result["comparison"] = "unassessed"
     result["evidence_status"] = "result_reported" if result["result"] != "" else "criterion_only" if result["criterion"] else "mentioned"
     result["metric_id"] = metric.get("id", "")
-    return result
+    return _hold_ocr_comparison(result, result["source_ref"], result.get("header_source_ref"), metric,
+                                table["row"]["source_ref"] if table else {},
+                                table["header"]["source_ref"] if table else {})
 
 
 def _from_table(section: dict, table: dict, documents: dict) -> dict:
@@ -357,7 +401,7 @@ def _from_table(section: dict, table: dict, documents: dict) -> dict:
     if _PURE_XREF.match(result["method"]):
         result["method"] = ""
     result["evidence_status"] = "result_reported" if result["result"] != "" else "criterion_only" if result["criterion"] else "mentioned"
-    return result
+    return _hold_ocr_comparison(result, result["source_ref"], result["header_source_ref"])
 
 
 def _metric_complete(metric: dict) -> bool:
@@ -400,6 +444,7 @@ def _identity_is_table_header(candidate: dict, value_key: str = "value") -> bool
 
 def _compositions(report: dict, sections: list[dict], limitations: list[str]) -> list[dict]:
     from ctd_composition_tables import extract_composition_matrices
+    from ctd_development_composition import extract_development_compositions
     existing = report.get("composition") if isinstance(report.get("composition"), list) else []
     output = [deepcopy(item) for item in existing[:MAX_COMPOSITION] if isinstance(item, dict) and not _identity_is_table_header(item, "component")]
     seen = {(item.get("document_id"), item.get("location"), item.get("component"), item.get("amount"), item.get("function")) for item in output if isinstance(item, dict)}
@@ -429,7 +474,7 @@ def _compositions(report: dict, sections: list[dict], limitations: list[str]) ->
                            "document_id": section.get("document_id", ""), "document_name": section.get("document_name", ""),
                            "section_code": section.get("code", ""), "section_id": section.get("id", ""), "location": row["location"],
                            "source_ref": _refs(row["source_ref"]), "excerpt": row["text"], "entity_scope_evidence": deepcopy(_quality_scope(section))})
-    for item in extract_composition_matrices(sections):
+    for item in extract_composition_matrices(sections) + extract_development_compositions(sections):
         token = (item.get("document_id"), item.get("location"), item.get("component"), item.get("amount"), item.get("function"))
         if token not in seen and len(output) < MAX_COMPOSITION:
             seen.add(token)
@@ -461,6 +506,139 @@ def _passport_context(field: str, section: dict) -> bool:
     if not code or code in {"1", "2.3", "3"} or code.startswith("1."):
         return bool(_PRODUCT_NAME_LINE.search(text) or _PRODUCT_INTRO.search(title))
     return False
+
+
+def _pdf_product_passports(sections: list[dict]) -> list[tuple[str, dict, dict]]:
+    """Recover only literal Product/Batch + nearby Strength PDF passports.
+
+    Plain Product is deliberately not a global identity alias. Both labels
+    must occur inside the same document, page and supplied table, with a
+    literal batch identifier. Clinical/nonclinical or substance contexts are
+    excluded before pairing rows. No API, form, route or packaging inference
+    is made from a product name or a study dose.
+    """
+    groups = {}
+    for section in sections:
+        if section.get("kind") == "toc" or section.get("evidence_status") in {"heading_only", "cross_reference_only", "toc_only"}:
+            continue
+        code = _text(section.get("code")).upper()
+        title = _text(section.get("title"))
+        text = _text(section.get("text"))[:MAX_SECTION_CHARS]
+        study_text = re.sub(r"^\s*\d+(?:\.\d+)*[.)]?\s*[-–—:]?\s+", "", text, flags=re.M)
+        if (re.match(r"^(?:2\.[4-7]|[45])(?:\.|$)", code)
+                or re.match(r"^(?:3\.2|2\.3)\.S(?:\.|$)", code)
+                or (_STUDY_TITLE.search(title) and (
+                    not re.search(r"stability|안정성", title, re.I)
+                    or re.search(r"\b(?:nonclinical|preclinical|clinical|toxic\w*|pharmacokinetic\w*)\b|비임상|전임상|독성|약동학|임상시험", title, re.I)))
+                or _STUDY_BLOCK.search(study_text)
+                or re.search(r"^\s*Study\s*ID[A-Z0-9_-]+", text, re.I | re.M)):
+            continue
+        document_id = section.get("document_id")
+        if not isinstance(document_id, str) or not document_id:
+            continue
+        for row in _rows(section):
+            ref = row["source_ref"]
+            if (not row["complete"] or row["ambiguous"] or ref.get("format") != "pdf"
+                    or type(ref.get("page")) is not int or ref["page"] < 1
+                    or type(ref.get("table")) is not int or ref["table"] < 1
+                    or type(ref.get("row")) is not int or ref["row"] < 1
+                    or len(row["text"]) > MAX_CELL_CHARS):
+                continue
+            product = _PDF_PASSPORT_PRODUCT.fullmatch(row["text"])
+            strength = _PDF_PASSPORT_STRENGTH.fullmatch(row["text"])
+            if product or strength:
+                key = (document_id, ref["page"], ref["table"])
+                groups.setdefault(key, []).append((section, row, product, strength))
+    output = []
+    for rows in groups.values():
+        products = [(section, row, match) for section, row, match, _ in rows if match]
+        if len({(match["product"].strip(), match["batch"]) for _, _, match in products}) != 1:
+            continue
+        product_section, product_row, match = products[0]
+        product, batch = match["product"].strip(), match["batch"]
+        if (not _test_identifier(product) or _HYPOTHETICAL.search(product)
+                or _PURE_XREF.match(product) or _norm(product) in _IDENTITY_HEADER_ATOMS):
+            continue
+        nearby = [(section, row, strength["strength"].strip())
+                  for section, row, _, strength in rows if strength
+                  and abs(row["source_ref"]["row"] - product_row["source_ref"]["row"]) <= 3]
+        # A standalone Product field with a batch but no explicit dosage-unit
+        # strength is still too weak to opt into this narrower parser.
+        if len({value for _, _, value in nearby}) != 1:
+            continue
+        strength_section, strength_row, strength = nearby[0]
+        evidence = [{"text": row["text"], "location": row["location"], "source_ref": _refs(row["source_ref"])}
+                    for row in (product_row, strength_row)]
+        for field, section, row, value in (("product", product_section, product_row, product),
+                                           ("strength", strength_section, strength_row, strength)):
+            candidate = _candidate(section, row, value, "drug_product")
+            candidate.update(identity_context="pdf_product_batch_passport", entity_context=product,
+                             batch=batch, review_status="unconfirmed", passport_evidence=deepcopy(evidence),
+                             batch_source_ref=_refs(product_row["source_ref"]))
+            _hold_ocr_comparison(candidate, product_row["source_ref"], strength_row["source_ref"])
+            output.append((field, candidate, section))
+    return output
+
+
+def _ctd_product_headers(sections: list[dict]) -> list[tuple[str, dict, dict]]:
+    """Use an identical ingredient/brand/strength/form header on two pages.
+
+    A complete CTD P header and distinct, source-identified pages are required.
+    A page marker immediately preceding a pasted-text header is allowed; two
+    repeated prose lines, a filename, or a study dose cannot establish identity.
+    CTD code and page remain provenance, never part of the product name.
+    """
+    groups, previous = {}, None
+    for section in sections:
+        if section.get("kind") == "toc" or section.get("evidence_status") in {"heading_only", "cross_reference_only", "toc_only"}:
+            previous = None
+            continue
+        code, title = _text(section.get("code")).upper(), _text(section.get("title"))
+        text = _text(section.get("text"))[:MAX_SECTION_CHARS]
+        study_text = re.sub(r"^\s*\d+(?:\.\d+)*[.)]?\s*[-–—:]?\s+", "", text, flags=re.M)
+        if (re.match(r"^(?:2\.[4-7]|[45]|(?:3\.2|2\.3)\.S)(?:\.|$)", code)
+                or _STUDY_TITLE.search(title) or _STUDY_BLOCK.search(study_text)
+                or re.search(r"^\s*Study\s*ID[A-Z0-9_-]+", text, re.I | re.M)):
+            previous = None
+            continue
+        document_id = section.get("document_id")
+        if not isinstance(document_id, str) or not document_id:
+            previous = None
+            continue
+        for row in _rows(section):
+            ref = row["source_ref"]
+            match = _CTD_PRODUCT_HEADER.fullmatch(row["text"])
+            page, page_evidence = ref.get("page"), None
+            if match and (type(page) is not int or page < 1):
+                if previous and previous[0] == document_id:
+                    marker = _PRINTED_PAGE.search(previous[1]["text"])
+                    if marker and previous[1]["complete"] and not previous[1]["ambiguous"] and int(marker["page"]) <= int(marker["total"]):
+                        page = int(marker["page"])
+                        page_evidence = {k: deepcopy(previous[1][k]) for k in ("text", "location", "source_ref")}
+            if (match and row["complete"] and not row["ambiguous"] and type(page) is int and page > 0
+                    and not _HYPOTHETICAL.search(match["product"])
+                    and len(match["ingredient"].split()) <= 10):
+                values = {field: match[field].strip() for field in ("product", "ingredient", "strength", "dosage_form")}
+                key = (document_id, *(re.sub(r"\s+", " ", values[field]).casefold() for field in ("product", "ingredient", "strength", "dosage_form")), match["code"].upper())
+                groups.setdefault(key, []).append((section, row, values, page, page_evidence, match["code"]))
+            previous = (document_id, row)
+    output = []
+    for occurrences in groups.values():
+        if len({occurrence[3] for occurrence in occurrences}) < 2:
+            continue
+        section, row, values, page, page_evidence, code = occurrences[0]
+        evidence = [{"text": other[1]["text"], "location": other[1]["location"],
+                     "source_ref": _refs(other[1]["source_ref"]), "page_as_stated": other[3],
+                     **({"page_marker_evidence": deepcopy(other[4])} if other[4] else {})}
+                    for other in occurrences[:MAX_IDENTITIES]]
+        for field, value in values.items():
+            candidate = _candidate(section, row, value, "drug_product")
+            candidate.update(section_id=section.get("id", ""), identity_context="repeated_ctd_product_header",
+                             entity_context=values["product"], source_header_code=code, header_page=page,
+                             header_repetition_evidence=deepcopy(evidence))
+            _hold_ocr_comparison(candidate, *(item["source_ref"] for item in evidence))
+            output.append((field, candidate, section))
+    return output
 
 
 def _candidate_sources(candidate: dict, sections: list[dict]) -> list[dict]:
@@ -507,7 +685,7 @@ def _identity_allowed(field: str, candidate: dict, sections: list[dict], source_
 def _identities(report: dict, sections: list[dict], composition: list[dict]) -> dict:
     result = {field: [] for field in IDENTITY_FIELDS}
     seen = set()
-    def add(field, candidate, source_section=None):
+    def add(field, candidate, source_section=None, *, pdf_passport=False):
         if _identity_is_table_header(candidate):
             return
         value = _text(candidate.get("value"))
@@ -517,7 +695,7 @@ def _identities(report: dict, sections: list[dict], composition: list[dict]) -> 
                 candidate = {**candidate, "value": short, "source_name_detail": value[:MAX_CELL_CHARS]}
                 value = short
         token = (field, value, candidate.get("document_id"), candidate.get("location"))
-        if value and len(value) <= 240 and token not in seen and len(result[field]) < MAX_IDENTITIES and _identity_allowed(field, candidate, sections, source_section):
+        if value and len(value) <= 240 and token not in seen and len(result[field]) < MAX_IDENTITIES and (pdf_passport or _identity_allowed(field, candidate, sections, source_section)):
             seen.add(token)
             result[field].append(deepcopy(candidate))
     existing = report.get("identity", {}) if isinstance(report.get("identity"), dict) else {}
@@ -543,6 +721,10 @@ def _identities(report: dict, sections: list[dict], composition: list[dict]) -> 
                     for field in ("product", "ingredient", "strength"):
                         add(field, _candidate(section, row, match[field].strip().rstrip("."), "drug_product"), section)
                     add("dosage_form", _candidate(section, row, re.search(r"tablets?$", match["product"], re.I).group(), "drug_product"), section)
+    for field, candidate, section in _pdf_product_passports(sections):
+        add(field, candidate, section, pdf_passport=True)
+    for field, candidate, section in _ctd_product_headers(sections):
+        add(field, candidate, section, pdf_passport=True)
     for item in composition:
         if not isinstance(item, dict) or not _ACTIVE_ROLE.fullmatch(_text(item.get("function"))):
             continue
@@ -616,5 +798,7 @@ def extract_quality_insights(report: dict, metrics: list[dict]) -> dict:
             break
     if not output["controls"]:
         limitations.append("현재 읽은 범위에서 명시적인 관리항목 표 행을 식별하지 못했습니다. 규제상 자료 부재를 확정한 결과가 아닙니다.")
+    if any(row.get("source_verification") == "ocr_unverified" for row in output["controls"]):
+        limitations.append("OCR로 인식한 기준·결과는 원문 대조 전의 후보값이며 수치 적합 판정을 보류했습니다.")
     output["limitations"] = list(dict.fromkeys(limitations))
     return output

@@ -7,8 +7,8 @@ import streamlit as st
 
 COPY = {
     "ko": {
-        "title": "문서에서 근거까지,\n한눈에 검토하세요.",
-        "description": "CTD·CMC 문서의 제품·품질·독성을 정리하고, 차이의 근거와 원인을 확인하세요.",
+        "title": "문서의 숫자를,\n근거의 흐름으로.",
+        "description": "노라와 함께 CTD·CMC의 제품·품질·독성을 보고, 차이의 근거를 연결하세요.",
         "reference_label": "성분명 또는 제품명",
         "reference_example": "예: 텔미사르탄, 트윈스타 40/5",
         "reference_action": "기시법·기준 비교",
@@ -33,8 +33,8 @@ COPY = {
         "score_note": "준비도와 검토 상태는 입력값을 요약한 내부 점검 지표입니다. 규제기관의 평가나 허가 가능성을 뜻하지 않습니다.",
     },
     "en": {
-        "title": "From documents\nto clearer evidence.",
-        "description": "Review CTD and CMC evidence for product, quality and toxicology. Trace differences and investigate causes.",
+        "title": "See the data.\nConnect the evidence.",
+        "description": "Explore CTD and CMC product, quality and toxicology data with NORA. Trace each difference to its source.",
         "reference_label": "Active ingredient or product name",
         "reference_example": "e.g. telmisartan, Twynsta 40/5",
         "reference_action": "Compare methods and criteria",
@@ -60,7 +60,7 @@ COPY = {
     },
 }
 
-from vcc_design import SHELL_STYLE as STYLE, LANDING_STYLE, hero_visual
+from vcc_design import SHELL_STYLE as STYLE, LANDING_STYLE, line_icon
 
 
 LANDING_ACTIONS = (
@@ -72,7 +72,15 @@ LANDING_ACTIONS = (
 
 
 def landing_hero_image(lang: str = "en") -> str:
-    return hero_visual(lang)
+    from nora_character import nora_companion_html
+    ko=lang=='ko'
+    companion=nora_companion_html(lang, 'idle', caption='', animate=st.session_state.get('vcc_motion_preference',True))
+    icons=('M6 3h8l4 4v14H6zM14 3v5h4M9 12h6M9 16h6',
+           'M4 19h16M5 16l4-6 4 2 6-8M5 12l4 2 4-6 6-2',
+           'M4 7h6l3 4h7v9H4zM8 14h8M8 17h5')
+    labels=(('문서에서','Source'),('차이를 보고','Compare'),('근거로 연결','Trace evidence'))
+    chips=''.join('<span class="vcc-scene-chip chip-'+name+'">'+line_icon(icon,color=color)+escape(label[0 if ko else 1])+'</span>' for name,icon,label,color in zip(('source','compare','evidence'),icons,labels,('#308c78','#8878b6','#ba8a4c')))
+    return '<div class="vcc-nora-scene">'+companion+chips+'</div>'
 
 
 def render_landing(lang: str, go_to_page: Callable, language_selector: Callable) -> None:
@@ -97,7 +105,7 @@ def render_landing(lang: str, go_to_page: Callable, language_selector: Callable)
         for index, label in enumerate(c["flow"])
     )
     st.html(
-        f'<section class="vcc-hero"><div><div class="vcc-hero-eyebrow">CONNECTED EVIDENCE. CLEARER REVIEW.</div><h1>{escape(c["title"])}</h1>'
+        f'<section class="vcc-hero"><div><div class="vcc-hero-eyebrow">NORA × VCC / VISUAL EVIDENCE WORKSPACE</div><h1>{escape(c["title"])}</h1>'
         f'<p>{escape(c["description"])}</p></div>'
         f'<div class="vcc-hero-visual" aria-hidden="true">{landing_hero_image(lang)}</div></section>'
     )
@@ -112,9 +120,12 @@ def render_landing(lang: str, go_to_page: Callable, language_selector: Callable)
                           on_click=go_to_page, args=(target,))
                 st.caption(kr_detail if ko else en_detail)
     st.markdown(f'<ol class="vcc-flow" role="list">{steps}</ol>', unsafe_allow_html=True)
+    from vcc_session_visuals import session_snapshot, session_board_html
+    snapshot=session_snapshot(st.session_state.get('ctd_reading_documents',[]),st.session_state.get('_ctd_analysis_cache'))
+    st.html(session_board_html(snapshot,lang))
     with st.expander("VCC Functional diagram · 전체 업무 흐름" if ko else "VCC Functional diagram · complete workflow", expanded=False):
         from vcc_functional_diagram import diagram_html, diagram_svg
-        st.html(diagram_html(lang))
+        st.html(diagram_html(lang,animated=st.session_state.get('vcc_motion_preference',True)))
         st.download_button("다이어그램 SVG 받기" if ko else "Download diagram SVG", diagram_svg(lang, animated=False),
                            file_name="VCC_Functional_Diagram.svg", mime="image/svg+xml", key="landing_diagram_download", on_click="ignore")
     with st.expander("VCC 기능 안내 · 입력에서 결과까지" if ko else "VCC feature guide · input to output", expanded=False):

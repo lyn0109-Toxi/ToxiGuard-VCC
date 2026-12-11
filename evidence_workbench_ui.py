@@ -183,6 +183,18 @@ def _options(label: str, values: list[str], current: str, key: str, lang: str) -
 
 def _record_selector(state: dict[str, Any], kind: str, lang: str) -> str | None:
     records = state[kind]
+    # A save can rerun before later tabs render. Keep the chosen source ID
+    # outside widget-owned state so cleanup cannot erase the next tab's choice.
+    choices = st.session_state.setdefault("ev_record_choices", {})
+    choice_key = f"{kind}_{lang}"
+    widget_key = f"ev_{kind}_selector_{lang}"
+    current = st.session_state.get(widget_key, choices.get(choice_key))
+    options = [None, *records]
+    if current not in options:
+        current = None
+        st.session_state[widget_key] = None
+    elif widget_key not in st.session_state and choice_key in choices:
+        st.session_state[widget_key] = current
     labels = {"methods": ("방법 기록", "Method record"), "runs": ("실행 기록", "Run record"),
               "claims": ("원문 주장 기록", "Source claim record")}
     def display(record_id: str | None) -> str:
@@ -192,8 +204,10 @@ def _record_selector(state: dict[str, Any], kind: str, lang: str) -> str | None:
         name = record.get("source") if kind == "methods" else record.get("run_label") if kind == "runs" else record.get("field")
         suffix = record.get("version", "") if kind == "methods" else record.get("batch", "") if kind == "runs" else record.get("subject", "")
         return f"{name or record_id} · {suffix or ''} · {record_id[-8:]}"
-    return st.selectbox(labels[kind][0 if lang == "ko" else 1], [None, *records],
-                        format_func=display, key=f"ev_{kind}_selector_{lang}")
+    selected = st.selectbox(labels[kind][0 if lang == "ko" else 1], options,
+                            format_func=display, key=widget_key)
+    choices[choice_key] = selected
+    return selected
 
 
 def _source_fields(current: dict[str, Any], key: str, lang: str) -> dict[str, str]:

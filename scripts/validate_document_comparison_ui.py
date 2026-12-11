@@ -125,7 +125,7 @@ class ComparisonChecks(unittest.TestCase):
 
     def test_identity_domains_and_replay_are_working(self):
         page=start()
-        html="\n".join(item.value for item in page.get("html"))
+        html="\n".join(item.proto.body for item in page.get("html"))
         self.assertIn("Fixture Tablet",html)
         self.assertIn("Other Fixture",html)
         self.assertIn("different_wording",html)
@@ -136,7 +136,7 @@ class ComparisonChecks(unittest.TestCase):
             if domain=="quality":
                 page.radio(key="cmp_entity").set_value("product")
                 clean(page)
-                html="\n".join(item.value for item in page.get("html"))
+                html="\n".join(item.proto.body for item in page.get("html"))
                 self.assertIn("99.2",html)
                 self.assertIn("98.7",html)
             self.assertTrue(all(not item.proto.expanded for item in page.expander))
@@ -210,7 +210,7 @@ class ComparisonChecks(unittest.TestCase):
         page.button(key="cmp_replay_button").click()
         clean(page)
         self.assertEqual(values, [(box.key, box.value) for box in page.selectbox])
-        html = "\n".join(item.value for item in page.get("html"))
+        html = "\n".join(item.proto.body for item in page.get("html"))
         self.assertIn("@media(prefers-reduced-motion:no-preference)", html)
         self.assertIn("vcc-compare-reveal-1", html)
         closed_sources(self, page)
@@ -287,10 +287,11 @@ class ComparisonChecks(unittest.TestCase):
         self.assertEqual(set(seen), set(FEATURES))
         page.button(key="vcc_guide_open").click()
         clean(page)
-        self.assertEqual(page.query_params["page"], seen[-1])
+        route = page.query_params["page"]
+        self.assertEqual(route, [seen[-1]] if isinstance(route, list) else seen[-1])
         self.assertEqual(page.session_state["active_page"], seen[-1])
         self.assertEqual(page.session_state["qa_navigation_count"], 1)
-        self.assertIn("@media(prefers-reduced-motion:no-preference)", "\n".join(item.value for item in page.get("html")))
+        self.assertIn("@media(prefers-reduced-motion:no-preference)", "\n".join(item.proto.body for item in page.get("html")))
 
     def test_bilingual_render_replay_and_inputs_are_immutable(self):
         from scripts.validate_document_intelligence import record, SOURCE

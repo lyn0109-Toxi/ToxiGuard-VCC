@@ -104,7 +104,7 @@ class CTDReadingUI(unittest.TestCase):
         page.session_state[STATE_KEY] = deepcopy(records)
         clean(page)
         original_sentence = "Long-term stability evidence has not been submitted for this synthetic test."
-        html = "\n".join(element.value for element in page.get("html"))
+        html = "\n".join(element.proto.body for element in page.get("html"))
         self.assertIn('class="ctd-digest"', html)
         self.assertIn('class="ctd-lane"', html)
         self.assertNotIn(original_sentence, html)
@@ -114,7 +114,7 @@ class CTDReadingUI(unittest.TestCase):
         batch_section = next(section for section in report["sections"] if section["code"] == "3.2.P.5.4")
         page.selectbox(key=f"ctd_section_{records[0]['file_id']}").set_value(batch_section["id"])
         clean(page)
-        html = "\n".join(element.value for element in page.get("html"))
+        html = "\n".join(element.proto.body for element in page.get("html"))
         self.assertIn('class="ctd-data-board"', html)
         self.assertIn('class="ctd-range"', html)
         self.assertIn("99.2", html)

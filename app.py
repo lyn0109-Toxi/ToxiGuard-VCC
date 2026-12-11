@@ -5206,10 +5206,15 @@ def main() -> None:
     from analytical_visuals import STYLE as WORKSPACE_STYLE
     st.set_page_config(page_title="ToxiGuard VCC · Validation & CMC Review", page_icon="📋",
                        layout="wide", initial_sidebar_state="auto")
+    from vcc_design import motion_style
+    st.html(STYLE)
+    st.html(motion_style(st.session_state.get('vcc_motion_preference', True)))
     if not should_show_landing() and current_page_key() == "studio":
         # Keep the private case isolated from the legacy illustrative profiles.
         lang = requested_language_key()
         st.session_state.lang = lang
+        from nora_character import nora_status_html
+        st.html(nora_status_html(lang,'review',caption='근거 → 가설 → 검증 → 영향' if lang=='ko' else 'Evidence → hypothesis → checks → impact',animate=st.session_state.get('vcc_motion_preference',True)))
         from review_studio_ui import render as render_review_studio
         render_review_studio(lang, go_to_page=go_to_page, go_home=go_to_landing)
         return
@@ -5221,16 +5226,23 @@ def main() -> None:
     lang = requested_language_key()
     st.session_state.lang = lang
     with st.sidebar:
-        st.markdown("### ToxiGuard VCC")
+        st.html('<div class="vcc-sidebar-brand"><span class="vcc-brand-mark" aria-hidden="true"></span><div>ToxiGuard VCC<small>WITH NORA</small></div></div>')
         st.button("시작 화면" if lang == "ko" else "Home", key="workspace_home", icon=":material/home:", on_click=go_to_landing, width="stretch")
         render_language_selector(lang)
+        def remember_motion():
+            st.session_state['vcc_motion_preference']=st.session_state['vcc_motion']
+        st.toggle('모션 효과' if lang=='ko' else 'Motion',value=st.session_state.get('vcc_motion_preference',True),key='vcc_motion',on_change=remember_motion)
         from feedback import render_feedback
         with st.expander("도움말 · 의견 보내기" if lang == "ko" else "Help · send feedback"):
             render_feedback(lang)
     page_key = current_page_key()
+    st.html(motion_style(st.session_state.get('vcc_motion_preference',True)))
     st.session_state.active_page = page_key
     if page_key in {"reference", "reference_review", "extract", "ctd"}:
         st.html(STYLE)
+        if page_key != 'ctd':
+            from vcc_design import workspace_header
+            st.html(workspace_header(lang))
         render_detail_nav(lang, page_key)
         if page_key == "ctd":
             from ctd_review_ui import render as render_ctd

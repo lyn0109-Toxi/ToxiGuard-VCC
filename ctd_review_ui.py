@@ -12,17 +12,22 @@ from ctd_metrics import extract_ctd_metrics
 from ctd_review import build_ctd_review
 from ctd_digest import build_section_digest
 from ctd_overview import build_document_overview, overview_memo
-from ctd_visuals import STYLE, checklist_map, identity_cards, metric_range, observation_timeline, results_overview, risk_overview, section_lane, section_summary
-from document_insights import MAX_FILE_BYTES, extract_document
+from ctd_visuals import STYLE, checklist_map, identity_cards, metric_range, observation_timeline, results_overview, risk_overview, section_lane, section_summary, similarity_factor_overview
+from document_insights import EXTRACTION_BUILD, MAX_FILE_BYTES, extract_document
+from document_insights_ui import pdf_needs_refresh, refresh_pdf_record, render_pdf_reading_status
 from document_intelligence import build_document_intelligence
 from document_intelligence_ui import render as render_document_intelligence
 from document_comparison_ui import render as render_document_comparison
+from ctd_test_catalog_ui import render as render_test_catalog
+from document_data_inventory import build_document_inventory
+from document_data_inventory_ui import render as render_document_data
+from ctd_visual_dashboard import category_cards, review_passport, empty_review_header
 
 
 STATE_KEY = "ctd_reading_documents"
 MAX_DOCUMENTS = 10
 MAX_TOTAL_BYTES = 100 * 1024 * 1024
-ANALYSIS_BUILD = "2026-12-10.3"
+ANALYSIS_BUILD = "2026-12-11.10-pdf-structured-data"
 SCOPES = {
     "quality": ("품질 전체 · 원료 + 완제", "Quality · substance + product"),
     "substance": ("원료의약품 · 3.2.S", "Drug substance · 3.2.S"),
@@ -43,6 +48,7 @@ REASONS = {
     "ambiguous_row_source_location": ("결과 행의 정확한 원문 위치를 확인하세요.", "Confirm the exact source location of the result row."),
     "ambiguous_batch_identity": ("결과 열과 배치 번호의 연결을 확인하세요.", "Confirm the link between result column and batch identity."),
     "truncated_source_row": ("행이 중간에서 잘렸습니다. 전체 원문으로 확인하세요.", "The source row was cut off. Inspect the complete source."),
+    "ocr_source_unverified": ("자동 인식한 값입니다. 숫자·단위·표 연결을 원문에서 확인하기 전에는 수치 판정을 보류합니다.", "OCR values await source verification of numbers, units and table alignment before numeric comparison."),
 }
 FOLLOW_UPS = {
     "3.2.S.4.1": "규격 원본의 승인 판본·시험항목·한계값·단위·건조물/현물 환산 기준을 대조하세요. 전사 오류와 기준 적용 오류를 구분하는 출발점입니다.",
@@ -72,21 +78,26 @@ def _clear() -> None:
     st.session_state.pop("_vcc_comparison_choices", None)
     st.session_state.pop("_vcc_intelligence_choices", None)
     for key in list(st.session_state):
-        if key.startswith("ctd_overview_"):
+        if key.startswith(("ctd_overview_", "ctd_test_catalog_", "ctd_document_data_")):
             st.session_state.pop(key, None)
     st.session_state["ctd_upload_epoch"] = st.session_state.get("ctd_upload_epoch", 0) + 1
 
 
 def _analysis(records, scope):
     """Reuse source analysis within this session, never in a shared cache."""
-    signature = sha256(json.dumps([ANALYSIS_BUILD, scope, [(record["file_id"],record["name"],record["result"]) for record in records]],
+    from pdf_semantic_data import SEMANTIC_BUILD
+    signature = sha256(json.dumps([ANALYSIS_BUILD, SEMANTIC_BUILD, scope, [(record["file_id"],record["name"],record["result"]) for record in records]],
                                   ensure_ascii=False, sort_keys=True).encode()).hexdigest()
     cached = st.session_state.get("_ctd_analysis_cache", {})
     if cached.get("signature") != signature:
         report = build_ctd_review(records, scope)
         metrics = extract_ctd_metrics(report.get("sections", []))
+        intelligence = build_document_intelligence(report, metrics)
+        document_data = build_document_inventory(records, composition=intelligence['quality'].get('composition', []))
+        from pdf_semantic_data import merge_pdf_quality
+        intelligence['quality'] = merge_pdf_quality(intelligence['quality'], document_data)
         cached = {"signature": signature, "report": report, "metrics": metrics,
-                  "intelligence": build_document_intelligence(report, metrics), "digests": {}, "exports": {}, "overviews": {}}
+                  "intelligence": intelligence, "document_data": document_data, "digests": {}, "exports": {}, "overviews": {}}
         st.session_state["_ctd_analysis_cache"] = cached
     return cached
 
@@ -129,7 +140,8 @@ def import_documents(files: list[dict], progress=None) -> list[dict]:
         if progress:
             progress(index + 1, len(files), item["name"])
         records.append({"file_id": digest, "name": item["name"], "content": item["content"],
-                        "result": extract_document(item["name"], item["content"], pdf_layout=True)})
+                        "result": extract_document(item["name"], item["content"], pdf_layout=True),
+                        "extraction_build": EXTRACTION_BUILD})
     return records
 
 
@@ -186,8 +198,8 @@ def _import_panel(lang: str, *, expanded: bool) -> None:
                                   max_upload_size=20, key=f"ctd_upload_{st.session_state.get('ctd_upload_epoch', 0)}")
         st.caption(bi("최대 10개 · 파일당 20 MB · 합계 100 MB. 문서 안의 순서는 유지됩니다. PDF는 파일당 최대 120쪽이며, 큰 CTD는 섹션별로 나눠 주세요.",
                       "Up to 10 files · 20 MB each · 100 MB total. Source order is retained. PDFs are read up to 120 pages each; split large dossiers by section."))
-        st.caption(bi("스캔 PDF는 OCR 텍스트가 필요합니다. 회전 문자와 병합·비정형 표는 원문으로 확인하세요.",
-                      "Scanned PDFs need OCR text. Check rotated text and merged or unstructured tables in the original."))
+        st.caption(bi("PDF의 본문·표와 스캔된 쪽을 자동으로 읽습니다. 자동 인식한 숫자와 표의 연결은 원문 확인 전입니다.",
+                      "PDF text, tables and scanned pages are read automatically. OCR numbers and table alignment await source verification."))
         run = st.button(bi("CTD 가져와 요약하기", "Import and summarise CTD"), type="primary",
                         key="ctd_import", icon=":material/auto_stories:", disabled=not uploads)
         registered = st.session_state.get("customer_document_intake", {}).get("files", {})
@@ -203,12 +215,18 @@ def _import_panel(lang: str, *, expanded: bool) -> None:
         if run or reuse:
             files = ([{"name": upload.name, "content": upload.getvalue()} for upload in uploads]
                      if run else [{"name": registered[key]["name"], "content": registered[key]["content"]} for key in selected])
+            reader = st.empty()
             try:
-                with st.status(bi("문서 구조와 근거를 읽고 있습니다…", "Reading structure and evidence…"), expanded=True) as status:
-                    records = import_documents(files, lambda i, n, name: st.text(f"{i}/{n} · {name}"))
-                    st.session_state[STATE_KEY] = records
-                    st.session_state.pop("_ctd_analysis_cache", None)
-                    status.update(label=bi("가져오기 완료", "Import complete"), state="complete", expanded=False)
+                from nora_character import nora_status_html
+                reader.html(nora_status_html(lang,state='reading',animate=st.session_state.get('vcc_motion_preference',True)))
+                try:
+                    with st.status(bi("문서 구조와 근거를 읽고 있습니다…", "Reading structure and evidence…"), expanded=True) as status:
+                        records = import_documents(files, lambda i, n, name: st.text(f"{i}/{n} · {name}"))
+                        st.session_state[STATE_KEY] = records
+                        st.session_state.pop("_ctd_analysis_cache", None)
+                        status.update(label=bi("가져오기 완료", "Import complete"), state="complete", expanded=False)
+                finally:
+                    reader.empty()
                 st.rerun()
             except ValueError as exc:
                 st.error(str(exc))
@@ -220,7 +238,7 @@ def _outline(report: dict, records: list[dict], metrics: list[dict], lang: str, 
     bi = lambda ko, en: ko if lang == "ko" else en
     sections = report.get("sections", [])
     if not sections:
-        st.info(bi("읽을 수 있는 본문이 없습니다. OCR 텍스트와 원본을 확인하세요.", "No readable body. Check the source and OCR text."))
+        st.info(bi("자동 인식 후에도 읽을 수 있는 본문이 없습니다. 원본과 읽지 못한 쪽을 확인하세요.", "No readable body was recovered after recognition. Check the source and unread pages."))
         return
     ids = [record["file_id"] for record in records]
     names = {record["file_id"]: record["name"] for record in records}
@@ -362,11 +380,11 @@ def _gaps(report: dict, metrics: list[dict], lang: str) -> None:
 def _overview(report, metrics, lang, overview):
     bi = lambda ko, en: ko if lang == "ko" else en
     fingerprint = sha256('|'.join(str(d.get('id',d.get('file_id',''))) for d in report.get('documents',[])).encode()).hexdigest()[:10]
-    st.html('''<style>
-.ctd-brief{margin:12px 0 20px}.ctd-brief h3{font-size:1.35rem!important;margin:0 0 8px!important;padding:0!important;color:#214b56}.ctd-brief p{color:#526d76;line-height:1.75;margin:5px 0 14px}.ctd-brief-table{border-collapse:collapse;width:100%;font-size:.87rem}.ctd-brief-table th{width:20%;min-width:110px;text-align:left;vertical-align:top;color:#245d61;padding:14px 12px 14px 0;border-bottom:1px solid #dbe6e8}.ctd-brief-table td{padding:14px 0;border-bottom:1px solid #dbe6e8;line-height:1.8;color:#34545f}.ctd-brief-table small{display:block;font-size:.72rem;font-weight:400;color:#526d76;margin-top:4px}.ctd-brief-table tr.unidentified td{color:#64767d}
-@media(max-width:650px){.ctd-brief-table th{width:28%;min-width:85px}.ctd-brief-table{font-size:.82rem}}
-</style>'''+ '<section class="ctd-brief"><h3>'+escape(overview["title"])+ '</h3><p>'+escape(overview["intro"])+ '</p><table class="ctd-brief-table" aria-label="'+bi("문서 핵심 요약 7개 항목","Seven-category document overview")+'"><tbody>'+ ''.join(
-        '<tr class="'+('unidentified' if item['status']=='not_identified' else '')+'"><th scope="row">'+escape(item['title'])+'<small>'+escape(' · '.join(item['subgroups']))+'</small></th><td>'+escape(item['summary'])+'</td></tr>' for item in overview['categories'])+'</tbody></table></section>')
+    st.html(category_cards(overview,lang))
+    factors = next((item['records'] for item in overview['categories'] if item['key']=='equivalence'), [])
+    factor_chart = similarity_factor_overview(factors,lang)
+    if factor_chart:
+        st.html(factor_chart)
     with st.expander(bi("항목별 세부 요약·근거 위치", "Category details and source locations"), expanded=False):
         choices={item['key']:item for item in overview['categories']}
         key=st.selectbox(bi("자세히 볼 항목", "Category to inspect"),list(choices),format_func=lambda value:choices[value]['title'],key="ctd_overview_category")
@@ -387,28 +405,65 @@ def _overview(report, metrics, lang, overview):
 
 def render(lang: str = "ko") -> None:
     bi = lambda ko, en: ko if lang == "ko" else en
-    st.html(STYLE + '<header class="ctd-hero"><div class="ctd-eyebrow">VCC / CTD READING DESK</div>'
-            f'<h2>{bi("제품·품질·독성을, 한눈에.", "Product, quality and toxicology at a glance.")}</h2>'
-            f'<p>{bi("문서를 불러오면 주요 내용을 7개 항목으로 간단히 요약하고 근거 위치를 연결합니다.", "Import documents for a concise seven-category overview linked to source locations.")}</p>'
-            '<div class="ctd-flow">'+''.join(f'<span>{i:02d} · {escape(ko if lang=="ko" else en)}</span>' for i,(ko,en) in enumerate((("제품정보","Product"),("품질관리","Quality"),("의약품동등성","Equivalence"),("안정성","Stability"),("전임상","Nonclinical"),("부작용 및 주의사항","Adverse effects / precautions"),("기타","Other")),1))+'</div></header>')
-    _import_panel(lang, expanded=not st.session_state.get(STATE_KEY))
+    loaded = bool(st.session_state.get(STATE_KEY))
+    if loaded:
+        st.html(STYLE)
+    else:
+        st.html(STYLE + empty_review_header(lang,animate=st.session_state.get('vcc_motion_preference',True)))
+    if not loaded:
+        _import_panel(lang, expanded=True)
     records = st.session_state.get(STATE_KEY, [])
     if not records:
         st.info(bi("문서를 가져오면 제품·성분, 원료·완제품 관리항목, 독성시험과 보완 전략을 정리합니다. 명시되지 않은 값은 미식별로 표시합니다.",
                    "Import documents to organise product/ingredient information, controls, toxicology studies and resolution strategies. Unstated values remain unidentified."))
         return
-    scope = st.selectbox(bi("누락을 확인할 범위", "Scope for evidence-gap review"), list(SCOPES),
-                         format_func=lambda value: SCOPES[value][lang != "ko"], key="ctd_scope")
+    if any(pdf_needs_refresh(record) for record in records):
+        from nora_character import nora_status_html
+        reader = st.empty()
+        reader.html(nora_status_html(lang,state='reading',animate=st.session_state.get('vcc_motion_preference',True)))
+        try:
+            with st.spinner(bi("PDF 본문·표와 스캔된 쪽을 다시 읽고 있습니다…", "Reading PDF text, tables and scanned pages…")):
+                records = [refresh_pdf_record(record) for record in records]
+                st.session_state[STATE_KEY] = records
+                st.session_state.pop("_ctd_analysis_cache", None)
+        finally:
+            reader.empty()
+    with st.sidebar.expander(bi("문서 검토 범위", "Document review scope"), expanded=False):
+        scope = st.selectbox(bi("누락을 확인할 범위", "Scope for evidence-gap review"), list(SCOPES),
+                             format_func=lambda value: SCOPES[value][lang != "ko"], key="ctd_scope")
     analysis = _analysis(records, scope)
     report, metrics, intelligence = analysis["report"], analysis["metrics"], analysis["intelligence"]
     if lang not in analysis["digests"]:
         analysis["digests"][lang] = {section["id"]:build_section_digest(section, metrics, lang) for section in report.get("sections", [])}
     if lang not in analysis["overviews"]:
-        analysis["overviews"][lang] = build_document_overview(report, metrics, intelligence, lang)
+        analysis["overviews"][lang] = build_document_overview(report, metrics, intelligence, lang, document_data=analysis["document_data"])
     overview = analysis["overviews"][lang]
-    _overview(report, metrics, lang, overview)
+    st.html(review_passport(overview,report,intelligence['quality'],lang,animate=st.session_state.get('vcc_motion_preference',True)))
     display_report = {**report, "conflicts": intelligence["profile_conflicts"],
                       "risks": [risk for risk in report.get("risks", []) if risk.get("id") not in intelligence["excluded_identity_conflict_ids"]]}
+    tabs = st.tabs([bi("시험항목·기준", "Tests and criteria"), bi("문서 요약", "Document summary"), bi("전체 문서 데이터", "All document data"), bi("문서 비교", "Document comparison"), bi("문서 순서 · 섹션 요약", "Document order · summaries"), bi("누락 · 검토 신호", "Gaps · review signals")])
+    with tabs[0]:
+        render_test_catalog(intelligence['quality'],lang)
+        with st.expander(bi('추출한 수치 전체','All extracted numeric records'),expanded=False):
+            _data(metrics,lang)
+    with tabs[1]:
+        _overview(report, metrics, lang, overview)
+    with tabs[2]:
+        render_document_data(analysis["document_data"], lang, records=records)
+        with st.expander(bi("제품·품질·독성·보완 전략 세부 검토", "Detailed product, quality, toxicology and follow-up review"), expanded=False):
+            render_document_intelligence(report, metrics, lang, prefix="ctd_intelligence", intelligence=intelligence)
+    with tabs[3]:
+        render_document_comparison(report, metrics, intelligence, lang)
+    with tabs[4]:
+        _outline(report, records, metrics, lang, digests=analysis["digests"][lang])
+    with tabs[5]:
+        _gaps(display_report, metrics, lang)
+    _import_panel(lang, expanded=False)
+    pdf_records = [record for record in records if record["result"].get("pdf_pages")]
+    for record in pdf_records:
+        if len(pdf_records) > 1:
+            st.caption(record["name"])
+        render_pdf_reading_status(record["result"], lang)
     stats = ((len(records), bi("가져온 문서", "Imported documents")),
              (sum(section.get("kind") == "content" for section in report.get("sections", [])), bi("식별한 본문 구간", "Located body sections")),
              (len(metrics), bi("표에서 읽은 결과", "Results read from tables")))
@@ -433,14 +488,6 @@ def render(lang: str = "ko") -> None:
             st.text(f"{conflict.get('field', '')} · " + " / ".join(map(str, conflict.get("values", []))))
         for record in records:
             st.text(f"{record['name']} · {record['result'].get('status', 'error')} · SHA-256 {record['file_id'][:16]}…")
-            result = record["result"]
-            if result.get("pdf_pages"):
-                pages_read = {unit.get("source_ref", {}).get("page") for unit in result.get("units", [])} - {None}
-                st.text(bi(f"전체 {result['pdf_pages']}쪽 중 텍스트가 있는 {len(pages_read)}쪽을 읽었습니다.",
-                           f"Read {len(pages_read)} pages with text out of {result['pdf_pages']} pages."))
-            if result.get("textless_pages"):
-                st.text(bi("추출 텍스트가 없는 페이지 · 빈 쪽 또는 OCR 여부 확인: ",
-                           "Pages with no extracted text · check blanks or OCR: ") + ", ".join(map(str, result["textless_pages"])))
     if report.get("composition"):
         with st.expander(bi("제품 조성 · 원문 표", "Product composition · source table")):
             st.dataframe(pd.DataFrame([{bi("성분", "Component"): row.get("component", ""),
@@ -450,21 +497,10 @@ def render(lang: str = "ko") -> None:
                                        for row in report["composition"]]), hide_index=True, width="stretch")
             st.caption(bi("원문에 명시된 역할만 사용합니다. 첨가제를 유효성분으로 추정하지 않습니다.",
                           "Only explicitly stated functions are used to identify active ingredients."))
-    tabs = st.tabs([bi("제품·핵심 정보", "Product and key information"), bi("문서 비교", "Document comparison"), bi("문서 순서 · 섹션 요약", "Document order · summaries"), bi("기준 · 결과", "Criteria · results"), bi("누락 · 검토 신호", "Gaps · review signals")])
-    with tabs[0]:
-        render_document_intelligence(report, metrics, lang, prefix="ctd_intelligence", intelligence=intelligence)
-    with tabs[1]:
-        render_document_comparison(report, metrics, intelligence, lang)
-    with tabs[2]:
-        _outline(report, records, metrics, lang, digests=analysis["digests"][lang])
-    with tabs[3]:
-        _data(metrics, lang)
-    with tabs[4]:
-        _gaps(display_report, metrics, lang)
     st.divider()
     download, clear = st.columns([3, 1])
     if lang not in analysis["exports"]:
-        snapshot = {**report, "metrics": metrics, "document_intelligence": intelligence, "section_digests": list(analysis["digests"][lang].values()),
+        snapshot = {**report, "metrics": metrics, "document_intelligence": intelligence, "document_data": analysis["document_data"], "section_digests": list(analysis["digests"][lang].values()),
                     "document_overview": overview, "summary_method": "source_linked_category_summary", "review_status": "unconfirmed"}
         analysis["exports"][lang] = {"memo":overview_memo(overview)+"\n\n"+summary_memo(display_report, metrics, lang, intelligence=intelligence),
                                      "json":json.dumps(snapshot, ensure_ascii=False, indent=2)}

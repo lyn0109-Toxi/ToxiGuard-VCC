@@ -39,7 +39,7 @@ def visible(page: AppTest) -> str:
         for element in getattr(page, collection, []):
             parts.extend([str(getattr(element, "label", "")), str(getattr(element, "value", ""))])
     for element in page.get("html"):
-        parts.append(unescape(re.sub(r"<[^>]*>", " ", element.value)))
+        parts.append(unescape(re.sub(r"<[^>]*>", " ", element.proto.body)))
     for frame in page.dataframe:
         parts.append(frame.value.to_string(index=False))
     return "\n".join(parts)
@@ -219,7 +219,7 @@ class CompactAnalyticalUIChecks(unittest.TestCase):
 
     def test_json_export_retains_sources_nominal_inputs_and_unreviewed_status(self):
         page = quick_start(start())
-        export = page.download_button(key="am_simple_json")
+        export = next(item for item in page.get("download_button") if item.proto.id.endswith("-am_simple_json"))
         self.assertTrue(export.proto.url, "The compact UI must register its JSON download")
         restored = json.loads(json.dumps(current(page), ensure_ascii=False, allow_nan=False))
         self.assertEqual(restored, current(page))

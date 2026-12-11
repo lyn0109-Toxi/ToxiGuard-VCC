@@ -5,12 +5,12 @@ from typing import Any
 
 from analytical_workspace import label
 
-UI_BUILD = "analytical-design-2026-12-09-v4"
+UI_BUILD = "analytical-design-2026-12-11-v5"
 
 STYLE = """
 <style>
 .am-heading, .am-status-grid, .am-flow, .am-section, .am-facts, .am-missing {
- --am-ink:#233b4b; --am-muted:#637984; --am-line:#dce6e8; --am-teal:#19796f;
+ --am-ink:#173d46; --am-muted:#5b747c; --am-line:#dce8e3; --am-teal:#168a7b;
 }
 .am-heading {display:flex; align-items:center; gap:16px; padding:20px 22px; border:1px solid #d9e8e4;
              border-radius:16px; background:linear-gradient(110deg,#f0f8f5,#fff 80%); box-shadow:0 4px 18px #183d3a04;}
@@ -27,8 +27,15 @@ STYLE = """
 .am-status.am-pending {border-top-color:#c39754;}
 .am-status.am-pending .am-icon {background:#fbf4e8; border-color:#f0e3cc;}
 .am-status h4 {display:flex; align-items:center; gap:9px; color:#4b6471; font-size:.8rem; margin:0 0 11px; padding:0; font-weight:600;}
-.am-status strong {display:block; color:var(--am-ink); font-size:1rem; line-height:1.45; font-variant-numeric:tabular-nums; letter-spacing:-.015em;}
+.am-status strong {display:block; color:var(--am-ink); font-size:1.12rem; line-height:1.45; font-variant-numeric:tabular-nums; letter-spacing:-.015em;}
 .am-status small {display:block; color:var(--am-muted); font-size:.76rem; margin-top:5px; line-height:1.5;}
+.am-status-content {display:grid;grid-template-columns:62px minmax(0,1fr);align-items:center;gap:13px;}
+.am-state-orbit {position:relative;width:62px;height:62px;display:grid;place-items:center;border:1px dashed #d3b17c;border-radius:50%;background:#fcf7ee;color:#986a29;flex:none;}
+.am-state-orbit.am-recorded {border-style:solid;border-color:#9dcabe;background:#e7f4ef;color:#168a7b;}
+.am-state-orbit .am-icon {border:0;background:transparent!important;}
+.am-input-orbit {border:0!important;background:conic-gradient(#168a7b var(--am-count-angle),#e5eeea 0)!important;}
+.am-input-orbit::before {content:"";position:absolute;inset:6px;border-radius:50%;background:#fff;}
+.am-input-orbit b {position:relative;color:#173d46;font-size:1.5rem;line-height:1;font-variant-numeric:tabular-nums;}
 .am-status progress {appearance:none; display:block; width:100%; height:5px; margin:12px 0 5px;
                       border:0; border-radius:20px; overflow:hidden; background:#edf3f1; color:#28877c;}
 .am-status progress::-webkit-progress-bar {background:#edf3f1;}
@@ -46,7 +53,14 @@ STYLE = """
 .am-node.final {border-color:#bcdacf; background:linear-gradient(110deg,#edf7f1,#f7fbf9); box-shadow:0 3px 10px #1c6b5f06;}
 .am-node.final .am-icon {background:#dfefe7; border-color:#cde3d8;}
 .am-node small {font-size:.75rem; color:#607984; display:block; line-height:1.4;}
-.am-node strong {display:block; font-size:.96rem; color:#233b4b; margin:3px 0; line-height:1.4; overflow-wrap:anywhere; font-variant-numeric:tabular-nums;}
+.am-node strong {display:block; font-size:1.3rem; color:#173d46; margin:4px 0; line-height:1.35; overflow-wrap:anywhere; font-variant-numeric:tabular-nums;letter-spacing:-.035em;}
+.am-node.final strong {font-size:1.55rem;color:#146b5d;}
+.am-node-index {display:inline-flex;align-items:center;justify-content:center;min-width:22px;height:22px;margin-right:7px;border-radius:6px;background:#e7f4ef;color:#168a7b;font-size:.64rem;font-weight:750;letter-spacing:.02em;}
+.am-node.final .am-node-index {background:#168a7b;color:#fff;}
+.am-flow-context {margin-top:7px;border-top:1px solid #e3ece8;padding-top:6px;}
+.am-flow-context summary {font-size:.7rem;color:#5b747c;cursor:pointer;}
+.am-flow-context summary:focus-visible {outline:2px solid #168a7b;outline-offset:3px;}
+.am-flow-context .am-node-detail {margin-top:7px;}
 .am-node .am-node-detail {font-size:.76rem; line-height:1.5; color:#607984; display:block; overflow-wrap:anywhere;}
 .st-key-am_preparation_sample [data-testid="stMetric"], .st-key-am_preparation_reference [data-testid="stMetric"] {
  padding:14px 16px; border:1px solid #cde3d8; border-radius:13px; background:#eff8f3;
@@ -92,7 +106,7 @@ STYLE = """
  @keyframes am-enter {from {opacity:0; transform:translateY(7px);} to {opacity:1; transform:translateY(0);}}
  @keyframes am-path {from {transform:scaleY(0);} to {transform:scaleY(1);}}
  @keyframes am-signal {0% {opacity:0; transform:translateY(-4px);} 25% {opacity:.85;} 100% {opacity:0; transform:translateY(8px);}}
- .am-heading, .am-status, .am-node {animation:am-enter 380ms cubic-bezier(.22,.7,.25,1) both;}
+ .am-heading, .am-status, .am-node, .am-state-orbit {animation:am-enter 380ms cubic-bezier(.22,.7,.25,1) both;}
  .am-status:nth-child(2) {animation-delay:65ms;}
  .am-status:nth-child(3) {animation-delay:130ms;}
  .am-node {animation-delay:calc(var(--am-step,0) * 75ms);}
@@ -102,7 +116,7 @@ STYLE = """
  .am-section summary::after {transition:transform 180ms ease;}
 }
 @media (prefers-reduced-motion:reduce) {
- .am-heading, .am-status, .am-node, .am-node::before, .am-node::after, .am-section summary, .am-section summary::after, .st-key-am_test_catalog .stButton button {animation:none!important; transition:none!important; transform:none!important;}
+ .am-heading, .am-status, .am-node, .am-state-orbit, .am-node::before, .am-node::after, .am-section summary, .am-section summary::after, .st-key-am_test_catalog .stButton button {animation:none!important; transition:none!important; transform:none!important;}
  .am-node:not(:last-child)::before {display:none;}
 }
 </style>
@@ -137,17 +151,20 @@ def status_html(recorded: int, total: int, evidence_reviewed: bool, experiment_r
     ko = lang == "ko"
     input_title = "입력 항목" if ko else "Input fields"
     count = f"{total}개 중 {recorded}개 기록" if ko else f"{recorded} of {total} recorded"
-    cards = [f'<article class="am-status"><h4>{icon_html("selection")}{input_title}</h4><strong>{count}</strong>'
-             f'<progress value="{recorded}" max="{total}" aria-hidden="true"></progress></article>']
+    angle = 360 * max(0, min(recorded / total, 1)) if total > 0 else 0
+    cards = [f'<article class="am-status"><h4>{input_title}</h4><div class="am-status-content">'
+             f'<span class="am-state-orbit am-input-orbit" style="--am-count-angle:{angle:.6g}deg" aria-hidden="true"><b>{recorded}</b></span>'
+             f'<div><strong>{count}</strong><small>{"입력 기록 수 · 검토 상태와 별도" if ko else "Recorded fields · review tracked separately"}</small></div></div></article>']
     for title, icon, reviewed, detail in (
         (("근거 확인" if ko else "Source verification"), "method", evidence_reviewed, label(applicability, lang)),
         (("실험적 뒷받침" if ko else "Experimental support"), "workspace", experiment_reviewed,
          "QC 사용 승인 아님" if ko else "Not QC use approval"),
     ):
         state = "" if reviewed else " am-pending"
-        cards.append(f'<article class="am-status{state}"><h4>{icon_html(icon)}{title}</h4>'
-                     f'<strong>{escape(label("reviewed" if reviewed else "pending", lang))}</strong>'
-                     f'<small>{escape(detail)}</small></article>')
+        cards.append(f'<article class="am-status{state}"><h4>{title}</h4><div class="am-status-content">'
+                     f'<span class="am-state-orbit{" am-recorded" if reviewed else ""}" aria-hidden="true">{icon_html(icon)}</span>'
+                     f'<div><strong>{escape(label("reviewed" if reviewed else "pending", lang))}</strong>'
+                     f'<small>{escape(detail)}</small></div></div></article>')
     return '<div class="am-status-grid">' + ''.join(cards) + '</div>'
 
 def missing_preparation(prep: dict[str, Any], product: dict[str, Any], reference: bool) -> list[str]:
@@ -195,6 +212,9 @@ def flow_html(prep: dict[str, Any], calc: dict[str, Any] | None, lang: str, *, i
     items = []
     for index, (icon, title, value, detail, final) in enumerate(nodes):
         note = f'<span class="am-node-detail">{escape(detail)}</span>' if detail else ""
+        if index == 0 and detail:
+            note = (f'<details class="am-flow-context"><summary>{word("Calculation basis", "계산 기준")}</summary>'
+                    + note + '</details>')
         items.append(f'<li class="am-node{" final" if final else ""}" style="--am-step:{index}">{icon_html(icon)}'
-                     f'<div><small>{escape(title)}</small><strong>{escape(value)}</strong>{note}</div></li>')
+                     f'<div><small><span class="am-node-index">{index + 1:02}</span>{escape(title)}</small><strong>{escape(value)}</strong>{note}</div></li>')
     return '<ol class="am-flow" role="list">' + ''.join(items) + '</ol>'

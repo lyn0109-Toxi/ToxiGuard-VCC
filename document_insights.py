@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+from copy import deepcopy
 import io
 import json
 from pathlib import Path
@@ -25,6 +26,9 @@ MAX_SHARED_STRINGS = 30_000
 WORKER_MEMORY_BYTES = 1024 * 1024 * 1024
 WORKER_CPU_SECONDS = 12
 WORKER_TIMEOUT_SECONDS = 18
+PDF_WORKER_TIMEOUT_SECONDS = 460
+PDF_WORKER_CPU_SECONDS = 360
+EXTRACTION_BUILD = "pdf-2026-12-11.5"
 
 
 class _ExtractionLimit(Exception):
@@ -66,6 +70,11 @@ def analyse_units(units: list[dict], truncated: bool = False) -> dict:
                      "source_ref": dict(unit.get("source_ref", {})),
                      "review_status": "unconfirmed",
                      "_source_spans": unit.get("_source_spans", [])})
+        if unit.get("source_cells"):
+            kept[-1]["source_cells"] = deepcopy(unit["source_cells"])
+        if len(text) < len(unit["text"]) or unit.get("truncated") or unit.get("complete") is False:
+            kept[-1].update(truncated=True, complete=False)
+            kept[-1].pop('source_cells', None)
         if chars >= MAX_CHARS:
             truncated = True
             break
@@ -347,27 +356,12 @@ def _extract(name: str, content: bytes, *, pdf_layout: bool = False) -> dict:
                 truncated = True
                 break
     elif extension == ".pdf":
-        from pypdf import PdfReader
-        reader = PdfReader(io.BytesIO(content))
-        if reader.is_encrypted:
-            return {"status": "encrypted"}
-        truncated = len(reader.pages) > MAX_PAGES
-        metadata = {"pdf_pages": len(reader.pages), "textless_pages": []}
-        chars = 0
-        for number, page in enumerate(reader.pages[:MAX_PAGES], 1):
-            text = (page.extract_text(extraction_mode="layout", layout_mode_space_vertically=False)
-                    if pdf_layout else page.extract_text()) or ""
-            if not text.strip():
-                metadata["textless_pages"].append(number)
-            reference = {"format": "pdf", "page": number}
-            if pdf_layout:
-                reference["text_mode"] = "layout"
-            units.append({"location": f"Page {number}", "text": text,
-                          "source_ref": reference})
-            chars += len(text)
-            if chars >= MAX_CHARS:
-                truncated = True
-                break
+        from pdf_extraction import extract_pdf
+        units, metadata, truncated = extract_pdf(content, max_pages=MAX_PAGES,
+                                                max_chars=MAX_CHARS, max_units=MAX_UNITS,
+                                                row_unit=_row_unit, pdf_layout=pdf_layout)
+        if metadata.get("status") == "encrypted":
+            return metadata
     elif extension == ".xlsx":
         units, truncated = _xlsx_units(content)
     else:
@@ -382,8 +376,9 @@ def _cap_resource(resource, kind: int, ceiling: int) -> None:
     resource.setrlimit(kind, limits)
 
 
-def _configure_worker_limits(resource, platform: str, *, rss_guarded: bool = False) -> None:
-    _cap_resource(resource, resource.RLIMIT_CPU, WORKER_CPU_SECONDS)
+def _configure_worker_limits(resource, platform: str, *, rss_guarded: bool = False,
+                             cpu_seconds: int = WORKER_CPU_SECONDS) -> None:
+    _cap_resource(resource, resource.RLIMIT_CPU, cpu_seconds)
     if platform == "darwin":
         # Darwin exposes RLIMIT_AS as RLIMIT_RSS and may reject both it and
         # RLIMIT_DATA. The parent enforces resident memory in that case.
@@ -407,12 +402,12 @@ def _worker_rss_bytes(pid: int, timeout: float) -> int:
     return int(value) * 1024
 
 
-def _run_rss_guarded_worker(command: list[str], payload: str):
+def _run_rss_guarded_worker(command: list[str], payload: str, *, timeout: int = WORKER_TIMEOUT_SECONDS):
     """Darwin fallback: stop excessive resident memory, retaining wall timeout."""
     import resource
     inherited = resource.getrlimit(resource.RLIMIT_DATA)
     memory_ceiling = min([WORKER_MEMORY_BYTES, *(value for value in inherited if value != resource.RLIM_INFINITY)])
-    deadline = time.monotonic() + WORKER_TIMEOUT_SECONDS
+    deadline = time.monotonic() + timeout
     with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE, text=True) as worker:
         first = True
@@ -420,7 +415,7 @@ def _run_rss_guarded_worker(command: list[str], payload: str):
             while True:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
-                    raise subprocess.TimeoutExpired(command, WORKER_TIMEOUT_SECONDS)
+                    raise subprocess.TimeoutExpired(command, timeout)
                 try:
                     output, error = worker.communicate(payload if first else None, timeout=min(.1, remaining))
                     return subprocess.CompletedProcess(command, worker.returncode, output, error)
@@ -428,7 +423,7 @@ def _run_rss_guarded_worker(command: list[str], payload: str):
                     first = False
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
-                    raise subprocess.TimeoutExpired(command, WORKER_TIMEOUT_SECONDS)
+                    raise subprocess.TimeoutExpired(command, timeout)
                 try:
                     resident = _worker_rss_bytes(worker.pid, min(1, remaining))
                 except ProcessLookupError:
@@ -451,12 +446,13 @@ def extract_document(name: str, content: bytes, *, pdf_layout: bool = False) -> 
         return {"status": "limit"}
     payload = json.dumps({"name": name, "content": base64.b64encode(content).decode("ascii"), "pdf_layout": pdf_layout is True})
     command = [sys.executable, str(Path(__file__).resolve()), "--worker"]
+    timeout = PDF_WORKER_TIMEOUT_SECONDS if Path(name).suffix.lower() == ".pdf" else WORKER_TIMEOUT_SECONDS
     try:
         if sys.platform == "darwin":
-            result = _run_rss_guarded_worker(command + ["--rss-guarded"], payload)
+            result = _run_rss_guarded_worker(command + ["--rss-guarded"], payload, timeout=timeout)
         else:
             result = subprocess.run(command, input=payload, capture_output=True, text=True,
-                                    timeout=WORKER_TIMEOUT_SECONDS)
+                                    timeout=timeout)
         if result.returncode != 0:
             return {"status": "error"}
         return json.loads(result.stdout)
@@ -471,8 +467,9 @@ def extract_document(name: str, content: bytes, *, pdf_layout: bool = False) -> 
 if __name__ == "__main__":
     import resource
     try:
-        _configure_worker_limits(resource, sys.platform, rss_guarded="--rss-guarded" in sys.argv)
         request = json.load(sys.stdin)
+        _configure_worker_limits(resource, sys.platform, rss_guarded="--rss-guarded" in sys.argv,
+                                 cpu_seconds=PDF_WORKER_CPU_SECONDS if Path(request["name"]).suffix.lower() == ".pdf" else WORKER_CPU_SECONDS)
         output = _extract(request["name"], base64.b64decode(request["content"]), pdf_layout=request.get("pdf_layout") is True)
     except _ExtractionLimit:
         output = {"status": "limit"}
