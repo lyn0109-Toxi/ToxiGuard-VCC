@@ -11,5 +11,7 @@ apply_validation_extension(app)
 apply_analytical_workspace(app)
 apply_evidence_workbench(app)
 CLOUD_ENTRYPOINT_BUILD = BUILD
+# Keep CTD releases visible to the Cloud entrypoint file watcher.
+CLOUD_CTD_OUTCOMES_BUILD = "ctd-outcomes-2026-12-11.1"
 
 app.main()
