@@ -7,6 +7,7 @@ none is promoted to an approval, expiry date or in-vivo equivalence decision.
 from __future__ import annotations
 
 from copy import deepcopy
+from datetime import date
 from hashlib import sha256
 import json
 import math
@@ -16,7 +17,7 @@ from ctd_dissolution_evidence import reported_similarity_factors
 from ctd_metrics import extract_ctd_metrics
 from ctd_quality_insights import extract_quality_insights
 
-SCHEMA_VERSION = "ctd-outcomes-2026-12-11.1"
+SCHEMA_VERSION = "ctd-outcomes-2026-12-12.1"
 MAX_SECTIONS = 500
 MAX_ROWS = 2000
 MAX_RECORDS = 4000
@@ -37,10 +38,40 @@ _QUALITATIVE_MISSING = re.compile(r"^(?:[-–—]+|n\s*/?\s*a|n\s*/?\s*t|not\s+(
 _NEGATIVE = re.compile(r"not\s+(?:bioequivalent|equivalent|similar|stable)|(?:bioequivalen\w*|equivalence)\s+(?:was\s+|is\s+)?(?:not\s+(?:demonstrated|established|confirmed)|inconclusive)|(?:failed|fails|did\s+not\s+meet|does\s+not\s+meet)|non[ -]equivalent|부적합|동등하지|비동등|안정하지|기준\s*(?:미충족|일탈)", re.I)
 _POSITIVE = re.compile(r"bioequivalent|bioequivalen\w*\s+(?:was|is|has\s+been)\s+(?:demonstrated|established|confirmed)|(?:profiles?|results?)\s+(?:were|are|was|is)\s+similar|(?:was|were|is|are|remained)\s+stable|\bstable\s+(?:for|after|up\s+to)\s*\d|(?:all\s+)?(?:results|tests)\s+(?:comply|complied|conform|conformed)\b|no\s+significant\s+change|met\s+(?:the\s+)?(?:acceptance\s+)?criteria|모두\s*적합|동등(?:함|하였다|하다|성이\s*입증)|안정(?:함|하였다|하다)|유의(?:한|적인)\s*변화(?:가)?\s*없", re.I)
 _FUTURE = re.compile(r"\b(?:will|shall|planned|proposed|expected|should|target|goal)\b|계획|예정|목표|예상|제안", re.I)
+_CONTRACTED_NEGATION = re.compile(r"\b(?:isn|aren|wasn|weren|didn|doesn|hasn|haven|hadn|couldn|shouldn|wouldn|won|can)['’]t\b", re.I)
+_UNRESOLVED_LANGUAGE = re.compile(
+    r"\b(?:cannot|can\s+not|could\s+not|unable\s+to|insufficient|inconclusive|uncertain)\b"
+    r"|no\s+(?:evidence|proof|conclusion)|not\s+(?:yet\s+)?(?:been\s+)?(?:supported|shown|observed)"
+    r"|\bnot\s+not\b|결론.{0,20}(?:없|못)|(?:확립|입증|확인|판정).{0,12}(?:않|못|없)|근거.{0,12}(?:없|부족)", re.I)
+_SHELF_DENIED = re.compile(
+    r"\bnot\s+(?:yet\s+)?(?:been\s+|be\s+)?(?:established|determined|approved|supported|validated|confirmed|proposed|valid)\b"
+    r"|\b(?:cannot|can\s+not|could\s+not|unable\s+to)\b.{0,35}\b(?:establish|determine|approve|support|validate)"
+    r"|\b(?:unsupported|rejected|withdrawn|revoked|invalid|incorrect|erroneous|superseded)\b|\blacks?\s+(?:support|evidence)\b"
+    r"|미확정|미설정|미승인|(?:확정|설정|승인|입증|확립|뒷받침|지지).{0,16}(?:않|못|없|불가)|철회|취소|거절|잘못된|오류", re.I)
+_STABILITY_CONCLUSION = re.compile(
+    r"\b(?:stable|unstable)\b|\bstability\b.{0,40}(?:demonstrated|established|confirmed|failed|inconclusive)"
+    r"|no\s+significant\s+change|(?:all\s+)?(?:results|tests)\s+(?:comply|complied|conform|conformed)\b"
+    r"|met\s+(?:the\s+)?(?:acceptance\s+)?criteria|모두\s*적합|모든\s*결과.{0,15}적합"
+    r"|불안정|안정(?:함|하였|하다|하지|성이.{0,15}(?:입증|확립))|유의(?:한|적인)\s*변화(?:가)?\s*없", re.I)
+_BE_CONCLUSION = re.compile(r"\bbioequivalent\b|bioequivalen\w*\s+(?:was|is|has\s+been|has\s+not\s+been)?\s*(?:not\s+)?(?:demonstrated|established|confirmed|inconclusive)|bioequivalen\w*\s+(?:cannot|can\s+not|could\s+not)\s+be\s+(?:concluded|demonstrated|established|confirmed)|생물학적\s*동등|생동.{0,12}(?:입증|확인|판정)|동등성이.{0,15}(?:입증|확인)", re.I)
+_DISS_CONCLUSION = re.compile(r"(?:dissolution\s+)?profiles?\s+(?:were|are|was|is)\s+(?:not\s+)?similar|(?:비교\s*용출|용출\s*양상).{0,25}(?:유사|동등|적합|부적합)", re.I)
+_CI_NORMATIVE = re.compile(r"acceptance\s+(?:criteri\w*|range|interval|limits?)|acceptable\s+(?:range|interval|limits?)|reference\s+(?:range|interval)|\b(?:must|criterion|criteria|guidance|guideline|protocol|requires?|required)\b|(?:일반|허용|판정)\s*(?:기준|범위)|계획서|허용\s*구간", re.I)
+_CI_CORRECTED = re.compile(r"\b(?:not|cannot|can\s+not|correction|corrected|erroneous|incorrect|wrong|superseded|revised)\b|\bdo\s+not\b|정정|오류|잘못|아니|않|미확인", re.I)
+_CI_EXAMPLE = re.compile(r"\b(?:example|illustrative|hypothetical|simulation|simulated)\b|예시|가정|모의", re.I)
+_RESIDUAL_NEGATION = re.compile(r"\b(?:not|no|neither|nor|without|lack|lacks|lacking)\b", re.I)
 
 
 def _text(value):
     return "" if value is None else str(value).strip()
+
+
+def _interpretation(text):
+    """Normalize only the reading used by guards; preserve literal evidence."""
+    contractions = {"isn't": "is not", "aren't": "are not", "wasn't": "was not", "weren't": "were not",
+                    "didn't": "did not", "doesn't": "does not", "hasn't": "has not", "haven't": "have not",
+                    "hadn't": "had not", "couldn't": "could not", "shouldn't": "should not", "wouldn't": "would not",
+                    "won't": "will not", "can't": "cannot"}
+    return _CONTRACTED_NEGATION.sub(lambda m: contractions.get(m.group(0).lower().replace("’", "'"), m.group(0)), text)
 
 
 def _finite(value):
@@ -53,6 +84,8 @@ def _id(*parts):
 
 def _entity(section, record=None):
     value = (record or {}).get("entity")
+    if value == "unassigned" and (record or {}).get("entity_role") in {"reference_standard", "reagent", "excipient", "packaging"}:
+        return "unassigned"
     if value in {"product", "drug_product"}:
         return "product"
     if value in {"substance", "drug_substance"}:
@@ -70,11 +103,21 @@ def _entity(section, record=None):
 
 
 def _ocr(record):
-    for value in (record, record.get("source_ref", {}), record.get("header_source_ref", {}), record.get("criterion_source_ref", {})):
-        if not isinstance(value, dict):
+    # A value also depends on batch, result-cell, timepoint, caption and
+    # condition refs. Inspect the whole bounded provenance object, including
+    # lists of refs, rather than just its primary row/header.
+    pending, seen = [(record, 0)], set()
+    while pending:
+        value, depth = pending.pop()
+        if id(value) in seen or depth > 20:
             continue
-        if value.get("ocr") is True or value.get("verification") == "ocr_unverified" or value.get("source_verification") == "ocr_unverified" or _text(value.get("text_mode")).startswith("ocr"):
-            return True
+        seen.add(id(value))
+        if isinstance(value, dict):
+            if value.get("ocr") is True or value.get("verification") == "ocr_unverified" or value.get("source_verification") == "ocr_unverified" or _text(value.get("text_mode")).startswith("ocr"):
+                return True
+            pending.extend((child, depth + 1) for child in value.values() if isinstance(child, (dict, list, tuple)))
+        elif isinstance(value, (list, tuple)):
+            pending.extend((child, depth + 1) for child in value if isinstance(child, (dict, list, tuple)))
     return False
 
 
@@ -88,6 +131,8 @@ def _source(section, record):
     row["entity"] = _entity(section, row)
     row["verification_required"] = bool(row.get("verification_required") or _ocr(row))
     row["verification_status"] = "ocr_unverified" if _ocr(row) else "source_extracted"
+    if row["verification_status"] == "ocr_unverified" and row.get("comparison") in {"within", "outside"}:
+        row.update(comparison="unassessed", reason="ocr_source_unverified")
     row.setdefault("id", _id(row.get("document_id"), row.get("source_ref"), row.get("statement"), row.get("result"), row.get("test")))
     return row
 
@@ -281,19 +326,33 @@ def _shelf_claims(section, row):
             endings = [pos for pos in (text.find(";", match.end()), text.find(". ", match.end())) if pos >= 0]
             right = min(endings) if endings else len(text)
             clause = text[left:right].strip()
-            status = "proposed" if _FUTURE.search(clause) else "approved_as_stated" if re.search(r"\bapproved\b|허가(?:된|받은)|승인(?:된|받은)", clause, re.I) else "document_stated"
-            negated = bool(re.search(r"not\s+(?:yet\s+)?(?:established|determined|approved)|미확정|미설정|확정되지|설정되지", clause, re.I))
+            reading = _interpretation(clause)
+            status = "proposed" if _FUTURE.search(reading) else "approved_as_stated" if re.search(r"\bapproved\b|허가(?:된|받은)|승인(?:된|받은)", reading, re.I) else "document_stated"
+            negated = bool(_SHELF_DENIED.search(reading))
             explicit_substance = bool(re.search(r"\bAPI\b|drug\s+substance|원료의약품", clause, re.I))
             explicit_product = bool(re.search(r"drug\s+product|finished\s+product|완제의약품|완제품", clause, re.I))
             explicit_entity = "substance" if explicit_substance and not explicit_product else "product" if explicit_product and not explicit_substance else _entity(section)
+            role = ""
+            for candidate, pattern in (("reference_standard", r"reference\s+standard|working\s+standard|표준품"),
+                                       ("reagent", r"\breagent\b|시약"), ("excipient", r"\bexcipient\b|부형제|첨가제"),
+                                       ("packaging", r"(?:packaging|container)\s+(?:material\s+)?(?:shelf|expiry)|포장재")):
+                if re.search(pattern, clause, re.I) and not (explicit_product or explicit_substance):
+                    role, explicit_entity = candidate, "unassigned"
+                    break
             output.append(_source(section, {**row, "id": _id(section.get("document_id"), row.get("source_ref"), match.span(), kind),
-                                           "entity": explicit_entity,
+                                           "entity": explicit_entity, "entity_role": role,
                                            "claim_kind": kind, "claim_status": "not_established_as_stated" if negated else status,
                                            "value_raw": match.group(0), "months": months, "duration_value": number,
                                            "duration_unit": unit, "statement": clause[:2000], "regulatory_verification": "not_performed"}))
     expiry = re.search(r"(?:expiry\s+date|expiration\s+date|사용\s*기한|유효\s*기한)\s*[:=]?\s*(\d{4}[-./]\d{1,2}[-./]\d{1,2})", text, re.I)
     if expiry and not re.search(r"reference\s+standard|working\s+standard|reagent|표준품|시약|인쇄|print(?:ing|ed)?|example|예시", text, re.I):
-        output.append(_source(section, {**row, "claim_kind": "expiry_date", "claim_status": "document_stated",
+        try:
+            date(*map(int, re.split(r"[-./]", expiry[1])))
+            valid_date = True
+        except ValueError:
+            valid_date = False
+        denied = _SHELF_DENIED.search(_interpretation(text)) or re.search(r"do\s+not\s+use|사용하지|사용\s*금지", _interpretation(text), re.I) or not valid_date
+        output.append(_source(section, {**row, "claim_kind": "expiry_date", "claim_status": "not_established_as_stated" if denied else "proposed" if _FUTURE.search(text) else "document_stated",
                                        "value_raw": expiry.group(1), "months": None, "statement": text[:2000],
                                        "regulatory_verification": "not_performed"}))
     return output
@@ -301,12 +360,27 @@ def _shelf_claims(section, row):
 
 def _conclusion(section, row, category):
     text = row["text"]
-    negative, positive = bool(_NEGATIVE.search(text)), bool(_POSITIVE.search(text))
-    if not (negative or positive):
+    reading = _interpretation(text)
+    pattern = {"stability": _STABILITY_CONCLUSION, "bioequivalence": _BE_CONCLUSION, "dissolution": _DISS_CONCLUSION}.get(category)
+    if pattern is None or not pattern.search(reading):
         return None
-    future = bool(_FUTURE.search(text))
+    # Quality compliance in a BE/dissolution statement is not evidence of
+    # storage stability, even when it occurs inside a broad P.8 section.
+    if category == "stability" and (_BE.search(text) or _DISS.search(text)) and not re.search(r"\bstable\b|\bstability\b|안정", text, re.I):
+        return None
+    negative = bool(_NEGATIVE.search(reading) or re.search(r"\bunstable\b|불안정|not\s+all\b|(?:모든|모두).{0,25}(?:않|아니)|적합하지|일부.{0,12}부적합", reading, re.I))
+    # Unknown negation syntax is a held document conclusion. Only the explicit
+    # positive expression below is exempted; any additional negation remains.
+    guard_reading = re.sub(r"\bno\s+significant\s+changes?\b", "", reading, flags=re.I)
+    residual_negation = bool(_RESIDUAL_NEGATION.search(guard_reading))
+    affirmative = bool(_POSITIVE.search(reading))
+    uncertain = bool(_UNRESOLVED_LANGUAGE.search(reading) or _FUTURE.search(reading) or "?" in reading
+                     or (not negative and not affirmative)
+                     or re.search(r"\b(?:must|requires?|required|definitions?|defined|means)\b|정의|요구사항|필수\s*조건", reading, re.I)
+                     or residual_negation and not negative
+                     or re.search(r"\b(?:if|whether|assuming|hypothetically)\b|가정|여부|수\s*없|(?:안정|동등|적합).{0,25}(?:못|않|미입증|부족|불가|아니)", reading, re.I))
     return _source(section, {**row, "category": category, "statement": text[:2000],
-                             "reported_conclusion": "unclear" if future else "negative" if negative else "positive",
+                             "reported_conclusion": "unclear" if uncertain else "negative" if negative else "positive",
                              "conclusion_scope": "document_statement_only", "regulatory_verification": "not_performed"})
 
 
@@ -318,18 +392,29 @@ def _split(text):
     return re.split(r"\s{2,}", text.strip())
 
 
-def _be_records(section, rows):
+def _be_records(section, rows, unresolved=None):
+    unresolved = unresolved if unresolved is not None else []
     output, header = [], None
     for row in rows:
         if len(output) >= MAX_RECORDS:
             break
         text = row["text"]
+        reading = _interpretation(text)
         cells = _split(text)
+        blocker = ("criterion_or_protocol_only" if _CI_NORMATIVE.search(reading) else
+                   "prospective_statement" if _FUTURE.search(reading) or re.search(r"\b(?:if|assuming)\b|가정", reading, re.I) else
+                   "negated_or_corrected_candidate" if _CI_CORRECTED.search(reading) else
+                   "illustrative_or_hypothetical_candidate" if _CI_EXAMPLE.search(reading) else "")
         if _CI_LABEL.search(text) and not _ENDPOINT.search(text):
             positions = [i for i, c in enumerate(cells) if _CI_LABEL.search(c)]
             if len(positions) == 1 and len(cells) > 1:
-                header = {"row": row, "cells": cells, "column": positions[0]}
+                header = {"row": row, "cells": cells, "column": positions[0], "blocked_reason": blocker}
         endpoints = list(_ENDPOINT.finditer(text))
+        if endpoints and (blocker or header and header.get("blocked_reason")):
+            reason = blocker or header["blocked_reason"]
+            unresolved.append(_source(section, {**row, "category": "bioequivalence", "record_kind": "unresolved_confidence_interval",
+                                               "statement": text[:3000], "reason": reason, "assessment": "unassessed"}))
+            continue
         if len(endpoints) > 1 and not (header and len(cells) == len(header["cells"])):
             sentences = re.split(r"(?<=[.!?])\s+(?=[A-Z가-힣])", text)
             if len(sentences) > 1:
@@ -340,11 +425,9 @@ def _be_records(section, rows):
                     cursor = start + len(sentence)
                     ref = {**deepcopy(row.get("source_ref", {})), "text_start_in_line": start, "text_end_in_line": cursor}
                     child_rows.append({**row, "text": sentence, "source_ref": ref})
-                output.extend(_be_records(section, child_rows))
+                output.extend(_be_records(section, child_rows, unresolved))
             continue
         if len(endpoints) != 1:
-            continue
-        if _FUTURE.search(text) or re.search(r"acceptance\s+(?:criteri|range)|(?:일반|허용|판정)\s*(?:기준|범위)|\b(?:must|criterion|criteria|guidance|guideline)\b", text, re.I):
             continue
         ci_match, header_ref = None, None
         if _CI_LABEL.search(text):
@@ -371,6 +454,9 @@ def _be_records(section, rows):
                                    "regulatory_verification": "not_performed"})
         if header_ref:
             record["header_source_ref"] = header_ref
+            # The header supplies the CI level/unit. Its provenance is a
+            # dependency even if the actual numeric row used native text.
+            record = _source(section, record)
         output.append(record)
     return output[:MAX_RECORDS]
 
@@ -410,7 +496,7 @@ def build_ctd_outcomes(report, metrics=None, intelligence=None, document_data=No
     stability = _stability(metrics, sections)
     stability_sections = {r.get("section_id") for r in stability["observations"]}
     stability_documents = {r.get("document_id") for r in stability["observations"]}
-    equivalence = {"bioequivalence": [], "similarity_factors": [], "dissolution_points": [], "statements": [], "summary": {}}
+    equivalence = {"bioequivalence": [], "similarity_factors": [], "dissolution_points": [], "statements": [], "unresolved": [], "summary": {}}
     shelf = {"claims": [], "storage_conditions": [], "observed_months": stability["observed_months"], "conflicts": []}
     for section in sections:
         rows = list(_rows(section))
@@ -419,7 +505,7 @@ def build_ctd_outcomes(report, metrics=None, intelligence=None, document_data=No
         stability_scope = bool(document_conclusion or section.get("id") in stability_sections or re.match(r"^3\.2\.(?:S\.7|P\.8)(?:\.|$)", _text(section.get("code"))) or _STABILITY.search(section.get("title", "")))
         be_scope = bool(_BE.search(section_text))
         if be_scope:
-            equivalence["bioequivalence"].extend(_be_records(section, rows))
+            equivalence["bioequivalence"].extend(_be_records(section, rows, equivalence["unresolved"]))
         for row in rows:
             text = row["text"]
             shelf["claims"].extend(_shelf_claims(section, row))
@@ -460,13 +546,15 @@ def build_ctd_outcomes(report, metrics=None, intelligence=None, document_data=No
         row["comparison"] = "unassessed"
         equivalence["dissolution_points"].append(row)
     projection_limited = any(len(rows) > MAX_RECORDS for rows in (
-        equivalence["bioequivalence"], equivalence["statements"], stability["conditions"], stability["statements"],
+        equivalence["bioequivalence"], equivalence["statements"], equivalence["unresolved"], stability["conditions"], stability["statements"],
         shelf["claims"], shelf["storage_conditions"], factors, semantic.get("dissolution_points", []),
         [*quality.get("controls", []), *semantic.get("quality_controls", [])]))
     equivalence["bioequivalence"] = _dedupe(equivalence["bioequivalence"])
     equivalence["statements"] = _dedupe(equivalence["statements"])
+    equivalence["unresolved"] = _dedupe(equivalence["unresolved"])
     equivalence["summary"] = {"bioequivalence_records": len(equivalence["bioequivalence"]), "reported_f2": len(equivalence["similarity_factors"]),
                               "dissolution_points": len(equivalence["dissolution_points"]),
+                              "unresolved_confidence_intervals": len(equivalence["unresolved"]),
                               "blank_dissolution_slots": sum(not _text(p.get("raw")) for p in equivalence["dissolution_points"])}
     stability["conditions"] = _dedupe(stability["conditions"])
     stability["statements"] = _dedupe(stability["statements"])

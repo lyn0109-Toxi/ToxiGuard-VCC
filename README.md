@@ -126,6 +126,13 @@ evidence and OCR values awaiting source verification remain visible. Source
 locators are available in closed details, and the structured review export includes
 the dashboard data.
 
+Negated, corrected, planned or criterion-only confidence-interval wording is
+retained as an unresolved candidate instead of a measured interval. Unestablished
+or unsupported periods remain in the evidence table and are excluded from the
+shelf-life timeline. Reference-standard, reagent, excipient and packaging periods
+are separate from medicinal-product periods. OCR in a linked table header or
+context keeps the combined record unverified.
+
 Interpretation references: [FDA Q1E](https://www.fda.gov/regulatory-information/search-fda-guidance-documents/q1e-evaluation-stability-data),
 [FDA M13A](https://www.fda.gov/media/165049/download), and
 [FDA dissolution testing](https://www.fda.gov/regulatory-information/search-fda-guidance-documents/dissolution-testing-immediate-release-solid-oral-dosage-forms).

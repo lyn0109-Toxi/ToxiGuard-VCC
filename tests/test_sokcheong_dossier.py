@@ -221,7 +221,7 @@ class DossierUI(unittest.TestCase):
             with patch.dict(os.environ, {"VCC_METHOD_REVIEW_PATH": str(path), "VCC_NORA_REVIEW_URL": ""}):
                 for language in ["ko", "en"]:
                     with self.subTest(language=language):
-                        app = AppTest.from_string(f"from sokcheong_review_ui import render\nrender('{language}')")
+                        app = AppTest.from_string(f"from sokcheong_review_ui import render\nrender('{language}')\nimport streamlit as st\nst.json(sorted(st.session_state.keys()))")
                         app.run(timeout=20)
                         self.assertEqual(len(app.exception), 0, [exception.message for exception in app.exception])
                         text = "\n".join(str(item.value) for group in [app.markdown, app.caption, app.warning, app.info] for item in group)
@@ -235,7 +235,9 @@ class DossierUI(unittest.TestCase):
                         self.assertIn("검토자의 해석" if language == "ko" else "Reviewer interpretation", text)
                         self.assertIn("제품 허용기준" if language == "ko" else "Product acceptance criterion", text)
                         self.assertIn("이 행의 MV 기준" if language == "ko" else "MV criterion for this row", text)
-                        self.assertTrue(all(key.startswith("sokcheong_method_review_") for key in app.session_state.filtered_state))
+                        state_keys = json.loads(app.json[-1].value)
+                        self.assertTrue(state_keys)
+                        self.assertTrue(all(key.startswith("sokcheong_method_review_") for key in state_keys))
 
     def test_real_entrypoint_routes_to_the_isolated_dossier(self):
         from streamlit.testing.v1 import AppTest

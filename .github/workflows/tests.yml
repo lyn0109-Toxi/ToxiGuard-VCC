@@ -34,6 +34,7 @@ jobs:
       - run: python scripts/validate_pdf_ui.py
       - run: python scripts/validate_pdf_section_structure.py
       - run: python scripts/validate_pdf_stability_passport.py
+      - run: python -m unittest test_stability_trend.py
       - run: python scripts/validate_pdf_passport_identity.py
       - run: python scripts/validate_pdf_development_batches.py
       - run: python scripts/validate_ctd_header_identity.py
@@ -52,6 +53,9 @@ jobs:
       - run: python scripts/validate_calculation_basis.py
       - run: python scripts/validate_dosage_checklist.py
       - run: python scripts/validate_analytical_workspace.py
+      - run: python scripts/validate_analytical_intake.py
+      - run: python scripts/validate_dissolution_graphs.py
+      - run: python scripts/validate_dissolution_planning.py
       - run: python scripts/validate_evidence_workbench.py
       - run: python scripts/validate_evidence_workbench_ui.py
       - run: python scripts/validate_review_case_data.py
@@ -80,3 +84,4 @@ jobs:
       - run: python scripts/validate_document_intelligence.py
       - run: python scripts/validate_document_comparison_ui.py
       - run: python scripts/validate_sokcheong_review_ui.py
+      - run: python -m unittest discover -s tests -p test_sokcheong_dossier.py
