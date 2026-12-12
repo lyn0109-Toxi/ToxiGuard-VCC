@@ -245,6 +245,136 @@ class CTDOutcomeChecks(unittest.TestCase):
         self.assertIn("proposed", memo)
         self.assertIn("최종 판정은 포함하지", memo)
 
+    def test_definition_and_required_stability_are_not_observed_conclusions(self):
+        for text in ("The product must be stable for 24 months.",
+                     "Stable means that the product has adequate quality."):
+            with self.subTest(text=text):
+                found = build_ctd_outcomes(report(section(text)))["stability"]["statements"]
+                self.assertTrue(found)
+                self.assertTrue(all(row["reported_conclusion"] == "unclear" for row in found))
+        positive = build_ctd_outcomes(report(section("The product remained stable with no significant change.")))["stability"]["statements"]
+        self.assertEqual(positive[0]["reported_conclusion"], "positive")
+
+    def test_negation_uncertainty_questions_and_contractions_never_become_positive(self):
+        stability = ("Not all results comply with specifications.", "The product wasn’t stable for 12 months.",
+                     "There is no evidence that the product is stable for 24 months.", "제품은 장기 조건에서 불안정하였다.")
+        bioequivalence = ("It cannot be concluded that the products are bioequivalent.", "The products weren't bioequivalent.",
+                          "There is no evidence that the products are bioequivalent.", "Were the products bioequivalent?",
+                          "If the products are bioequivalent, the application may be submitted.")
+        for text in stability:
+            with self.subTest(text=text):
+                found = build_ctd_outcomes(report(section(text)))["stability"]["statements"]
+                self.assertTrue(all(r["reported_conclusion"] != "positive" for r in found))
+        for text in bioequivalence:
+            with self.subTest(text=text):
+                found = build_ctd_outcomes(report(section(text, code="5.3.1.2", title="Bioequivalence")))["equivalence"]["statements"]
+                self.assertTrue(all(r["reported_conclusion"] != "positive" for r in found))
+
+    def test_bioequivalence_and_dissolution_conclusions_are_not_stability_results(self):
+        for text in ("Bioequivalence was demonstrated.", "The dissolution profiles were similar."):
+            with self.subTest(text=text):
+                found = build_ctd_outcomes(report(section(text)))
+                self.assertFalse(found["stability"]["statements"])
+                self.assertTrue(found["equivalence"]["statements"])
+
+    def test_unsupported_rejected_withdrawn_and_unestablished_periods_are_held(self):
+        texts = ("A 24-month shelf life has not been established.", "Shelf life:24 months is not supported by the data.",
+                 "The previously approved shelf life:24 months was withdrawn.", "A 24-month shelf life was rejected.",
+                 "A 24-month shelf life cannot be established.", "사용기간 24개월은 설정할 수 없다.",
+                 "사용기간 24개월은 승인되지 않았다.", "A 24-month shelf life isn't established.")
+        for text in texts:
+            with self.subTest(text=text):
+                claims = build_ctd_outcomes(report(section(text)))["shelf_life"]["claims"]
+                self.assertEqual(len(claims), 1)
+                self.assertEqual(claims[0]["claim_status"], "not_established_as_stated")
+                self.assertEqual(claims[0]["months"], 24)
+                self.assertTrue(claims[0]["value_raw"])
+
+    def test_ancillary_material_periods_are_not_relabelled_by_product_ctd_code(self):
+        for name, role in (("Reference standard", "reference_standard"), ("Reagent", "reagent"), ("Excipient", "excipient"), ("Packaging material", "packaging")):
+            with self.subTest(role=role):
+                claim = build_ctd_outcomes(report(section(name + " shelf life:24 months.")))["shelf_life"]["claims"][0]
+                self.assertEqual(claim["entity"], "unassigned")
+                self.assertEqual(claim["entity_role"], role)
+
+    def test_incorrect_or_invalid_expiry_date_does_not_become_an_active_claim(self):
+        for text in ("Expiry date:2027-01-01 is incorrect; do not use this date.", "Expiry date:2027-99-01."):
+            with self.subTest(text=text):
+                claim = build_ctd_outcomes(report(section(text)))["shelf_life"]["claims"][0]
+                self.assertEqual(claim["claim_status"], "not_established_as_stated")
+                self.assertEqual(claim["claim_kind"], "expiry_date")
+
+    def test_ci_criteria_corrections_examples_and_contractions_are_source_bound_unresolved(self):
+        texts = ("Acceptance interval: Cmax 90% CI 80-125%.", "Protocol requires Cmax 90% CI 80-125%.",
+                 "The actual Cmax 90% CI was not 90-110%; the correct result was 70-140%.",
+                 "Correction: Cmax 90% CI 90-110% is an erroneous value.", "Illustrative example: Cmax 90% CI 90-110%.",
+                 "Cmax 90% CI wasn't 90-110%.")
+        for text in texts:
+            with self.subTest(text=text):
+                source = section(text, code="5.3.1.2", title="Bioequivalence")
+                equiv = build_ctd_outcomes(report(source))["equivalence"]
+                self.assertEqual(equiv["bioequivalence"], [])
+                self.assertEqual(len(equiv["unresolved"]), 1)
+                self.assertEqual(equiv["unresolved"][0]["statement"], text)
+                self.assertEqual(equiv["unresolved"][0]["source_ref"]["page"], 3)
+
+    def test_prospective_paragraph_context_survives_endpoint_sentence_split(self):
+        source = section("A bioequivalence study is planned. The 90% CI for Cmax is 92-108%. The 90% CI for AUC is 94-106%.", code="5.3.1.2", title="Bioequivalence")
+        equiv = build_ctd_outcomes(report(source))["equivalence"]
+        self.assertFalse(equiv["bioequivalence"])
+        self.assertEqual(equiv["unresolved"][0]["reason"], "prospective_statement")
+
+    def test_unclear_bioequivalence_document_conclusion_remains_visible(self):
+        for text in ("Bioequivalence cannot be concluded: Cmax 90% CI 95-105%.", "Bioequivalence can’t be concluded."):
+            with self.subTest(text=text):
+                equiv = build_ctd_outcomes(report(section(text, code="5.3.1.2", title="Bioequivalence")))["equivalence"]
+                self.assertTrue(equiv["statements"])
+                self.assertEqual(equiv["statements"][0]["reported_conclusion"], "unclear")
+                self.assertFalse(equiv["bioequivalence"])
+
+    def test_ci_ocr_header_propagates_after_it_is_added_to_the_record(self):
+        source = section("Parameter\t90% CI (%)\nCmax\t92-108", code="5.3.1.2", title="Bioequivalence", source_units=[
+            {"text": "Parameter\t90% CI (%)", "source_ref": {"format": "pdf", "page": 3, "table": 1, "row": 1, "ocr": True}},
+            {"text": "Cmax\t92-108", "source_ref": {"format": "pdf", "page": 3, "table": 1, "row": 2}}])
+        row = build_ctd_outcomes(report(source))["equivalence"]["bioequivalence"][0]
+        self.assertTrue(row["verification_required"])
+        self.assertEqual(row["verification_status"], "ocr_unverified")
+
+    def test_composite_ocr_result_and_batch_references_hold_quality_comparison(self):
+        for field in ("result_source_ref", "batch_source_ref", "criterion_source_ref"):
+            with self.subTest(field=field):
+                row = {"id": "generated", "test": "Assay", "criterion": "95-105%", "result": "99%", "value": 99,
+                       "comparison": "within", "source_ref": {"format": "pdf", "page": 3},
+                       field: {"format": "pdf", "page": 3, "ocr": True, "verification": "ocr_unverified"}}
+                found = build_ctd_outcomes(report(), intelligence={"quality": {"controls": [row]}})["quality"]["records"][0]
+                self.assertEqual(found["comparison"], "unassessed")
+                self.assertTrue(found["verification_required"])
+
+    def test_composite_ocr_timepoint_batch_and_condition_references_hold_series_scope(self):
+        extras = ({"timepoint_source_ref": {"format": "pdf", "page": 3, "ocr": True}},
+                  {"batch_source_ref": {"format": "pdf", "page": 3, "ocr": True}},
+                  {"context_evidence": {"text": "Long-term stability at 25°C / 60% RH", "source_ref": {"format": "pdf", "page": 3, "ocr": True}}})
+        for extra in extras:
+            with self.subTest(extra=extra):
+                found = build_ctd_outcomes(report(section("Data")), metrics=[metric("98", "12M", **extra)])["stability"]
+                self.assertTrue(found["observations"][0]["verification_required"])
+                self.assertEqual(found["observations"][0]["verification_status"], "ocr_unverified")
+                self.assertTrue(found["series"][0]["verification_required"])
+
+    def test_explicit_no_significant_change_statement_remains_a_positive_source_conclusion(self):
+        found = build_ctd_outcomes(report(section("No significant change was observed during the stability study.")))["stability"]["statements"]
+        self.assertEqual(found[0]["reported_conclusion"], "positive")
+
+    def test_unrecognized_negation_syntax_is_held_without_losing_explicit_positive_exception(self):
+        for text in ("The product was not found to be stable.", "Neither product was stable for 12 months.",
+                     "The product was stable without evidence supporting the statement."):
+            with self.subTest(text=text):
+                row = build_ctd_outcomes(report(section(text)))["stability"]["statements"][0]
+                self.assertEqual(row["reported_conclusion"], "unclear")
+        text = "The product remained stable with no significant change."
+        row = build_ctd_outcomes(report(section(text)))["stability"]["statements"][0]
+        self.assertEqual(row["reported_conclusion"], "positive")
+
 
 if __name__ == "__main__":
     unittest.main()

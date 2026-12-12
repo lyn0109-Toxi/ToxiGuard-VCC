@@ -41,6 +41,12 @@ for lang in ['en', 'ko']:
     app=AppTest.from_file(str(ROOT/'streamlit_app.py'))
     app.query_params.update(enter='1',page='method',lang=lang)
     app.run(timeout=25)
+    assert not app.exception, [e.message for e in app.exception]
+    # The product now opens in compact setup. Follow the user's actual route
+    # to the detailed workspace before looking for its dissolution controls.
+    app.toggle(key='am_advanced_mode').set_value(True)
+    app.run(timeout=25)
+    assert not app.exception, [e.message for e in app.exception]
     key=next(w.key for w in app.radio if w.key and w.key.endswith('_mode') and w.key.startswith('dgraph_'))
     app.radio(key=key).set_value("demo")
     app.run(timeout=25)

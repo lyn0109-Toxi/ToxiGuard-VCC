@@ -40,6 +40,8 @@ def says(word):
     return any(word in w.value for kind in ('markdown', 'caption', 'warning', 'info') for w in getattr(app, kind))
 
 run()
+app.toggle(key='am_advanced_mode').set_value(True)
+run()
 assert says('Obtain the original Japanese method')
 method_label = 'Japanese method source'
 widget('selectbox', method_label).set_value('verified')

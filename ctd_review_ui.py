@@ -22,14 +22,14 @@ from ctd_test_catalog_ui import render as render_test_catalog
 from document_data_inventory import build_document_inventory
 from document_data_inventory_ui import render as render_document_data
 from ctd_visual_dashboard import category_cards, review_passport, empty_review_header
-from ctd_outcomes import build_ctd_outcomes, outcomes_memo
+from ctd_outcomes import SCHEMA_VERSION as OUTCOMES_BUILD, build_ctd_outcomes, outcomes_memo
 from ctd_outcomes_ui import render as render_outcomes
 
 
 STATE_KEY = "ctd_reading_documents"
 MAX_DOCUMENTS = 10
 MAX_TOTAL_BYTES = 100 * 1024 * 1024
-ANALYSIS_BUILD = "2026-12-11.11-source-linked-outcomes"
+ANALYSIS_BUILD = "2026-12-12.1-validation-evidence-holds"
 SCOPES = {
     "quality": ("품질 전체 · 원료 + 완제", "Quality · substance + product"),
     "substance": ("원료의약품 · 3.2.S", "Drug substance · 3.2.S"),
@@ -88,7 +88,7 @@ def _clear() -> None:
 def _analysis(records, scope):
     """Reuse source analysis within this session, never in a shared cache."""
     from pdf_semantic_data import SEMANTIC_BUILD
-    signature = sha256(json.dumps([ANALYSIS_BUILD, SEMANTIC_BUILD, scope, [(record["file_id"],record["name"],record["result"]) for record in records]],
+    signature = sha256(json.dumps([ANALYSIS_BUILD, SEMANTIC_BUILD, OUTCOMES_BUILD, scope, [(record["file_id"],record["name"],record["result"]) for record in records]],
                                   ensure_ascii=False, sort_keys=True).encode()).hexdigest()
     cached = st.session_state.get("_ctd_analysis_cache", {})
     if cached.get("signature") != signature:

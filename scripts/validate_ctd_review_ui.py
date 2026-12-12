@@ -7,6 +7,7 @@ import io
 import json
 import sys
 import unittest
+from unittest.mock import patch
 import zipfile
 
 from streamlit.testing.v1 import AppTest
@@ -99,6 +100,22 @@ def assert_sources_closed(test, page):
 
 
 class CTDReadingUI(unittest.TestCase):
+    def test_outcome_version_change_rebuilds_cached_values_and_exports(self):
+        records = import_documents([{"name": "versioned.txt", "content": FIRST}])
+        page = start(); page.session_state[STATE_KEY] = deepcopy(records); clean(page)
+        stale = deepcopy(page.session_state["_ctd_analysis_cache"])
+        old_signature = stale["signature"]
+        stale["outcomes"]["shelf_life"]["claims"] = [{"months": 99, "value_raw": "99 months", "claim_status": "document_stated"}]
+        page.session_state["_ctd_analysis_cache"] = stale
+        with patch("ctd_review_ui.OUTCOMES_BUILD", "synthetic-new-outcome-version"):
+            clean(page)
+            refreshed = page.session_state["_ctd_analysis_cache"]
+            self.assertNotEqual(refreshed["signature"], old_signature)
+            self.assertEqual(refreshed["outcomes"]["shelf_life"]["claims"], [])
+            self.assertEqual(json.loads(refreshed["exports"]["ko"]["json"])["outcomes"], refreshed["outcomes"])
+            self.assertNotIn("99 months", refreshed["exports"]["ko"]["memo"])
+            self.assertEqual(page.session_state[STATE_KEY], records)
+
     def test_outcome_summary_export_navigation_and_clear_use_the_imported_session(self):
         content = FIRST + b"\n3.2.P.8.1 Stability summary\nProposed shelf life: 24 months.\n5.3.1.2 Bioequivalence study\nThe 90% confidence interval for Cmax was 92.0-108.0%.\n"
         records = import_documents([{"name": "synthetic-outcomes.txt", "content": content}])

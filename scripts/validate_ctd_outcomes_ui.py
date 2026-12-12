@@ -68,6 +68,62 @@ class Tags(HTMLParser):
 
 
 class OutcomeUIChecks(unittest.TestCase):
+    def test_unestablished_period_is_retained_but_never_a_duration_lane(self):
+        data = fixture()
+        data['shelf_life']['claims'][0].update(claim_status='not_established_as_stated')
+        data['stability'] = {'series': [], 'observations': [], 'statements': []}
+        before = deepcopy(data)
+        html = outcomes_summary_html(data)
+        self.assertIn('기간 설정 보류', html)
+        self.assertNotIn('문서 기재 24 개월', html)
+        self.assertEqual(outcomes_timeline_html(data['shelf_life'], []), '')
+        app = page(data)
+        app.radio(key='qa_outcomes_domain').set_value('shelf_life'); run(app)
+        self.assertTrue(any('미확립·근거 부족으로 기재' in frame.value.to_string() for frame in app.dataframe))
+        self.assertTrue(any('타임라인에 채택하지 않았습니다' in info.value for info in app.info))
+        self.assertEqual(data, before)
+
+    def test_drug_period_does_not_absorb_negated_or_standard_periods(self):
+        data = fixture()
+        data['shelf_life']['claims'] = [
+            source('dp', claim_kind='shelf_life', claim_status='proposed', months=30, value_raw='30 months'),
+            source('unsupported', claim_kind='shelf_life', claim_status='not_established_as_stated', months=24, value_raw='24 months'),
+            source('standard', entity='unassigned', entity_role='reference_standard', claim_kind='shelf_life', claim_status='document_stated', months=36, value_raw='36 months')]
+        html = outcomes_summary_html(data)
+        self.assertIn('제안 30 개월', html)
+        timeline = outcomes_timeline_html(data['shelf_life'], [])
+        self.assertIn('30 개월', timeline)
+        self.assertNotIn('24 개월', timeline)
+        self.assertNotIn('36 개월', timeline)
+        data['shelf_life']['claims'] = [data['shelf_life']['claims'][-1]]
+        self.assertIn('기간 미식별', outcomes_summary_html(data))
+        self.assertEqual(outcomes_timeline_html(data['shelf_life'], []), '')
+
+    def test_unclear_conclusion_and_held_ci_are_not_positive_findings(self):
+        data = fixture()
+        data['equivalence'] = {'bioequivalence': [], 'similarity_factors': [], 'dissolution_points': [],
+                               'statements': [source('unclear', reported_conclusion='unclear', statement='It cannot be concluded that the products are bioequivalent.')],
+                               'unresolved': [source('held-ci', statement='The reported interval was corrected in the source.') ]}
+        html = outcomes_summary_html(data)
+        self.assertIn('문서 결론 보류', html)
+        self.assertNotIn('문서상 동등·유사', html)
+        app = page(data); app.radio(key='qa_outcomes_domain').set_value('equivalence'); run(app)
+        self.assertFalse(app.get('vega_lite_chart'))
+        self.assertTrue(any('실측 신뢰구간으로 채택하지 않았습니다' in item.value for item in app.caption))
+        data['equivalence']['statements'].append(source('positive', reported_conclusion='positive'))
+        self.assertIn('문서 결론 혼재', outcomes_summary_html(data))
+        data['equivalence']['statements'] = []
+        self.assertIn('수치 채택 보류', outcomes_summary_html(data))
+        self.assertNotIn('판정 근거 미식별', outcomes_summary_html(data))
+
+    def test_ocr_only_in_a_header_still_holds_the_visual_comparison(self):
+        data = fixture(); data['quality']['records'] = [data['quality']['records'][0]]
+        data['quality']['records'][0]['header_source_ref'] = {'format': 'pdf', 'page': 1, 'table': 1, 'row': 1, 'ocr': True}
+        self.assertIn('OCR 원문 대조 필요', outcomes_summary_html(data))
+        app = page(data)
+        self.assertFalse(any('ctd-range-track' in item.proto.body for item in app.get('html')))
+        self.assertIn('검토 필요', app.dataframe[0].value['수치 대조'].tolist())
+
     def test_summary_keeps_source_conclusions_and_proposed_period_visible(self):
         data = fixture(); before = deepcopy(data)
         html = outcomes_summary_html(data)

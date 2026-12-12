@@ -63,9 +63,16 @@ def _icon(index):
 
 
 def _ocr(record):
-    return (record.get('source_ref', {}).get('ocr') is True
-            or record.get('source_verification') == 'ocr_unverified'
-            or record.get('verification_status') == 'ocr_unverified')
+    if isinstance(record, dict):
+        if (record.get('ocr') is True
+                or any(record.get(key) == 'ocr_unverified' for key in
+                       ('verification', 'source_verification', 'verification_status'))
+                or _text(record.get('text_mode')).startswith('ocr')):
+            return True
+        return any(_ocr(value) for value in record.values() if isinstance(value, (dict, list, tuple)))
+    if isinstance(record, (list, tuple)):
+        return any(_ocr(value) for value in record)
+    return False
 
 
 def _verify(record, lang):
@@ -81,6 +88,10 @@ def _source_label(record):
 
 
 def _entity(record, lang):
+    role = record.get('entity_role')
+    if role in {'reference_standard', 'reagent', 'excipient', 'packaging'}:
+        return {'reference_standard': ('표준품', 'Reference standard'), 'reagent': ('시약', 'Reagent'),
+                'excipient': ('첨가제', 'Excipient'), 'packaging': ('포장', 'Packaging')}[role][lang != 'ko']
     entity = record.get('entity', '')
     return {'substance': _t(lang, '원료', 'Substance'), 'product': _t(lang, '완제', 'Product'),
             'drug_substance': _t(lang, '원료', 'Substance'), 'drug_product': _t(lang, '완제', 'Product'),
@@ -99,6 +110,22 @@ def _raw_factor(record):
     return _text(record.get('raw_value', record.get('raw', record.get('value_raw', record.get('value', record.get('numeric_value', ''))))))
 
 
+_PERIOD_STATUSES = frozenset({'proposed', 'document_stated', 'approved_as_stated'})
+_NON_DRUG_PERIOD_ROLES = frozenset({'reference_standard', 'reagent', 'excipient', 'packaging'})
+_PERIOD_LABELS = {
+    'proposed': ('제안', 'Proposed'),
+    'document_stated': ('문서 기재', 'Source stated'),
+    'approved_as_stated': ('승인으로 기재 · 확인 전', 'Stated as approved · unverified'),
+    'not_established_as_stated': ('미확립·근거 부족으로 기재', 'Stated as unestablished or unsupported'),
+}
+
+
+def _period_claims(claims):
+    """Only affirmative source periods belong on the duration lanes."""
+    return [claim for claim in claims if claim.get('claim_status') in _PERIOD_STATUSES
+            and claim.get('entity_role') not in _NON_DRUG_PERIOD_ROLES]
+
+
 def outcomes_summary_html(outcomes, lang='ko', *, animate=True):
     """Four literal result summaries; no inferred completeness or approval score."""
     quality = outcomes.get('quality', {})
@@ -109,32 +136,41 @@ def outcomes_summary_html(outcomes, lang='ko', *, animate=True):
     equivalence = outcomes.get('equivalence', {})
     factors, be = equivalence.get('similarity_factors', []), equivalence.get('bioequivalence', [])
     statements = equivalence.get('statements', [])
+    unresolved = equivalence.get('unresolved', [])
     conclusions = {r.get('reported_conclusion') for r in statements}
-    if 'positive' in conclusions and 'negative' in conclusions:
+    if len(conclusions & {'positive', 'negative', 'unclear'}) > 1:
         equivalence_value = _t(lang, '문서 결론 혼재', 'Mixed source conclusions')
     elif 'negative' in conclusions:
         equivalence_value = _t(lang, '문서상 비동등·비유사', 'Source states non-equivalence')
     elif 'positive' in conclusions:
         equivalence_value = _t(lang, '문서상 동등·유사', 'Source states equivalence/similarity')
     elif statements:
-        equivalence_value = str(len(statements)) + _t(lang, '개 문서 결론', ' source conclusions')
+        equivalence_value = _t(lang, '문서 결론 보류', 'Source conclusion unresolved')
     elif len(factors) == 1 and not be:
         equivalence_value = 'f₂ ' + _short(_raw_factor(factors[0]), 24)
     elif be or factors:
         equivalence_value = str(len(be) + len(factors)) + _t(lang, '개 지표 · 검토', ' indicators · review')
+    elif unresolved:
+        equivalence_value = _t(lang, '수치 채택 보류', 'Numeric candidates held')
     else:
         equivalence_value = _t(lang, '판정 근거 미식별', 'Evidence not identified')
     stability = outcomes.get('stability', {})
     claims = outcomes.get('shelf_life', {}).get('claims', [])
-    durations = list(dict.fromkeys(c.get('months') for c in claims if _number(c.get('months'))))
-    if len(claims) == 1 and len(durations) == 1:
-        claim = claims[0]
+    drug_claims = [claim for claim in claims if claim.get('entity_role') not in _NON_DRUG_PERIOD_ROLES]
+    usable_claims = _period_claims(claims)
+    held_claims = len(drug_claims) - len(usable_claims)
+    other_periods = len(claims) - len(drug_claims)
+    durations = list(dict.fromkeys(c.get('months') for c in usable_claims if _number(c.get('months'))))
+    if len(usable_claims) == 1 and len(durations) == 1:
+        claim = usable_claims[0]
         claim_prefix = {'proposed': _t(lang, '제안 ', 'Proposed '),
                         'approved_as_stated': _t(lang, '승인 표기 ', 'Stated approved ')}.get(claim.get('claim_status'), _t(lang, '문서 기재 ', 'Stated '))
         period_prefix = _t(lang, '재시험 ', 'Retest ') if claim.get('claim_kind') == 'retest_period' else ''
         shelf_value = claim_prefix + period_prefix + _months(durations[0], lang)
-    elif claims:
-        shelf_value = str(len(claims)) + _t(lang, '개 기간 표기', ' period claims')
+    elif usable_claims:
+        shelf_value = str(len(usable_claims)) + _t(lang, '개 기간 표기', ' period claims')
+    elif drug_claims:
+        shelf_value = _t(lang, '기간 설정 보류', 'Period not established')
     else:
         shelf_value = _t(lang, '기간 미식별', 'Period not identified')
     cards = [
@@ -146,8 +182,9 @@ def outcomes_summary_html(outcomes, lang='ko', *, animate=True):
          bool(total)),
         (_t(lang, '의약품동등성', 'Equivalence'),
          equivalence_value,
-         _t(lang, f'생동 CI {len(be)} · 비교용출 f₂ {len(factors)}', f'BE intervals {len(be)} · dissolution f₂ {len(factors)}'),
-         bool(be or factors or statements or equivalence.get('dissolution_points'))),
+         (_t(lang, f'생동 CI {len(be)} · 비교용출 f₂ {len(factors)}', f'BE intervals {len(be)} · dissolution f₂ {len(factors)}')
+          + (_t(lang, f' · 채택 보류 {len(unresolved)}', f' · held {len(unresolved)}') if unresolved else '')),
+         bool(be or factors or statements or unresolved or equivalence.get('dissolution_points'))),
         (_t(lang, '안정성 결과', 'Stability observations'),
          _months(stability.get('observed_months'), lang) if _number(stability.get('observed_months')) else
          str(len(stability.get('observations', []))) + _t(lang, '개 기재값', ' observations') if stability.get('observations') else _t(lang, '결과 미식별', 'No result identified'),
@@ -155,8 +192,10 @@ def outcomes_summary_html(outcomes, lang='ko', *, animate=True):
          bool(stability.get('observations'))),
         (_t(lang, '사용기간 · 재시험기간', 'Shelf life · retest period'),
          shelf_value,
-         _t(lang, '문서 명시값 · 제안/승인 표기 구분', 'Explicit source period · proposal/status retained'),
-         bool(claims)),
+         (_t(lang, f'미확립·확인 보류 {held_claims}건', f'{held_claims} unestablished / held claims') if held_claims else
+          _t(lang, f'표준품 등 별도 대상 기간 {other_periods}건', f'{other_periods} periods concern other materials') if other_periods else
+          _t(lang, '문서 명시값 · 제안/승인 표기 구분', 'Explicit source period · proposal/status retained')),
+         bool(drug_claims)),
     ]
     elements = []
     source_groups = (
@@ -180,7 +219,7 @@ def outcomes_summary_html(outcomes, lang='ko', *, animate=True):
 
 def outcomes_timeline_html(shelf_life, series, lang='ko', *, animate=True):
     """Separate claim and observation lanes. Their juxtaposition is not linkage."""
-    claims = shelf_life.get('claims', [])
+    claims = _period_claims(shelf_life.get('claims', []))
     observed = [row for row in series if _number(row.get('observed_months'))]
     values = [c['months'] for c in claims if _number(c.get('months'))] + [s['observed_months'] for s in observed]
     if not values:
@@ -188,7 +227,7 @@ def outcomes_timeline_html(shelf_life, series, lang='ko', *, animate=True):
     scale = max(values) or 1
     lanes = []
     kind_labels = {'shelf_life': ('사용기간', 'Shelf life'), 'retest_period': ('재시험기간', 'Retest period'), 'expiry_date': ('유효기한 날짜', 'Expiry date')}
-    statuses = {'proposed': ('제안', 'Proposed'), 'document_stated': ('문서 기재', 'Source stated'), 'approved_as_stated': ('승인으로 기재', 'Stated as approved')}
+    statuses = _PERIOD_LABELS
     for record in claims[:10]:
         months = record.get('months')
         if not _number(months):
@@ -287,7 +326,8 @@ def _equivalence(data, lang, prefix):
     be = data.get('bioequivalence', [])
     factors = data.get('similarity_factors', [])
     points = data.get('dissolution_points', [])
-    if not (be or factors or points or data.get('statements')):
+    unresolved = data.get('unresolved', [])
+    if not (be or factors or points or data.get('statements') or unresolved):
         _empty(_t(lang, '생동 신뢰구간·비교용출 결과가 미식별입니다. 생동 보고서의 AUC/Cmax 결과 또는 비교용출 표와 판정 근거를 가져오세요.', 'No BE confidence intervals or comparative dissolution results are identified. Import AUC/Cmax results or comparative dissolution tables and rationale.'))
         return
     if be:
@@ -344,6 +384,10 @@ def _equivalence(data, lang, prefix):
                 st.caption(_t(lang, f'원문 빈칸 {blanks}개 유지 · 빈칸에서 선을 끊고 값을 보간하지 않습니다.', f'{blanks} source blanks retained · lines break at missing values; no interpolation.'))
     _statements(data.get('statements', []), lang)
     _evidence(be + factors, lang)
+    if unresolved:
+        st.caption(_t(lang, f'부정·정정·기준·계획 문구 등 {len(unresolved)}건은 실측 신뢰구간으로 채택하지 않았습니다.',
+                      f'{len(unresolved)} statements were held from measured intervals because of negation, correction, criterion or planned wording.'))
+        _evidence(unresolved, lang, _t(lang, '수치 채택 보류 · 근거 위치', 'Held numeric candidates · sources'))
 
 
 def _stability(data, lang, prefix):
@@ -384,13 +428,21 @@ def _shelf_life(data, stability, lang, animate):
         st.html(timeline)
     if claims:
         kinds = {'shelf_life': ('사용기간', 'Shelf life'), 'retest_period': ('재시험기간', 'Retest period'), 'expiry_date': ('유효기한 날짜', 'Expiry date')}
-        statuses = {'proposed': ('제안', 'Proposed'), 'document_stated': ('문서 기재', 'Source stated'), 'approved_as_stated': ('승인으로 기재 · 확인 전', 'Stated as approved · unverified')}
+        statuses = _PERIOD_LABELS
         st.dataframe(pd.DataFrame([{_t(lang, '대상', 'Scope'): _entity(c, lang),
                                    _t(lang, '기간 구분', 'Period type'): kinds.get(c.get('claim_kind'), ('기간', 'Period'))[lang != 'ko'],
                                    _t(lang, '문서 명시값', 'Stated value'): c.get('value_raw', ''),
                                    _t(lang, '표기 상태', 'Source status'): statuses.get(c.get('claim_status'), ('상태 미확인', 'Status unverified'))[lang != 'ko'],
                                    _t(lang, '보관조건', 'Storage conditions'): _text(c.get('conditions'))} for c in claims]), hide_index=True, width='stretch')
         _evidence(claims, lang)
+        held = sum(c.get('entity_role') not in _NON_DRUG_PERIOD_ROLES and c.get('claim_status') not in _PERIOD_STATUSES for c in claims)
+        if held:
+            st.info(_t(lang, f'미확립·근거 부족 또는 확인 보류로 기재된 기간 {held}건은 사용기간 타임라인에 채택하지 않았습니다.',
+                       f'{held} unestablished, unsupported or held source periods are excluded from the shelf-life timeline.'))
+        other_periods = sum(c.get('entity_role') in _NON_DRUG_PERIOD_ROLES for c in claims)
+        if other_periods:
+            st.caption(_t(lang, f'표준품·시약·첨가제·포장 등 {other_periods}건의 기간은 의약품 사용기간과 구분합니다.',
+                          f'{other_periods} material periods are kept separate from medicinal-product shelf life.'))
     else:
         _empty(_t(lang, '사용기간·재시험기간의 명시값이 미식별입니다. 안정성 관찰시점을 사용기간으로 대신 채우지 않았습니다. 기간 설정 근거와 보관조건을 확인하세요.', 'No explicit shelf-life or retest-period claim is identified. Observation duration was not substituted for shelf life. Check period rationale and storage conditions.'))
     storage = data.get('storage_conditions', [])
