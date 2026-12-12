@@ -72,7 +72,8 @@ class OutcomeUIChecks(unittest.TestCase):
         data = fixture(); before = deepcopy(data)
         html = outcomes_summary_html(data)
         self.assertIn('수치 범위 밖 1', html)
-        self.assertIn('문서상 동등·유사', html)
+        self.assertIn('문서 서술 1건 · 원문 검토', html)
+        self.assertIn('용출 서술 1 · 생동 서술 0', html)
         self.assertIn('제안 24 개월', html)
         self.assertIn('6 개월', html)
         self.assertNotIn('승인 완료', html)
@@ -81,10 +82,11 @@ class OutcomeUIChecks(unittest.TestCase):
     def test_statements_without_metrics_are_evidence_instead_of_missing(self):
         data = {'equivalence': {'statements': [source('statement', reported_conclusion='negative')]}}
         html = outcomes_summary_html(data)
-        self.assertIn('문서상 비동등·비유사', html)
+        self.assertIn('문서 서술 1건 · 원문 검토', html)
+        self.assertIn('범주 미확인 1', html)
         self.assertNotIn('판정 근거 미식별', html)
         data['equivalence']['statements'].append(source('positive', reported_conclusion='positive'))
-        self.assertIn('문서 결론 혼재', outcomes_summary_html(data))
+        self.assertIn('문서 서술 2건 · 원문 검토', outcomes_summary_html(data))
 
     def test_untrusted_values_are_escaped_and_icons_are_local(self):
         data = fixture(); attack = '<img src="https://invalid.test/x" onerror="bad()">'

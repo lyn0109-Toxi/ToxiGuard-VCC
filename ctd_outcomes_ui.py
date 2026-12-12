@@ -19,6 +19,7 @@ STYLE = """<style>
 .ctdo{color:#214d48;margin:12px 0 20px}.ctdo-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin:8px 0 13px}.ctdo-head h3{font-size:1.05rem!important;color:#214d48;margin:0!important;padding:0!important;letter-spacing:-.025em}.ctdo-head span{font-size:.65rem;color:#71897e;letter-spacing:.06em}
 .ctdo-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}.ctdo-card{--tone:#168a7b;min-width:0;padding:17px 17px 15px;border:1px solid #d9e7e0;border-radius:18px;background:linear-gradient(145deg,#fff,#f5faf7);overflow:hidden}.ctdo-card:nth-child(2){--tone:#8878b6;background:linear-gradient(145deg,#fff,#f8f6fc)}.ctdo-card:nth-child(3){--tone:#4a8da3;background:linear-gradient(145deg,#fff,#f2f8fa)}.ctdo-card:nth-child(4){--tone:#ad844f;background:linear-gradient(145deg,#fff,#fbf8f2)}.ctdo-card[data-empty=true]{background:#f8faf8;border-style:dashed}.ctdo-top{display:flex;align-items:center;gap:8px;font-size:.76rem;color:#55746a}.ctdo-icon{display:grid;place-items:center;width:28px;height:28px;flex:none;border-radius:9px;background:color-mix(in srgb,var(--tone) 9%,white)}.ctdo-icon img{width:19px;height:19px;display:block}.ctdo-card strong{display:block;line-height:1.3;font-size:clamp(1.08rem,1.8vw,1.6rem);font-variant-numeric:tabular-nums;letter-spacing:-.035em;color:var(--tone);margin:13px 0 7px;overflow-wrap:anywhere}.ctdo-card p{font-size:.68rem;line-height:1.65;color:#6a8077;margin:0;min-height:2.4em;overflow-wrap:anywhere}.ctdo-pips{display:flex;gap:4px;margin-top:12px;height:4px}.ctdo-pips i{display:block;background:var(--pip,#b6d8ca);border-radius:4px;width:var(--w,20%)}
 .ctdo-note{font-size:.69rem;line-height:1.7;color:#6e8278;margin:10px 0 0}.ctdo-detail{padding:17px 20px;border:1px solid #dce8e2;border-radius:16px;background:#fff;margin:8px 0 12px}.ctdo-detail h4{font-size:.91rem!important;color:#315e55;margin:0 0 9px!important;padding:0!important}.ctdo-detail p{font-size:.76rem;line-height:1.7;color:#5f786e;margin:5px 0}.ctdo-badges{display:flex;flex-wrap:wrap;gap:6px;margin:9px 0}.ctdo-badge{display:inline-block;font-size:.65rem;line-height:1.6;padding:3px 8px;border:1px solid #dce6df;border-radius:20px;color:#58776a;background:#f6faf7}.ctdo-badge.review{color:#9a733c;border-color:#eadfc7;background:#fffbf3}.ctdo-badge.outside{color:#a8593d;border-color:#eccfc1;background:#fff6f1}.ctdo-kpi{display:flex;gap:22px;flex-wrap:wrap;margin:10px 0}.ctdo-kpi strong{display:block;color:#286f62;font-size:1.7rem;font-variant-numeric:tabular-nums}.ctdo-kpi small{display:block;font-size:.67rem;color:#6c8177}.ctdo-empty{padding:18px 20px;border:1px dashed #d5e1d8;border-radius:14px;background:#f8faf8;color:#647e70;font-size:.78rem;line-height:1.75;margin:9px 0 13px}
+.ctdo-card:nth-child(2) p{font-size:.78rem;color:#3f5e55}
 .ctdo-life{margin:8px 0 14px;padding:18px 20px;border:1px solid #e5e2d8;border-radius:16px;background:#fffdf9}.ctdo-life h4{font-size:.92rem!important;color:#6c5f43;margin:0 0 15px!important;padding:0!important}.ctdo-life-row{display:grid;grid-template-columns:minmax(100px,1fr) minmax(80px,2fr) auto;align-items:center;gap:12px;margin:12px 0}.ctdo-life-label{font-size:.7rem;color:#687e70;overflow-wrap:anywhere}.ctdo-life-label small{font-size:.63rem;color:#8b968b;display:block;margin-top:3px}.ctdo-life-track{height:10px;border-radius:6px;background:#f0f0e9;overflow:hidden}.ctdo-life-fill{height:100%;width:var(--extent);background:#b4d9ce;border-radius:6px;transform-origin:left}.ctdo-life-fill.claim{background:repeating-linear-gradient(115deg,#dfcda8,#dfcda8 5px,#f0e7d6 5px,#f0e7d6 9px)}.ctdo-life-value{font-size:.84rem;color:#365e51;white-space:nowrap;font-variant-numeric:tabular-nums}.ctdo-life-legend{display:flex;gap:16px;flex-wrap:wrap;font-size:.65rem;color:#7a8272;margin-bottom:12px}.ctdo-life-legend span:before{content:'';width:15px;height:5px;border-radius:4px;background:#b4d9ce;display:inline-block;vertical-align:middle;margin-right:5px}.ctdo-life-legend span:first-child:before{background:repeating-linear-gradient(115deg,#dfcda8,#dfcda8 3px,#f0e7d6 3px,#f0e7d6 5px)}
 @keyframes ctdo-reveal{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:translateY(0)}}@keyframes ctdo-extend{from{transform:scaleX(0)}to{transform:scaleX(1)}}
 @media(prefers-reduced-motion:no-preference){.ctdo[data-animate=true] .ctdo-card{animation:ctdo-reveal .35s ease-out both}.ctdo[data-animate=true] .ctdo-card:nth-child(2){animation-delay:.04s}.ctdo[data-animate=true] .ctdo-card:nth-child(3){animation-delay:.08s}.ctdo[data-animate=true] .ctdo-card:nth-child(4){animation-delay:.12s}.ctdo[data-animate=true] .ctdo-life-fill{animation:ctdo-extend .45s ease-out both}}
@@ -109,21 +110,24 @@ def outcomes_summary_html(outcomes, lang='ko', *, animate=True):
     equivalence = outcomes.get('equivalence', {})
     factors, be = equivalence.get('similarity_factors', []), equivalence.get('bioequivalence', [])
     statements = equivalence.get('statements', [])
-    conclusions = {r.get('reported_conclusion') for r in statements}
-    if 'positive' in conclusions and 'negative' in conclusions:
-        equivalence_value = _t(lang, '문서 결론 혼재', 'Mixed source conclusions')
-    elif 'negative' in conclusions:
-        equivalence_value = _t(lang, '문서상 비동등·비유사', 'Source states non-equivalence')
-    elif 'positive' in conclusions:
-        equivalence_value = _t(lang, '문서상 동등·유사', 'Source states equivalence/similarity')
-    elif statements:
-        equivalence_value = str(len(statements)) + _t(lang, '개 문서 결론', ' source conclusions')
-    elif len(factors) == 1 and not be:
-        equivalence_value = 'f₂ ' + _short(_raw_factor(factors[0]), 24)
-    elif be or factors:
-        equivalence_value = str(len(be) + len(factors)) + _t(lang, '개 지표 · 검토', ' indicators · review')
+    # Count source statements by their existing category without synthesizing
+    # positive, negative, planned or OCR text into an equivalence conclusion.
+    dissolution_statements = sum(r.get('category') == 'dissolution' for r in statements)
+    be_statements = sum(r.get('category') == 'bioequivalence' for r in statements)
+    other_statements = len(statements) - dissolution_statements - be_statements
+    if statements:
+        equivalence_value = _t(lang, f'문서 서술 {len(statements)}건 · 원문 검토', f'{len(statements)} source statements · review')
+    elif be or factors or equivalence.get('dissolution_points'):
+        equivalence_value = _t(lang, '문서 기재 결과 · 원문 검토', 'Source-reported results · review')
     else:
         equivalence_value = _t(lang, '판정 근거 미식별', 'Evidence not identified')
+    equivalence_note = _t(lang,
+        f'용출 서술 {dissolution_statements} · 생동 서술 {be_statements} · 범주 미확인 {other_statements} · 생동 CI {len(be)} · 비교용출 f₂ {len(factors)}',
+        f'Dissolution statements {dissolution_statements} · BE statements {be_statements} · unclassified {other_statements} · BE intervals {len(be)} · dissolution f₂ {len(factors)}')
+    if len(factors) == 1 and not be:
+        equivalence_note += ' · f₂ ' + _short(_raw_factor(factors[0]), 24)
+    if statements:
+        equivalence_note += _t(lang, ' · 자동 분류, 원문 확인', ' · automated grouping; verify source')
     stability = outcomes.get('stability', {})
     claims = outcomes.get('shelf_life', {}).get('claims', [])
     durations = list(dict.fromkeys(c.get('months') for c in claims if _number(c.get('months'))))
@@ -144,9 +148,9 @@ def outcomes_summary_html(outcomes, lang='ko', *, animate=True):
          str(total) + _t(lang, '개 기록 · 검토', ' records · review') if total else _t(lang, '결과 미식별', 'No result identified'),
          _t(lang, f'전체 {total} · 기준 내 {within} · 검토 {held}', f'Total {total} · within {within} · review {held}'),
          bool(total)),
-        (_t(lang, '의약품동등성', 'Equivalence'),
+        (_t(lang, '용출 · 생동 문서 근거', 'Dissolution · bioequivalence evidence'),
          equivalence_value,
-         _t(lang, f'생동 CI {len(be)} · 비교용출 f₂ {len(factors)}', f'BE intervals {len(be)} · dissolution f₂ {len(factors)}'),
+         equivalence_note,
          bool(be or factors or statements or equivalence.get('dissolution_points'))),
         (_t(lang, '안정성 결과', 'Stability observations'),
          _months(stability.get('observed_months'), lang) if _number(stability.get('observed_months')) else
