@@ -22,12 +22,14 @@ from ctd_test_catalog_ui import render as render_test_catalog
 from document_data_inventory import build_document_inventory
 from document_data_inventory_ui import render as render_document_data
 from ctd_visual_dashboard import category_cards, review_passport, empty_review_header
+from ctd_outcomes import build_ctd_outcomes, outcomes_memo
+from ctd_outcomes_ui import render as render_outcomes
 
 
 STATE_KEY = "ctd_reading_documents"
 MAX_DOCUMENTS = 10
 MAX_TOTAL_BYTES = 100 * 1024 * 1024
-ANALYSIS_BUILD = "2026-12-11.10-pdf-structured-data"
+ANALYSIS_BUILD = "2026-12-11.11-source-linked-outcomes"
 SCOPES = {
     "quality": ("품질 전체 · 원료 + 완제", "Quality · substance + product"),
     "substance": ("원료의약품 · 3.2.S", "Drug substance · 3.2.S"),
@@ -78,7 +80,7 @@ def _clear() -> None:
     st.session_state.pop("_vcc_comparison_choices", None)
     st.session_state.pop("_vcc_intelligence_choices", None)
     for key in list(st.session_state):
-        if key.startswith(("ctd_overview_", "ctd_test_catalog_", "ctd_document_data_")):
+        if key.startswith(("ctd_overview_", "ctd_test_catalog_", "ctd_document_data_", "ctd_outcomes_")):
             st.session_state.pop(key, None)
     st.session_state["ctd_upload_epoch"] = st.session_state.get("ctd_upload_epoch", 0) + 1
 
@@ -96,8 +98,11 @@ def _analysis(records, scope):
         document_data = build_document_inventory(records, composition=intelligence['quality'].get('composition', []))
         from pdf_semantic_data import merge_pdf_quality
         intelligence['quality'] = merge_pdf_quality(intelligence['quality'], document_data)
+        outcomes = build_ctd_outcomes(report, metrics=metrics, intelligence=intelligence,
+                                      document_data=document_data)
         cached = {"signature": signature, "report": report, "metrics": metrics,
-                  "intelligence": intelligence, "document_data": document_data, "digests": {}, "exports": {}, "overviews": {}}
+                  "intelligence": intelligence, "document_data": document_data, "outcomes": outcomes,
+                  "digests": {}, "exports": {}, "overviews": {}}
         st.session_state["_ctd_analysis_cache"] = cached
     return cached
 
@@ -439,6 +444,8 @@ def render(lang: str = "ko") -> None:
         analysis["overviews"][lang] = build_document_overview(report, metrics, intelligence, lang, document_data=analysis["document_data"])
     overview = analysis["overviews"][lang]
     st.html(review_passport(overview,report,intelligence['quality'],lang,animate=st.session_state.get('vcc_motion_preference',True)))
+    render_outcomes(analysis["outcomes"], lang, prefix="ctd_outcomes",
+                    animate=st.session_state.get('vcc_motion_preference', True))
     display_report = {**report, "conflicts": intelligence["profile_conflicts"],
                       "risks": [risk for risk in report.get("risks", []) if risk.get("id") not in intelligence["excluded_identity_conflict_ids"]]}
     tabs = st.tabs([bi("시험항목·기준", "Tests and criteria"), bi("문서 요약", "Document summary"), bi("전체 문서 데이터", "All document data"), bi("문서 비교", "Document comparison"), bi("문서 순서 · 섹션 요약", "Document order · summaries"), bi("누락 · 검토 신호", "Gaps · review signals")])
@@ -500,9 +507,9 @@ def render(lang: str = "ko") -> None:
     st.divider()
     download, clear = st.columns([3, 1])
     if lang not in analysis["exports"]:
-        snapshot = {**report, "metrics": metrics, "document_intelligence": intelligence, "document_data": analysis["document_data"], "section_digests": list(analysis["digests"][lang].values()),
+        snapshot = {**report, "metrics": metrics, "document_intelligence": intelligence, "document_data": analysis["document_data"], "outcomes": analysis["outcomes"], "section_digests": list(analysis["digests"][lang].values()),
                     "document_overview": overview, "summary_method": "source_linked_category_summary", "review_status": "unconfirmed"}
-        analysis["exports"][lang] = {"memo":overview_memo(overview)+"\n\n"+summary_memo(display_report, metrics, lang, intelligence=intelligence),
+        analysis["exports"][lang] = {"memo":outcomes_memo(analysis["outcomes"], lang)+"\n\n"+overview_memo(overview)+"\n\n"+summary_memo(display_report, metrics, lang, intelligence=intelligence),
                                      "json":json.dumps(snapshot, ensure_ascii=False, indent=2)}
     download.download_button(bi("섹션 요약·확인 메모 받기", "Download summaries and review memo"),
                              analysis["exports"][lang]["memo"], file_name="VCC_CTD_summary.md",

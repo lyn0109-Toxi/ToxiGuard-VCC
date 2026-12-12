@@ -112,6 +112,26 @@ manufacturing, physical/in-process controls, quality, dissolution and packaging.
 Original table cells, repeated metadata and OCR candidates remain traceable.
 Select a figure to compare its unverified text with a local crop of the original.
 
+The **CTD key results** dashboard above the tabs turns the imported evidence into
+four selectable views: quality, equivalence, stability and shelf life. Quality
+keeps drug-substance and drug-product results separate and plots a criterion band
+only when the source's units and reporting basis permit comparison. Stability
+plots reported results by batch, test, condition and source table; blank future
+time points stay blank. The longest observed time point is shown separately from
+an explicitly proposed or stated shelf life. Drug-substance retest periods remain
+separate from drug-product shelf life. No expiry date is calculated from a study
+duration. Bioequivalence confidence intervals, reported study conclusions,
+dissolution profiles and reported f2 values keep their distinct meanings. Missing
+evidence and OCR values awaiting source verification remain visible. Source
+locators are available in closed details, and the structured review export includes
+the dashboard data.
+
+Interpretation references: [FDA Q1E](https://www.fda.gov/regulatory-information/search-fda-guidance-documents/q1e-evaluation-stability-data),
+[FDA M13A](https://www.fda.gov/media/165049/download), and
+[FDA dissolution testing](https://www.fda.gov/regulatory-information/search-fda-guidance-documents/dissolution-testing-immediate-release-solid-oral-dosage-forms).
+These references do not replace the applicable product, dosage-form or regional
+requirements.
+
 The desk extracts explicitly labelled product information, preserves source and
 file order, offers structured section digests and opens the underlying
 section. It maps identified body evidence to ICH M4(R4)/M4Q(R1), separately from

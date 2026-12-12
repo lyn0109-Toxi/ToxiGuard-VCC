@@ -52,6 +52,18 @@ class CTDMetricsChecks(unittest.TestCase):
         self.assertIsNone(rows[2]["value"])
         self.assertEqual(rows[2]["timepoint"],"6M")
 
+    def test_stability_item_column_preserves_distinct_parameters_and_rejects_unknown_labels(self):
+        source = self.native_stability([
+            (["Batch No.", "Item", "Initial", "6M"], [(1,1,""),(2,1,""),(3,1,""),(4,1,"")]),
+            (["SYN-001", "Assay", "99 %", "98 %"], [(1,1,""),(2,1,""),(3,1,""),(4,1,"")]),
+            (["SYN-001", "Total impurities", "0.1 %", "0.2 %"], [(1,1,""),(2,1,""),(3,1,""),(4,1,"")])])
+        rows = extract_ctd_metrics([source])
+        self.assertEqual([row["test"] for row in rows], ["Assay", "Assay", "Total impurities", "Total impurities"])
+        broken = deepcopy(source)
+        broken["source_units"][0]["text"] = "Batch No.\tUnrecognised parameter heading\tInitial\t6M"
+        broken["text"] = "\n".join(unit["text"] for unit in broken["source_units"])
+        self.assertEqual(extract_ctd_metrics([broken]), [])
+
     def test_native_multirow_timepoint_and_analyte_headers_use_explicit_grid_spans(self):
         source = self.native_stability([
             (["Batch No.","Initial","6M"],[(1,1,"restart"),(2,2,""),(4,2,"")]),
