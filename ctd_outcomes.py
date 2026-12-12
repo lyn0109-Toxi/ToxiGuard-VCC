@@ -1,0 +1,555 @@
+"""Source-bound quality, equivalence, stability and shelf-life visual data.
+
+This module is a navigation and extraction layer. A reported f2, a confidence
+interval, an observation duration and a proposed shelf life are different facts;
+none is promoted to an approval, expiry date or in-vivo equivalence decision.
+"""
+from __future__ import annotations
+
+from copy import deepcopy
+from hashlib import sha256
+import json
+import math
+import re
+
+from ctd_dissolution_evidence import reported_similarity_factors
+from ctd_metrics import extract_ctd_metrics
+from ctd_quality_insights import extract_quality_insights
+
+SCHEMA_VERSION = "ctd-outcomes-2026-12-11.1"
+MAX_SECTIONS = 500
+MAX_ROWS = 2000
+MAX_RECORDS = 4000
+_NUM = r"(?:\d+(?:\.\d+)?|\.\d+)"
+_DURATION = rf"(?P<number>{_NUM})\s*(?P<unit>months?|years?|days?|개월|개\s*월|년|일)"
+_SHELF = re.compile(
+    rf"(?P<label>shelf[ -]?life|expiry\s+period|expiration\s+period|re[ -]?test\s+period|유효\s*기간|사용\s*기간|재시험\s*기간)"
+    rf"(?:\s*(?:is|of|was|shall\s+be|has\s+been|set\s+at|established\s+as|proposed\s+as|proposed\s+to\s+be|:|=|은|는|을|를|으로|제조일로부터))*\s*{_DURATION}", re.I)
+_SHELF_REVERSED = re.compile(
+    rf"(?P<number>{_NUM})\s*[- ]?\s*(?P<unit>months?|years?|개월|개\s*월|년)\s*(?:의\s*|[- ]\s*)?(?P<label>shelf[ -]?life|re[ -]?test\s+period|유효\s*기간|사용\s*기간|재시험\s*기간)", re.I)
+_STABILITY = re.compile(r"stability|안정성|장기\s*보존|가속\s*시험|가혹\s*시험|forced degradation", re.I)
+_BE = re.compile(r"bioequivalen|bioequivalency|생물학적\s*동등|생동", re.I)
+_DISS = re.compile(r"dissolution|용출|similarity\s+factor|\bf\s*\(?\s*2\s*\)?", re.I)
+_ENDPOINT = re.compile(r"\b(?:C\s*max|AUC(?:\s*0?\s*[-–_]?\s*(?:t|inf(?:inity)?|∞|last|24|72))?)\b", re.I)
+_CI = re.compile(rf"(?<![\d.])(?P<lower>{_NUM})\s*(?P<lower_pct>%?)\s*(?:[-–~]|\bto\b|,)\s*(?P<upper>{_NUM})\s*(?P<upper_pct>%?)", re.I)
+_CI_LABEL = re.compile(r"90\s*%\s*(?:CI|confidence\s+interval)|90\s*%?\s*신뢰\s*구간", re.I)
+_QUALITATIVE_MISSING = re.compile(r"^(?:[-–—]+|n\s*/?\s*a|n\s*/?\s*t|not\s+(?:reported|tested|available)|미기재|미측정|미시험)$", re.I)
+_NEGATIVE = re.compile(r"not\s+(?:bioequivalent|equivalent|similar|stable)|(?:bioequivalen\w*|equivalence)\s+(?:was\s+|is\s+)?(?:not\s+(?:demonstrated|established|confirmed)|inconclusive)|(?:failed|fails|did\s+not\s+meet|does\s+not\s+meet)|non[ -]equivalent|부적합|동등하지|비동등|안정하지|기준\s*(?:미충족|일탈)", re.I)
+_POSITIVE = re.compile(r"bioequivalent|bioequivalen\w*\s+(?:was|is|has\s+been)\s+(?:demonstrated|established|confirmed)|(?:profiles?|results?)\s+(?:were|are|was|is)\s+similar|(?:was|were|is|are|remained)\s+stable|\bstable\s+(?:for|after|up\s+to)\s*\d|(?:all\s+)?(?:results|tests)\s+(?:comply|complied|conform|conformed)\b|no\s+significant\s+change|met\s+(?:the\s+)?(?:acceptance\s+)?criteria|모두\s*적합|동등(?:함|하였다|하다|성이\s*입증)|안정(?:함|하였다|하다)|유의(?:한|적인)\s*변화(?:가)?\s*없", re.I)
+_FUTURE = re.compile(r"\b(?:will|shall|planned|proposed|expected|should|target|goal)\b|계획|예정|목표|예상|제안", re.I)
+
+
+def _text(value):
+    return "" if value is None else str(value).strip()
+
+
+def _finite(value):
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) else None
+
+
+def _id(*parts):
+    return "ctdo_" + sha256(json.dumps(parts, ensure_ascii=False, sort_keys=True, default=str).encode()).hexdigest()[:24]
+
+
+def _entity(section, record=None):
+    value = (record or {}).get("entity")
+    if value in {"product", "drug_product"}:
+        return "product"
+    if value in {"substance", "drug_substance"}:
+        return "substance"
+    code = _text(section.get("code") or (record or {}).get("section_code"))
+    if re.match(r"^(?:3\.2|2\.3)\.P(?:\.|$)", code, re.I):
+        return "product"
+    if re.match(r"^(?:3\.2|2\.3)\.S(?:\.|$)", code, re.I):
+        return "substance"
+    scope = section.get("quality_scope", {})
+    evidence = scope.get("evidence", {}) if isinstance(scope, dict) else {}
+    if scope.get("status") == "explicit_heading" and evidence.get("text") and (evidence.get("location") or evidence.get("source_ref")):
+        return scope.get("entity") if scope.get("entity") in {"product", "substance"} else "unassigned"
+    return "unassigned"
+
+
+def _ocr(record):
+    for value in (record, record.get("source_ref", {}), record.get("header_source_ref", {}), record.get("criterion_source_ref", {})):
+        if not isinstance(value, dict):
+            continue
+        if value.get("ocr") is True or value.get("verification") == "ocr_unverified" or value.get("source_verification") == "ocr_unverified" or _text(value.get("text_mode")).startswith("ocr"):
+            return True
+    return False
+
+
+def _source(section, record):
+    row = deepcopy(record)
+    for key in ("document_id", "document_name", "section_id", "section_code", "location"):
+        fallback = section.get("id", "") if key == "section_id" else section.get("code", "") if key == "section_code" else section.get(key, "")
+        row[key] = row.get(key) or fallback
+    if not isinstance(row.get("source_ref"), dict):
+        row["source_ref"] = deepcopy(section.get("source_ref", {}))
+    row["entity"] = _entity(section, row)
+    row["verification_required"] = bool(row.get("verification_required") or _ocr(row))
+    row["verification_status"] = "ocr_unverified" if _ocr(row) else "source_extracted"
+    row.setdefault("id", _id(row.get("document_id"), row.get("source_ref"), row.get("statement"), row.get("result"), row.get("test")))
+    return row
+
+
+def _sections(report):
+    return [s for s in report.get("sections", [])[:MAX_SECTIONS] if isinstance(s, dict) and s.get("kind") != "toc"
+            and s.get("evidence_status") not in {"toc_only", "heading_only", "cross_reference_only"}]
+
+
+def _rows(section):
+    rows = section.get("source_units") or section.get("line_sources") or []
+    if not rows and not section.get("limited") and section.get("text"):
+        rows = [{"text": section["text"], "location": section.get("location", ""), "source_ref": section.get("source_ref", {})}]
+    seen = set()
+    yielded = 0
+    for row in rows[:MAX_ROWS]:
+        if not isinstance(row, dict) or row.get("truncated") or row.get("complete") is False:
+            continue
+        for index, line in enumerate(_text(row.get("text"))[:100000].splitlines(), 1):
+            line = line.strip()
+            token = (line, json.dumps(row.get("source_ref", {}), sort_keys=True, default=str))
+            if not line or token in seen:
+                continue
+            if yielded >= MAX_ROWS:
+                return
+            seen.add(token)
+            yielded += 1
+            ref = deepcopy(row.get("source_ref", {}))
+            if len(_text(row.get("text")).splitlines()) > 1:
+                ref["line_in_unit"] = index
+            yield {**row, "text": line, "source_ref": ref}
+
+
+def _months(value):
+    raw = _text(value)
+    if re.fullmatch(r"(?:initial|baseline|t\s*0|초기|시작)(?:\s*\(\s*\d{1,4}[-./]\d{1,2}[-./]\d{1,4}\s*\))?", raw, re.I):
+        return 0.0
+    match = re.fullmatch(rf"(?:t\s*)?({_NUM})\s*(months?|m|개월|개\s*월|years?|y|년)(?:\s*\([^)]*\))?", raw, re.I)
+    if not match:
+        return None
+    return float(match[1]) * (12 if re.match(r"years?|y|년", match[2], re.I) else 1)
+
+
+def _has_result(row):
+    raw = _text(row.get("result", row.get("raw", row.get("value_raw"))))
+    return bool(raw and not _QUALITATIVE_MISSING.fullmatch(raw))
+
+
+def _study_type(text):
+    kinds = []
+    for kind, pattern in (("long_term", r"long[ -]?term|장기\s*(?:보존|안정성|시험)?"),
+                          ("accelerated", r"accelerated|가속"),
+                          ("intermediate", r"intermediate|중간\s*조건"),
+                          ("stress", r"stress|forced\s+degradation|가혹|강제\s*분해")):
+        if re.search(pattern, text, re.I):
+            kinds.append(kind)
+    return kinds[0] if len(kinds) == 1 else "unassigned"
+
+
+def _condition(text):
+    # A condition is kept as literal text; it is never assigned to other tables.
+    temperature = re.findall(r"[−-]?\d+(?:\.\d+)?(?:\s*±\s*\d+(?:\.\d+)?)?\s*(?:°\s*C|℃|degrees?\s*C)(?:\s*±\s*\d+(?:\.\d+)?\s*(?:°\s*C|℃))?", text, re.I)
+    humidity = re.findall(r"(?:RH\s*\d+(?:\s*±\s*\d+)?\s*%|\d+(?:\s*±\s*\d+)?\s*%\s*RH)", text, re.I)
+    return {"raw": text[:1500], "study_type": _study_type(text), "temperatures": temperature, "humidities": humidity}
+
+
+def _quality(records):
+    summary = {"total": len(records), "within": 0, "outside": 0, "unassessed": 0,
+               "criterion_only": 0, "result_only": 0, "ocr_unverified": 0}
+    for row in records:
+        key = row.get("comparison")
+        summary[key if key in {"within", "outside"} else "unassessed"] += 1
+        summary["criterion_only"] += bool(_text(row.get("criterion")) and not _has_result(row))
+        summary["result_only"] += bool(_has_result(row) and not _text(row.get("criterion")))
+        summary["ocr_unverified"] += _ocr(row)
+    return summary
+
+
+def _quality_records(quality, sections, semantic):
+    by_section = {s.get("id"): s for s in sections}
+    records, seen = [], set()
+    # Callers use merge_pdf_quality before this projection. Its converted leaf
+    # IDs match semantic IDs; do not append the same physical observations twice.
+    known_ids = {r.get("id") for r in quality.get("controls", []) if isinstance(r, dict)}
+    candidates = [*quality.get("controls", []), *[r for r in semantic.get("quality_controls", []) if r.get("id") not in known_ids]]
+    for original in candidates[:MAX_RECORDS]:
+        if not isinstance(original, dict):
+            continue
+        if original.get("record_kind") == "timepoint_observation":
+            continue
+        row = _source(by_section.get(original.get("section_id"), {}), original)
+        result_ref = row.get("result_source_ref") or row.get("source_ref", {})
+        source_ref = row.get("source_ref", {})
+        column = result_ref.get("result_cell", result_ref.get("cell", result_ref.get("column", row.get("evidence_ref", {}).get("result_column"))))
+        namespace = tuple(source_ref.get(k) for k in ("format", "part", "sheet", "page", "table", "row"))
+        normalize = lambda value: re.sub(r"\s+", " ", _text(value)).strip().casefold()
+        token = (row.get("document_id"), namespace, column, normalize(row.get("test")), row.get("batch"),
+                 normalize(row.get("criterion")), normalize(row.get("result")))
+        if token in seen:
+            continue
+        seen.add(token)
+        if row.get("numeric_value") is not None:
+            row["value"] = _finite(row["numeric_value"])
+        elif not isinstance(row.get("value"), (int, float)):
+            row["value"] = None
+        if _ocr(row):
+            row["comparison"] = "unassessed"
+            row["reason"] = "ocr_source_unverified"
+        if row.get("comparison") not in {"within", "outside"}:
+            row["comparison"] = "unassessed"
+        row["display_status"] = ("ocr_unverified" if _ocr(row) else row["comparison"] if row["comparison"] in {"within", "outside"}
+                                 else "criterion_only" if row.get("criterion") and not _has_result(row)
+                                 else "criterion_unlinked" if _has_result(row) and not row.get("criterion") else "unassessed")
+        records.append(row)
+    groups = {}
+    for row in records:
+        key = (row["entity"], row["document_id"], row.get("batch", ""))
+        groups.setdefault(key, []).append(row)
+    return {"records": records, "summary": _quality(records),
+            "groups": [{"entity": key[0], "document_id": key[1], "batch": key[2], "record_ids": [r["id"] for r in rows], "summary": _quality(rows)}
+                       for key, rows in groups.items()]}
+
+
+def _stability(metrics, sections):
+    by_section = {s.get("id"): s for s in sections}
+    observations, series, conditions = [], {}, []
+    for original in metrics[:MAX_RECORDS]:
+        section = by_section.get(original.get("section_id"), {})
+        if original.get("record_kind") != "timepoint_observation" and not (
+                original.get("timepoint") and re.match(r"^3\.2\.(?:S\.7|P\.8)(?:\.|$)", _text(section.get("code")))):
+            continue
+        row = _source(section, original)
+        row["value"] = _finite(row.get("value"))
+        row["time_months"] = _months(row.get("timepoint"))
+        row["result_present"] = _has_result(row)
+        context = row.get("context_evidence", {})
+        condition = _condition(_text(context.get("text"))) if isinstance(context, dict) and context.get("text") else _condition("")
+        row["condition"] = condition["raw"]
+        row["study_type"] = condition["study_type"]
+        row["comparison"] = "unassessed" if _ocr(row) else row.get("comparison", "unassessed")
+        if condition["raw"] and (condition["temperatures"] or condition["study_type"] != "unassigned"):
+            conditions.append(_source(section, {**deepcopy(context), **condition, "statement": condition["raw"], "id": _id(row["document_id"], context)}))
+        observations.append(row)
+        ref = row.get("source_ref", {})
+        # Table, page and section identity deliberately remain in every group.
+        key = (row["document_id"], row["entity"], row["section_id"], ref.get("format"), ref.get("part"), ref.get("page"), ref.get("table"),
+               ref.get("sheet"), row.get("batch", ""), row.get("test", ""), row.get("analyte", ""),
+               row.get("basis", ""), row["condition"])
+        if key not in series:
+            series[key] = {"id": _id(key), "label": " · ".join(_text(row.get(k)) for k in ("batch", "test") if row.get(k)),
+                           "document_id": row["document_id"], "document_name": row["document_name"], "section_id": row["section_id"],
+                           "entity": row["entity"], "batch": row.get("batch", ""), "test": row.get("test", ""),
+                           "analyte": row.get("analyte", ""), "unit": row.get("unit", ""), "basis": row.get("basis", ""),
+                           "condition": row["condition"], "study_type": row["study_type"], "points": [], "observed_months": None}
+        series[key]["points"].append(row)
+    partitioned = []
+    for group in series.values():
+        units = {p.get("unit", "") for p in group["points"] if p.get("unit")}
+        if len(units) <= 1:
+            group["unit"] = next(iter(units)) if units else ""
+            partitioned.append(group)
+        else:
+            for unit in [*sorted(units), ""]:
+                points = [p for p in group["points"] if p.get("unit", "") == unit]
+                if points:
+                    partitioned.append({**group, "id": _id(group["id"], unit), "unit": unit, "points": points})
+    series = {group["id"]: group for group in partitioned}
+    for group in series.values():
+        times = [p["time_months"] for p in group["points"] if p["time_months"] is not None and p["result_present"]]
+        group["observed_months"] = max(times) if times else None
+        group["verification_required"] = any(p["verification_required"] for p in group["points"])
+    times = [s["observed_months"] for s in series.values() if s["observed_months"] is not None]
+    return {"observations": observations, "series": list(series.values()), "conditions": conditions,
+            "statements": [], "observed_months": max(times) if times else None,
+            "duration_scope": "maximum_reported_timepoint_with_result; not_shelf_life_or_full_study_duration"}
+
+
+def _shelf_claims(section, row):
+    text = row["text"]
+    output, spans = [], []
+    for pattern in (_SHELF, _SHELF_REVERSED):
+        for match in pattern.finditer(text):
+            if any(match.start() < end and match.end() > start for start, end in spans):
+                continue
+            spans.append(match.span())
+            number, unit = float(match["number"]), match["unit"].lower()
+            months = number * 12 if unit.startswith("year") or unit == "년" else number if unit.startswith("month") or "월" in unit else None
+            label = match["label"]
+            kind = "retest_period" if re.search(r"re[ -]?test|재시험", label, re.I) else "shelf_life"
+            left = max(text.rfind(";", 0, match.start()), text.rfind(". ", 0, match.start())) + 1
+            endings = [pos for pos in (text.find(";", match.end()), text.find(". ", match.end())) if pos >= 0]
+            right = min(endings) if endings else len(text)
+            clause = text[left:right].strip()
+            status = "proposed" if _FUTURE.search(clause) else "approved_as_stated" if re.search(r"\bapproved\b|허가(?:된|받은)|승인(?:된|받은)", clause, re.I) else "document_stated"
+            negated = bool(re.search(r"not\s+(?:yet\s+)?(?:established|determined|approved)|미확정|미설정|확정되지|설정되지", clause, re.I))
+            explicit_substance = bool(re.search(r"\bAPI\b|drug\s+substance|원료의약품", clause, re.I))
+            explicit_product = bool(re.search(r"drug\s+product|finished\s+product|완제의약품|완제품", clause, re.I))
+            explicit_entity = "substance" if explicit_substance and not explicit_product else "product" if explicit_product and not explicit_substance else _entity(section)
+            output.append(_source(section, {**row, "id": _id(section.get("document_id"), row.get("source_ref"), match.span(), kind),
+                                           "entity": explicit_entity,
+                                           "claim_kind": kind, "claim_status": "not_established_as_stated" if negated else status,
+                                           "value_raw": match.group(0), "months": months, "duration_value": number,
+                                           "duration_unit": unit, "statement": clause[:2000], "regulatory_verification": "not_performed"}))
+    expiry = re.search(r"(?:expiry\s+date|expiration\s+date|사용\s*기한|유효\s*기한)\s*[:=]?\s*(\d{4}[-./]\d{1,2}[-./]\d{1,2})", text, re.I)
+    if expiry and not re.search(r"reference\s+standard|working\s+standard|reagent|표준품|시약|인쇄|print(?:ing|ed)?|example|예시", text, re.I):
+        output.append(_source(section, {**row, "claim_kind": "expiry_date", "claim_status": "document_stated",
+                                       "value_raw": expiry.group(1), "months": None, "statement": text[:2000],
+                                       "regulatory_verification": "not_performed"}))
+    return output
+
+
+def _conclusion(section, row, category):
+    text = row["text"]
+    negative, positive = bool(_NEGATIVE.search(text)), bool(_POSITIVE.search(text))
+    if not (negative or positive):
+        return None
+    future = bool(_FUTURE.search(text))
+    return _source(section, {**row, "category": category, "statement": text[:2000],
+                             "reported_conclusion": "unclear" if future else "negative" if negative else "positive",
+                             "conclusion_scope": "document_statement_only", "regulatory_verification": "not_performed"})
+
+
+def _split(text):
+    if "\t" in text:
+        return [c.strip() for c in text.split("\t")]
+    if "|" in text:
+        return [c.strip() for c in text.strip("|").split("|")]
+    return re.split(r"\s{2,}", text.strip())
+
+
+def _be_records(section, rows):
+    output, header = [], None
+    for row in rows:
+        if len(output) >= MAX_RECORDS:
+            break
+        text = row["text"]
+        cells = _split(text)
+        if _CI_LABEL.search(text) and not _ENDPOINT.search(text):
+            positions = [i for i, c in enumerate(cells) if _CI_LABEL.search(c)]
+            if len(positions) == 1 and len(cells) > 1:
+                header = {"row": row, "cells": cells, "column": positions[0]}
+        endpoints = list(_ENDPOINT.finditer(text))
+        if len(endpoints) > 1 and not (header and len(cells) == len(header["cells"])):
+            sentences = re.split(r"(?<=[.!?])\s+(?=[A-Z가-힣])", text)
+            if len(sentences) > 1:
+                child_rows = []
+                cursor = 0
+                for sentence in sentences:
+                    start = text.find(sentence, cursor)
+                    cursor = start + len(sentence)
+                    ref = {**deepcopy(row.get("source_ref", {})), "text_start_in_line": start, "text_end_in_line": cursor}
+                    child_rows.append({**row, "text": sentence, "source_ref": ref})
+                output.extend(_be_records(section, child_rows))
+            continue
+        if len(endpoints) != 1:
+            continue
+        if _FUTURE.search(text) or re.search(r"acceptance\s+(?:criteri|range)|(?:일반|허용|판정)\s*(?:기준|범위)|\b(?:must|criterion|criteria|guidance|guideline)\b", text, re.I):
+            continue
+        ci_match, header_ref = None, None
+        if _CI_LABEL.search(text):
+            after_label = _CI_LABEL.split(text, maxsplit=1)[-1]
+            after_label = _ENDPOINT.sub("", after_label)
+            ci_match = _CI.search(after_label)
+        elif header and len(cells) == len(header["cells"]):
+            ref, other = row.get("source_ref", {}), header["row"].get("source_ref", {})
+            namespace = ("format", "part", "sheet", "page", "table")
+            if all(ref.get(k) == other.get(k) for k in namespace):
+                ci_match = _CI.fullmatch(cells[header["column"]].strip("()[] "))
+                header_ref = deepcopy(other)
+        if ci_match is None:
+            continue
+        lower, upper = float(ci_match["lower"]), float(ci_match["upper"])
+        if not math.isfinite(lower) or not math.isfinite(upper) or lower > upper:
+            continue
+        unit = "%" if ci_match["lower_pct"] or ci_match["upper_pct"] or header and "%" in header["cells"][header["column"]].replace("90%", "").replace("90 %", "") else ""
+        record = _source(section, {**row, "id": _id(section.get("document_id"), row.get("source_ref"), text, "be_ci"),
+                                   "endpoint": endpoints[0].group(0), "confidence_level": 90,
+                                   "ci_lower": lower, "ci_upper": upper, "unit": unit,
+                                   "statement": text[:2000], "assessment": "unassessed", "ratio": None,
+                                   "reason": "reported_confidence_interval_only; applicable_criteria_and_study_design_not_verified",
+                                   "regulatory_verification": "not_performed"})
+        if header_ref:
+            record["header_source_ref"] = header_ref
+        output.append(record)
+    return output[:MAX_RECORDS]
+
+
+def _dedupe(rows):
+    output, seen = [], set()
+    for row in rows:
+        key = (row.get("document_id"), json.dumps(row.get("source_ref", {}), sort_keys=True, default=str),
+               row.get("statement", row.get("text", "")), row.get("value_raw", row.get("raw_value", "")), row.get("category", ""),
+               row.get("endpoint", ""), row.get("ci_lower"), row.get("ci_upper"))
+        if key not in seen:
+            seen.add(key)
+            output.append(row)
+    return output[:MAX_RECORDS]
+
+
+def build_ctd_outcomes(report, metrics=None, intelligence=None, document_data=None):
+    """Assemble visual facts using the same uploaded report and extracted data.
+
+    Optional inputs reuse the review session's metrics and document inventory.
+    The input report, source refs and previously reviewed records are not mutated.
+    """
+    if not isinstance(report, dict) or not isinstance(report.get("sections", []), list):
+        raise ValueError("Use a CTD review report")
+    sections = _sections(report)
+    metrics = extract_ctd_metrics(sections) if metrics is None else metrics
+    if not isinstance(metrics, list):
+        raise ValueError("Use metric records")
+    quality = intelligence.get("quality", {}) if isinstance(intelligence, dict) and isinstance(intelligence.get("quality"), dict) else extract_quality_insights(report, metrics)
+    inventory = document_data if isinstance(document_data, dict) else {}
+    if inventory.get("structured_data"):
+        from pdf_semantic_data import merge_pdf_quality
+        quality = merge_pdf_quality(quality, inventory)
+    semantic = inventory.get("structured_data", {}).get("dissolution", {})
+    if not isinstance(semantic, dict):
+        semantic = {}
+    stability = _stability(metrics, sections)
+    stability_sections = {r.get("section_id") for r in stability["observations"]}
+    stability_documents = {r.get("document_id") for r in stability["observations"]}
+    equivalence = {"bioequivalence": [], "similarity_factors": [], "dissolution_points": [], "statements": [], "summary": {}}
+    shelf = {"claims": [], "storage_conditions": [], "observed_months": stability["observed_months"], "conflicts": []}
+    for section in sections:
+        rows = list(_rows(section))
+        section_text = _text(section.get("title")) + "\n" + _text(section.get("text"))[:100000]
+        document_conclusion = section.get("document_id") in stability_documents and re.search(r"conclusion|comment|결론|고찰", _text(section.get("title")), re.I)
+        stability_scope = bool(document_conclusion or section.get("id") in stability_sections or re.match(r"^3\.2\.(?:S\.7|P\.8)(?:\.|$)", _text(section.get("code"))) or _STABILITY.search(section.get("title", "")))
+        be_scope = bool(_BE.search(section_text))
+        if be_scope:
+            equivalence["bioequivalence"].extend(_be_records(section, rows))
+        for row in rows:
+            text = row["text"]
+            shelf["claims"].extend(_shelf_claims(section, row))
+            if re.search(r"\b(?:store|storage conditions?|recommended storage)\b|보관\s*(?:조건|방법)|저장\s*(?:조건|방법)|보관한다|보관할", text, re.I) and not re.search(r"(?:stability|안정성)\s*(?:study|시험)\s*(?:storage|보관)", text, re.I):
+                shelf["storage_conditions"].append(_source(section, {**row, "statement": text[:1500], **_condition(text)}))
+            if stability_scope or _STABILITY.search(text):
+                condition = _condition(text)
+                if condition["temperatures"] or condition["study_type"] != "unassigned":
+                    stability["conditions"].append(_source(section, {**row, **condition, "statement": text[:1500]}))
+                # General excipient narrative is not a product stability result.
+                if stability_scope:
+                    conclusion = _conclusion(section, row, "stability")
+                    if conclusion:
+                        stability["statements"].append(conclusion)
+            category = "bioequivalence" if _BE.search(text) else "dissolution" if _DISS.search(text) else ""
+            if category:
+                conclusion = _conclusion(section, row, category)
+                if conclusion:
+                    equivalence["statements"].append(conclusion)
+    by_section = {s.get("id"): s for s in sections}
+    factor_sections = [s if s.get("source_units") or s.get("line_sources") else {**s, "source_units": list(_rows(s))} for s in sections]
+    factors = [*semantic.get("similarity_factors", []), *reported_similarity_factors(factor_sections)]
+    factor_seen = set()
+    for original in factors[:MAX_RECORDS]:
+        row = _source(by_section.get(original.get("section_id"), {}), original)
+        row["numeric_value"] = _finite(original.get("numeric_value", original.get("value")))
+        row["raw_value"] = original.get("raw_value", original.get("raw", _text(original.get("value"))))
+        row["comparison"] = "unassessed"
+        row["regulatory_verification"] = "not_performed"
+        ref = row.get("source_ref", {})
+        token = (row["document_id"], ref.get("format"), ref.get("page"), ref.get("table"), ref.get("row"), row["numeric_value"])
+        if token not in factor_seen:
+            factor_seen.add(token)
+            equivalence["similarity_factors"].append(row)
+    for original in semantic.get("dissolution_points", [])[:MAX_RECORDS]:
+        row = _source({}, original)
+        row["numeric_value"] = _finite(row.get("numeric_value"))
+        row["comparison"] = "unassessed"
+        equivalence["dissolution_points"].append(row)
+    projection_limited = any(len(rows) > MAX_RECORDS for rows in (
+        equivalence["bioequivalence"], equivalence["statements"], stability["conditions"], stability["statements"],
+        shelf["claims"], shelf["storage_conditions"], factors, semantic.get("dissolution_points", []),
+        [*quality.get("controls", []), *semantic.get("quality_controls", [])]))
+    equivalence["bioequivalence"] = _dedupe(equivalence["bioequivalence"])
+    equivalence["statements"] = _dedupe(equivalence["statements"])
+    equivalence["summary"] = {"bioequivalence_records": len(equivalence["bioequivalence"]), "reported_f2": len(equivalence["similarity_factors"]),
+                              "dissolution_points": len(equivalence["dissolution_points"]),
+                              "blank_dissolution_slots": sum(not _text(p.get("raw")) for p in equivalence["dissolution_points"])}
+    stability["conditions"] = _dedupe(stability["conditions"])
+    stability["statements"] = _dedupe(stability["statements"])
+    shelf["claims"] = _dedupe(shelf["claims"])
+    shelf["storage_conditions"] = _dedupe(shelf["storage_conditions"])
+    grouped_claims = {}
+    for claim in shelf["claims"]:
+        if claim["months"] is not None:
+            # Different documents or drug entities are different claims; they
+            # are not automatically called a conflict about a single product.
+            key = (claim["document_id"], claim["entity"], claim["claim_kind"], claim["claim_status"])
+            grouped_claims.setdefault(key, []).append(claim)
+    for key, claims in grouped_claims.items():
+        if len({c["months"] for c in claims}) > 1:
+            shelf["conflicts"].append({"document_id": key[0], "entity": key[1], "claim_kind": key[2], "claim_status": key[3],
+                                       "claim_ids": [c["id"] for c in claims], "reason": "different_document_stated_durations; verify_product_packaging_and_version_scope"})
+    quality_bundle = _quality_records(quality, sections, semantic)
+    gaps = []
+    for category, present, reason in (
+            ("quality", quality_bundle["records"], "읽은 범위에서 기준·시험결과 관리행을 구조화하지 못했습니다."),
+            ("stability", stability["observations"], "배치·시점별 안정성 실측값이 아직 연결되지 않았습니다."),
+            ("bioequivalence", equivalence["bioequivalence"] or [s for s in equivalence["statements"] if s["category"] == "bioequivalence"], "생동시험의 신뢰구간·문서 결론을 확인하지 못했습니다. 비교용출 결과와 구분합니다."),
+            ("shelf_life", shelf["claims"], "명시된 사용기간·재시험기간을 찾지 못했습니다. 관찰기간으로 유효기간을 대신하지 않습니다.")):
+        if not present:
+            gaps.append({"category": category, "reason": reason})
+    limitations = list(quality.get("limitations", []))
+    row_limited = False
+    for section in sections:
+        source_rows = section.get("source_units") or section.get("line_sources") or []
+        if len(source_rows) > MAX_ROWS or len(_text(section.get("text"))) > 100000:
+            row_limited = True
+            break
+        line_count = 0
+        for row in source_rows[:MAX_ROWS]:
+            if not isinstance(row, dict):
+                continue
+            text = _text(row.get("text"))
+            if len(text) > 100000:
+                row_limited = True
+                break
+            line_count += len(text.splitlines())
+            if line_count > MAX_ROWS:
+                row_limited = True
+                break
+        if row_limited:
+            break
+    limited = bool(report.get("limited") or len(report.get("sections", [])) > MAX_SECTIONS or len(metrics) > MAX_RECORDS or projection_limited or row_limited)
+    if limited:
+        limitations.append("추출·표시 범위가 제한되어 있습니다. 미확인은 자료 부재를 뜻하지 않습니다.")
+    if any(_ocr(r) for r in [*quality_bundle["records"], *stability["observations"], *shelf["claims"], *equivalence["bioequivalence"], *equivalence["similarity_factors"]]):
+        limitations.append("OCR 후보 수치·기간은 원문 대조 전까지 미확인 상태를 유지합니다.")
+    return {"schema_version": SCHEMA_VERSION, "identity": deepcopy(quality.get("identity", {})),
+            "quality": quality_bundle, "stability": stability, "equivalence": equivalence, "shelf_life": shelf,
+            "gaps": gaps, "limited": limited, "limitations": list(dict.fromkeys(limitations)),
+            "review_status": "source_extraction_and_same_row_numeric_comparison_only; no_regulatory_decision"}
+
+
+def outcomes_memo(outcomes, lang="ko"):
+    """A short exportable reading of the visual data, with the same scope."""
+    ko = lang == "ko"
+    quality = outcomes.get("quality", {}).get("summary", {})
+    stability = outcomes.get("stability", {})
+    equivalence = outcomes.get("equivalence", {})
+    shelf = outcomes.get("shelf_life", {})
+    title = "CTD 결과 요약" if ko else "CTD outcome summary"
+    lines = [title, "", ("품질 수치 비교: " if ko else "Quality numeric comparison: ") +
+             f"{quality.get('within', 0)} " + ("기준 내, " if ko else "within, ") +
+             f"{quality.get('outside', 0)} " + ("기준 밖, " if ko else "outside, ") +
+             f"{quality.get('unassessed', 0)} " + ("보류." if ko else "unassessed.")]
+    for group in stability.get("series", []):
+        duration = group.get("observed_months")
+        if duration is not None:
+            lines.append(("안정성 기재 관찰시점 최대: " if ko else "Latest reported stability observation: ") +
+                         f"{group.get('document_name', '')} · {group.get('label', '')} · {duration:g} " + ("개월" if ko else "months") +
+                         (" · OCR 원문 대조 필요" if ko and group.get("verification_required") else " · source verification required" if group.get("verification_required") else ""))
+    lines.append(("생동 신뢰구간 기록: " if ko else "BE confidence-interval records: ") + str(len(equivalence.get("bioequivalence", []))))
+    for factor in equivalence.get("similarity_factors", []):
+        lines.append(("문서 기재 비교용출 f2: " if ko else "Reported dissolution f2: ") + str(factor.get("raw_value", factor.get("value", ""))))
+    for claim in shelf.get("claims", []):
+        source = " · ".join(_text(claim.get(key)) for key in ("document_name", "location") if claim.get(key))
+        lines.append(f"{claim.get('claim_kind', '')} [{claim.get('claim_status', '')}]: {claim.get('value_raw', '')} · {source}")
+    lines.extend(["", "관찰기간·문서의 제안기간·재시험기간은 서로 다릅니다. 동등성·출하·허가·사용기간의 최종 판정은 포함하지 않습니다." if ko else
+                  "Observation duration, proposed shelf life and retest period remain distinct. No final BE, release, approval or shelf-life decision is made."])
+    for gap in outcomes.get("gaps", []):
+        lines.append(f"{gap.get('category', '')}: {gap.get('reason', '')}")
+    return "\n".join(lines)

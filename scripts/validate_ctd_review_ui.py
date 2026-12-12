@@ -4,6 +4,7 @@ from collections import Counter
 from hashlib import sha256
 from pathlib import Path
 import io
+import json
 import sys
 import unittest
 import zipfile
@@ -98,6 +99,36 @@ def assert_sources_closed(test, page):
 
 
 class CTDReadingUI(unittest.TestCase):
+    def test_outcome_summary_export_navigation_and_clear_use_the_imported_session(self):
+        content = FIRST + b"\n3.2.P.8.1 Stability summary\nProposed shelf life: 24 months.\n5.3.1.2 Bioequivalence study\nThe 90% confidence interval for Cmax was 92.0-108.0%.\n"
+        records = import_documents([{"name": "synthetic-outcomes.txt", "content": content}])
+        page = start()
+        page.session_state[STATE_KEY] = deepcopy(records)
+        clean(page)
+        cache = page.session_state["_ctd_analysis_cache"]
+        outcomes = deepcopy(cache["outcomes"])
+        self.assertEqual(outcomes["quality"]["summary"]["within"], 1)
+        self.assertEqual(outcomes["shelf_life"]["claims"][0]["months"], 24)
+        self.assertEqual(outcomes["shelf_life"]["claims"][0]["claim_status"], "proposed")
+        self.assertIsNone(outcomes["stability"]["observed_months"])
+        self.assertEqual(len(outcomes["equivalence"]["bioequivalence"]), 1)
+        self.assertEqual(json.loads(cache["exports"]["ko"]["json"])["outcomes"], outcomes)
+        self.assertEqual(page.tabs[0].label, "시험항목·기준")
+        for domain in ("equivalence", "quality", "stability", "shelf_life"):
+            page.radio(key="ctd_outcomes_domain").set_value(domain)
+            clean(page)
+            self.assertEqual(page.session_state[STATE_KEY], records)
+            self.assertEqual(page.session_state["_ctd_analysis_cache"]["outcomes"], outcomes)
+            assert_sources_closed(self, page)
+        page.button(key="ctd_clear").click()
+        clean(page)
+        self.assertNotIn("_ctd_analysis_cache", page.session_state)
+        self.assertNotIn("ctd_outcomes_domain", page.session_state)
+        page.session_state[STATE_KEY] = import_documents([{"name": "fresh-session.txt", "content": FIRST}])
+        clean(page)
+        self.assertEqual(page.radio(key="ctd_outcomes_domain").value, "quality")
+        self.assertEqual(page.session_state["_ctd_analysis_cache"]["outcomes"]["shelf_life"]["claims"], [])
+
     def test_summary_graphics_replace_default_excerpts_without_losing_sources(self):
         page = start()
         records = import_documents([{"name": "visual-summary.txt", "content": FIRST}])

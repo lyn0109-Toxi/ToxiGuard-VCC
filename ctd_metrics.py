@@ -369,7 +369,10 @@ def _timepoint_observations(section):
             continue
         batch_column = batches[0]["column"]
         batch_span = batches[0]["span"]
-        item_headers = [cell for cell in header if _norm(cell["text"]) in _ALIASES["test"]]
+        item_aliases = _ALIASES["test"] | {"item", "items", "testitems", "testparameters"}
+        item_headers = [cell for cell in header if _norm(cell["text"]) in item_aliases]
+        if len(item_headers) > 1:
+            continue
         item_column = item_headers[0]["column"] if len(item_headers) == 1 else None
         if batch_span == 2 and not item_column:
             item_column = batch_column + 1
@@ -379,6 +382,12 @@ def _timepoint_observations(section):
                        and batch_column < cell["column"] < min(time_columns)]
             if len(unnamed) == 1:
                 item_column = unnamed[0]["column"]
+        if item_column is None and any(
+                cell["text"].strip() and cell["column"] != batch_column
+                and cell["column"] < min(time_columns) for cell in header):
+            # An unrecognised populated column may label different analytes.
+            # Discarding it would merge unrelated measurements into a series.
+            continue
         if batch_column in time_columns or item_column in time_columns:
             continue
         context = sources[start-1] if start > 0 and not sources[start-1].get("source_ref", {}).get("table") else None
