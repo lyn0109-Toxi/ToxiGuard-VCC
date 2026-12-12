@@ -114,7 +114,7 @@ class CTDReadingUI(unittest.TestCase):
         self.assertEqual(len(outcomes["equivalence"]["bioequivalence"]), 1)
         self.assertEqual(json.loads(cache["exports"]["ko"]["json"])["outcomes"], outcomes)
         self.assertEqual(page.tabs[0].label, "시험항목·기준")
-        for domain in ("equivalence", "stability", "shelf_life", "quality"):
+        for domain in ("equivalence", "quality", "stability", "shelf_life"):
             page.radio(key="ctd_outcomes_domain").set_value(domain)
             clean(page)
             self.assertEqual(page.session_state[STATE_KEY], records)
@@ -123,7 +123,11 @@ class CTDReadingUI(unittest.TestCase):
         page.button(key="ctd_clear").click()
         clean(page)
         self.assertNotIn("_ctd_analysis_cache", page.session_state)
-        self.assertFalse(any(key.startswith("ctd_outcomes_") for key in page.session_state.filtered_state))
+        self.assertNotIn("ctd_outcomes_domain", page.session_state)
+        page.session_state[STATE_KEY] = import_documents([{"name": "fresh-session.txt", "content": FIRST}])
+        clean(page)
+        self.assertEqual(page.radio(key="ctd_outcomes_domain").value, "quality")
+        self.assertEqual(page.session_state["_ctd_analysis_cache"]["outcomes"]["shelf_life"]["claims"], [])
 
     def test_summary_graphics_replace_default_excerpts_without_losing_sources(self):
         page = start()
