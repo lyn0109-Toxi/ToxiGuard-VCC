@@ -112,7 +112,7 @@ manufacturing, physical/in-process controls, quality, dissolution and packaging.
 Original table cells, repeated metadata and OCR candidates remain traceable.
 Select a figure to compare its unverified text with a local crop of the original.
 
-The **CTD key results** dashboard above the tabs turns the imported evidence into
+The **Document summary** tab's **CTD key results** dashboard turns the imported evidence into
 four selectable views: quality, equivalence, stability and shelf life. Quality
 keeps drug-substance and drug-product results separate and plots a criterion band
 only when the source's units and reporting basis permit comparison. Stability
@@ -125,6 +125,26 @@ dissolution profiles and reported f2 values keep their distinct meanings. Missin
 evidence and OCR values awaiting source verification remain visible. Source
 locators are available in closed details, and the structured review export includes
 the dashboard data.
+
+The first view shows all identified test items and full literal criteria in
+substance/API and finished-product lanes. Select a test for its existing
+batch/time-point records and source evidence. Short entrance animations respect
+both the motion toggle and the operating system's reduced-motion preference.
+
+The same reading desk accepts CTA quality dossiers and Investigator's Brochures.
+Document families are identified from body evidence; filenames are hints. IB
+local chapter numbers are retained as source numbers rather than CTD modules.
+IB cards organise product/composition, pharmacology, ADME, toxicology, human
+experience, safety, storage and development plans. Full statement units and
+source locators remain linked, with planned studies and literature contexts
+distinguished. Change tables/forms remain supporting documents and do not feed
+automatic result comparisons or determine the current IB version. Legacy DOC
+and protected SYMDOCX require a readable PDF or standard DOCX export.
+
+Structure references: [ICH E6(R3), Appendices A/B](https://www.ema.europa.eu/en/documents/scientific-guideline/ich-e6-r3-guideline-good-clinical-practice-gcp-step-5_en.pdf),
+[21 CFR 312.23](https://www.ecfr.gov/current/title-21/chapter-I/subchapter-D/part-312/subpart-B/section-312.23),
+and [EMA investigational-product quality documentation](https://www.ema.europa.eu/en/documents/scientific-guideline/guideline-requirements-chemical-and-pharmaceutical-quality-documentation-concerning-investigational-medicinal-products-clinical-trials-revision-2_en.pdf).
+Topic coverage is a reading aid, not regulatory completeness or clinical safety.
 
 Negated, corrected, planned or criterion-only confidence-interval wording is
 retained as an unresolved candidate instead of a measured interval. Unestablished

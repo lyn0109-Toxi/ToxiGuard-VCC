@@ -105,7 +105,7 @@ def empty_review_header(lang='ko', *, animate=True):
     from nora_character import nora_companion_html
     character=nora_companion_html(lang,state='idle',compact=True,caption='',animate=animate)
     steps=(_t(lang,'문서 가져오기','Import'),_t(lang,'데이터 비교','Compare'),_t(lang,'근거 확인','Inspect sources'))
-    return STYLE+'<header class="ctdv-empty"><div><div class="ctdv-kicker"><i></i> VCC / CTD READING DESK</div><h2>'+_t(lang,'시험항목과 기준을, 한눈에.','Tests and criteria at a glance.')+'</h2><p>'+_t(lang,'문서를 넣으면 제품·시험·배치 데이터를 연결합니다.','Import a document to connect products, tests and batch data.')+'</p><div class="ctdv-workflow">'+''.join('<span><i>'+str(index+1).zfill(2)+'</i>'+step+'</span>' for index,step in enumerate(steps))+'</div></div><div class="ctdv-companion">'+character+'</div></header>'
+    return STYLE+'<header class="ctdv-empty"><div><div class="ctdv-kicker"><i></i> VCC / CTD · CTA · IB</div><h2>'+_t(lang,'시험항목과 기준을, 한눈에.','Tests and criteria at a glance.')+'</h2><p>'+_t(lang,'제품·품질·독성·임상 자료를 문서 구조에 맞춰 연결합니다.','Connect product, quality, toxicology and clinical data using the source structure.')+'</p><div class="ctdv-workflow">'+''.join('<span><i>'+str(index+1).zfill(2)+'</i>'+step+'</span>' for index,step in enumerate(steps))+'</div></div><div class="ctdv-companion">'+character+'</div></header>'
 
 
 def field_distribution(facts, lang='ko'):

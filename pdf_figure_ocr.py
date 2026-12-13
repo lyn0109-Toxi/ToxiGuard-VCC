@@ -72,7 +72,13 @@ def _diagram_like(image):
     if light < .35 or dark > .48:
         return False, 'continuous_tone_photo'
     if dark < .0003:
-        return False, 'blank_figure'
+        # Rasterised source tables can use grey type with no near-black ink.
+        # Treat only sparse, visibly contrasting marks on mostly white paper
+        # as that exception; continuous-tone/large shaded regions keep the
+        # photo and blank guards instead of sending every pale image to OCR.
+        grey_ink = float((pixels.max(axis=2) < 220).mean())
+        if light < .65 or not .0003 <= grey_ink <= .20:
+            return False, 'blank_figure'
     return True, ''
 
 

@@ -139,10 +139,12 @@ def _state(section: dict, rows: list[dict]) -> str:
     nonheading = [text for text in texts if not re.match(r"^\s*(?:3\.2\.[SPAR]|2\.3|Module\s*[1-5]|모듈\s*[1-5])", text, re.I)]
     if not nonheading:
         return "heading"
-    return "unclassified" if kind != "content" or not section.get("code") else "body"
+    return "unclassified" if kind != "content" or (not section.get("code") and section.get("heading_scheme") != "source_heading") else "body"
 
 
 def _title(section: dict, topics: list[dict], lang: str) -> str:
+    if section.get("document_family") in {"ib", "protocol", "quality_document", "amendment", "template"} and section.get("title"):
+        return ((section.get("source_number", "") + " · ") if section.get("source_number") else "") + _text(section["title"])[:240]
     code = _text(section.get("code"))
     valid = re.fullmatch(r"[1-5](?:\.[A-Z0-9]{1,3}){0,5}", code, re.I)
     if valid:
