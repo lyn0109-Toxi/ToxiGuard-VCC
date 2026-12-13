@@ -14,6 +14,8 @@ import re
 from typing import Any
 from unicodedata import normalize
 
+from document_profile import classify_document, source_heading, REFERENCES as DOCUMENT_REFERENCES
+
 MAX_DOCUMENTS = 50
 MAX_UNITS = 8000
 MAX_TOTAL_CHARS = 1_000_000
@@ -203,7 +205,7 @@ def _quality_scope(text: str, location: str, reference: dict) -> dict | None:
 
 
 def _split_unit(text: str, toc_context: bool = False, *, structural_heading: bool = False,
-                structured_table: bool = False) -> tuple[list[dict], bool]:
+                structured_table: bool = False, profile: dict | None = None) -> tuple[list[dict], bool]:
     lines = text.splitlines(keepends=True)
     pieces = []
     current = None
@@ -211,21 +213,26 @@ def _split_unit(text: str, toc_context: bool = False, *, structural_heading: boo
     for line in lines:
         plain = line.rstrip("\r\n")
         heading = None if structured_table else _heading(plain)
-        source_heading = not structured_table and (_source_title(plain) or (structural_heading and len(plain) <= 240 and "\t" not in plain))
+        local_heading = None if structured_table else source_heading(plain, profile or {})
+        if profile and not profile.get("ctd_numbering", True) and heading and not re.match(r"^(?:3\.2|2\.3)\.[SP](?:\.|$)", heading[0]) and not _MODULE.match(plain):
+            # IB/CTA local chapter 2.3, 4.2 and 5.1 are not CTD modules.
+            heading = None
+        source_title = not structured_table and (local_heading or _source_title(plain) or (structural_heading and len(plain) <= 240 and "\t" not in plain))
         # A legacy chapter such as "4.1 Stability" must keep its source title;
         # numeric resemblance alone does not establish an ICH module.
-        if _source_title(plain):
+        if local_heading or _source_title(plain):
             heading = None
         toc = bool(_TOC_TITLE.match(plain) or (heading and _TOC_LEADER.search(plain)))
         reference = bool(heading and _xref_only(plain))
-        if (not structured_table and _TOC_TITLE.match(plain)) or heading or source_heading:
+        if (not structured_table and _TOC_TITLE.match(plain)) or heading or source_title:
             if current:
                 pieces.append(current)
-            code, title = heading if heading else ("", plain.strip())
+            code, title = heading if heading else ("", local_heading["title"] if local_heading else plain.strip())
             current = {"offset": offset, "text": line, "code": code if not reference else "", "title": title,
                        "kind": "toc" if toc else "unclassified" if reference else "content",
                        "heading_text": plain, "heading_only": bool(heading and not reference),
-                       "heading_scheme": "ctd" if heading else "source_heading"}
+                       "heading_scheme": "ctd" if heading else "source_heading",
+                       "source_number": local_heading.get("source_number", "") if local_heading else ""}
         elif current:
             current["text"] += line
         else:
@@ -326,7 +333,8 @@ def _sections(doc: dict, units: list[dict], budget: dict) -> list[dict]:
         pieces, toc_context = _split_unit(
             text, toc_context,
             structural_heading=type(reference.get("heading_level")) is int and 0 <= reference["heading_level"] <= 8,
-            structured_table=reference.get("format") == "pdf" and type(reference.get("table")) is int)
+            structured_table=type(reference.get("table")) is int and (reference.get("format") == "pdf" or not doc.get("profile", {}).get("ctd_numbering", True)),
+            profile=doc.get("profile"))
         for piece_index, piece in enumerate(pieces):
             if not piece["text"].strip():
                 continue
@@ -369,6 +377,9 @@ def _sections(doc: dict, units: list[dict], budget: dict) -> list[dict]:
                            "document_id": doc["id"], "document_name": doc["name"], "location": location, "text": "", "summary": [],
                            "source_ref": deepcopy(reference), "kind": previous["kind"] if previous else piece["kind"], "heading_text": piece.get("heading_text", ""),
                            "source_units": [], "line_sources": [], "limited": False, "toc_candidate": piece.get("toc_candidate", False)}
+                if piece.get("source_number") or (previous and previous.get("source_number")):
+                    current["source_number"] = piece.get("source_number") or previous["source_number"]
+                current["document_family"] = doc.get("profile", {}).get("family", "unknown")
                 if previous:
                     current["continuation_of"] = previous.get("continuation_of", previous["id"])
                 if piece.get("heading_scheme") == "source_heading" or (previous and previous.get("heading_scheme") == "source_heading"):
@@ -561,7 +572,7 @@ def build_ctd_review(documents: list[dict], scope: str = "quality") -> dict:
     if scope not in SCOPES or not isinstance(documents, list) or any(not isinstance(item, dict) for item in documents):
         raise ValueError("Use document records and a supported CTD review scope")
     output = {"scope": scope, "documents": [], "identity": {}, "composition": [], "conflicts": [], "sections": [], "checklist": [], "risks": [],
-              "limited": len(documents) > MAX_DOCUMENTS, "references": deepcopy(list(REFERENCES)),
+              "limited": len(documents) > MAX_DOCUMENTS, "references": deepcopy(list(REFERENCES) + list(DOCUMENT_REFERENCES)),
               "review_status": "source_review_only; applicability_and_regulatory_completeness_not_determined"}
     ids = set()
     budget = {"units": 0, "chars": 0, "sections": 0}
@@ -576,6 +587,7 @@ def build_ctd_review(documents: list[dict], scope: str = "quality") -> dict:
         units = result.get("units", [])
         doc = {"id": document_id, "file_id": document_id, "name": name, "status": status, "truncated": bool(result.get("truncated")),
                "units_read": 0, "characters": 0, "limitations": [], "limited": False}
+        doc["profile"] = classify_document(name, result)
         doc["pdf_pages"] = result.get("pdf_pages") if type(result.get("pdf_pages")) is int and result["pdf_pages"] >= 0 else None
         doc["textless_pages"] = [page for page in result.get("textless_pages", []) if type(page) is int and page > 0][:1000] if isinstance(result.get("textless_pages", []), list) else []
         doc["ocr_pages"] = [page for page in result.get("ocr_pages", []) if type(page) is int and page > 0][:1000] if isinstance(result.get("ocr_pages", []), list) else []
@@ -605,11 +617,15 @@ def build_ctd_review(documents: list[dict], scope: str = "quality") -> dict:
     output["limited"] |= composition_limited
     output["identity"], output["conflicts"] = _identity(output["sections"], output["composition"])
     output["risks"].extend(_gap_risks(output["sections"], scope))
+    # Only CTD/unknown input participates in legacy CTD coverage navigation.
+    # Confirmed IB/quality dossiers/forms get their own topic inventory.
+    ctd_documents = {doc["id"] for doc in output["documents"] if doc["profile"]["ctd_numbering"] or doc["profile"].get("explicit_ctd_anchors")}
+    output["ctd_checklist_applicable"] = bool(ctd_documents) or not output["documents"]
     for item in CHECKLIST:
-        related = [section for section in output["sections"] if _belongs(section["code"], item["code"])]
+        related = [section for section in output["sections"] if section["document_id"] in ctd_documents and _belongs(section["code"], item["code"])]
         body = [section for section in related if section["kind"] == "content" and section["evidence_status"] == "body_located"]
         headers = [section for section in related if section["kind"] == "content"]
-        status = "out_of_scope" if not _in_scope(item["code"], scope) else "located" if any(not section["limited"] for section in body) else "partial" if body or headers else "not_identified"
+        status = "out_of_scope" if not output["ctd_checklist_applicable"] or not _in_scope(item["code"], scope) else "located" if any(not section["limited"] for section in body) else "partial" if body or headers else "not_identified"
         row = {**item, "status": status, "section_ids": [section["id"] for section in related]}
         row["evidence_status"] = "body_located" if body else "heading_or_reference_only" if headers else "toc_only" if related else "not_identified"
         output["checklist"].append(row)

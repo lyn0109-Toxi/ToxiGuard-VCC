@@ -13,19 +13,20 @@ from pypdf import PdfReader,PdfWriter
 from pypdf.generic import DecodedStreamObject,DictionaryObject,NameObject,NumberObject
 from document_insights import _row_unit
 from pdf_extraction import extract_pdf
-from pdf_figure_ocr import figure_candidates
+from pdf_figure_ocr import figure_candidates, _diagram_like
 from validate_pdf_extraction import native_pdf,image_pdf,FakeOCR
 
 
-def mixed_pdf(*, photo=False):
+def mixed_pdf(*, photo=False, grey_table=False):
     writer=PdfWriter();writer.add_page(PdfReader(io.BytesIO(native_pdf())).pages[0]);page=writer.pages[0]
     image=Image.new('RGB',(600,400),'#888888' if photo else 'white')
     if not photo:
         draw=ImageDraw.Draw(image)
-        draw.rectangle((50,50,550,150),outline='black',width=3)
-        draw.rectangle((50,230,550,350),outline='black',width=3)
-        draw.line((300,150,300,230),fill='black',width=3)
-        draw.text((70,80),'Kneading 220 rpm',fill='black');draw.text((70,260),'Time 100 sec',fill='black')
+        ink='#999999' if grey_table else 'black'
+        draw.rectangle((50,50,550,150),outline=ink,width=3)
+        draw.rectangle((50,230,550,350),outline=ink,width=3)
+        draw.line((300,150,300,230),fill=ink,width=3)
+        draw.text((70,80),'Kneading 220 rpm',fill=ink);draw.text((70,260),'Time 100 sec',fill=ink)
     obj=DecodedStreamObject();obj.set_data(image.tobytes())
     obj.update({NameObject('/Type'):NameObject('/XObject'),NameObject('/Subtype'):NameObject('/Image'),
                 NameObject('/Width'):NumberObject(600),NameObject('/Height'):NumberObject(400),
@@ -122,6 +123,40 @@ class FigureOCRChecks(unittest.TestCase):
         engine=FigureEngine();units,meta,_=extract(mixed_pdf(photo=True),engine)
         self.assertTrue(units);self.assertEqual(engine.calls,[])
         self.assertEqual(meta['figure_ocr_skipped_regions'][0]['reason'],'continuous_tone_photo')
+
+    def test_grey_raster_table_is_read_without_changing_native_evidence(self):
+        content=mixed_pdf(grey_table=True)
+        with patch('pdf_figure_ocr.figure_candidates',return_value=([],[])):
+            baseline,_,_=extract(content,FigureEngine())
+        engine=FigureEngine();units,meta,limited=extract(content,engine)
+        native=[unit for unit in units if unit['source_ref'].get('text_mode')!='ocr_figure']
+        figures=[unit for unit in units if unit['source_ref'].get('text_mode')=='ocr_figure']
+        self.assertFalse(limited);self.assertEqual(native,baseline)
+        self.assertEqual(len(engine.calls),1);self.assertEqual(len(figures),1)
+        self.assertIn('220rpm',figures[0]['text'])
+        self.assertEqual(figures[0]['source_ref']['verification'],'ocr_unverified')
+        self.assertEqual(meta['figure_ocr_skipped_regions'],[])
+
+    def test_blank_and_near_white_images_remain_blank(self):
+        for color in ('white','#f9f9f9'):
+            with self.subTest(color=color):
+                self.assertEqual(_diagram_like(Image.new('RGB',(600,400),color)),(False,'blank_figure'))
+        noise=Image.new('RGB',(600,400),'white')
+        ImageDraw.Draw(noise).point((20,20),fill='#999999')
+        self.assertEqual(_diagram_like(noise),(False,'blank_figure'))
+
+    def test_grey_exception_does_not_admit_dark_or_large_continuous_tone_regions(self):
+        for color in ('#888888','#101010'):
+            with self.subTest(color=color):
+                self.assertEqual(_diagram_like(Image.new('RGB',(600,400),color)),(False,'continuous_tone_photo'))
+        pale=Image.new('RGB',(600,400),'white')
+        draw=ImageDraw.Draw(pale)
+        # A large bright photographic/shaded region has no near-black ink,
+        # but it is not sparse print on white paper.
+        for x in range(300):
+            shade=150+x//6
+            draw.line((x,0,x,399),fill=(shade,shade,shade))
+        self.assertFalse(_diagram_like(pale)[0])
 
     def test_signature_only_recognition_is_not_added_as_document_content(self):
         units,meta,_=extract(mixed_pdf(),FigureEngine(signature=True))

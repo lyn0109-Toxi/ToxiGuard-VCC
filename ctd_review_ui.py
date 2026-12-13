@@ -24,12 +24,14 @@ from document_data_inventory_ui import render as render_document_data
 from ctd_visual_dashboard import category_cards, review_passport, empty_review_header
 from ctd_outcomes import SCHEMA_VERSION as OUTCOMES_BUILD, build_ctd_outcomes, outcomes_memo
 from ctd_outcomes_ui import render as render_outcomes
+from clinical_document import BUILD as CLINICAL_BUILD, build_clinical_documents, clinical_memo
+from clinical_document_ui import profile_strip, render as render_clinical_documents
 
 
 STATE_KEY = "ctd_reading_documents"
 MAX_DOCUMENTS = 10
 MAX_TOTAL_BYTES = 100 * 1024 * 1024
-ANALYSIS_BUILD = "2026-12-12.1-validation-evidence-holds"
+ANALYSIS_BUILD = "2026-12-12.2-cta-ib-source-profiles"
 SCOPES = {
     "quality": ("품질 전체 · 원료 + 완제", "Quality · substance + product"),
     "substance": ("원료의약품 · 3.2.S", "Drug substance · 3.2.S"),
@@ -80,7 +82,7 @@ def _clear() -> None:
     st.session_state.pop("_vcc_comparison_choices", None)
     st.session_state.pop("_vcc_intelligence_choices", None)
     for key in list(st.session_state):
-        if key.startswith(("ctd_overview_", "ctd_test_catalog_", "ctd_document_data_", "ctd_outcomes_")):
+        if key.startswith(("ctd_overview_", "ctd_test_catalog_", "ctd_document_data_", "ctd_outcomes_", "ctd_clinical_")):
             st.session_state.pop(key, None)
     st.session_state["ctd_upload_epoch"] = st.session_state.get("ctd_upload_epoch", 0) + 1
 
@@ -88,20 +90,27 @@ def _clear() -> None:
 def _analysis(records, scope):
     """Reuse source analysis within this session, never in a shared cache."""
     from pdf_semantic_data import SEMANTIC_BUILD
-    signature = sha256(json.dumps([ANALYSIS_BUILD, SEMANTIC_BUILD, OUTCOMES_BUILD, scope, [(record["file_id"],record["name"],record["result"]) for record in records]],
+    signature = sha256(json.dumps([ANALYSIS_BUILD, SEMANTIC_BUILD, OUTCOMES_BUILD, CLINICAL_BUILD, scope, [(record["file_id"],record["name"],record["result"]) for record in records]],
                                   ensure_ascii=False, sort_keys=True).encode()).hexdigest()
     cached = st.session_state.get("_ctd_analysis_cache", {})
     if cached.get("signature") != signature:
         report = build_ctd_review(records, scope)
-        metrics = extract_ctd_metrics(report.get("sections", []))
-        intelligence = build_document_intelligence(report, metrics)
+        supporting_ids = {d["id"] for d in report["documents"] if d.get("profile", {}).get("family") in {"amendment", "template"}}
+        analytical_report = {**report, "sections": [s for s in report["sections"] if s["document_id"] not in supporting_ids],
+                             "documents": [d for d in report["documents"] if d["id"] not in supporting_ids]}
+        analytical_records = [r for r in records if r["file_id"] not in supporting_ids]
+        metrics = extract_ctd_metrics(analytical_report.get("sections", []))
+        intelligence = build_document_intelligence(analytical_report, metrics)
         document_data = build_document_inventory(records, composition=intelligence['quality'].get('composition', []))
+        analytical_data = build_document_inventory(analytical_records, composition=intelligence['quality'].get('composition', [])) if supporting_ids else document_data
         from pdf_semantic_data import merge_pdf_quality
-        intelligence['quality'] = merge_pdf_quality(intelligence['quality'], document_data)
-        outcomes = build_ctd_outcomes(report, metrics=metrics, intelligence=intelligence,
-                                      document_data=document_data)
+        intelligence['quality'] = merge_pdf_quality(intelligence['quality'], analytical_data)
+        outcomes = build_ctd_outcomes(analytical_report, metrics=metrics, intelligence=intelligence,
+                                      document_data=analytical_data)
+        clinical_documents = build_clinical_documents(report, intelligence)
         cached = {"signature": signature, "report": report, "metrics": metrics,
                   "intelligence": intelligence, "document_data": document_data, "outcomes": outcomes,
+                  "clinical_documents": clinical_documents, "supporting_document_ids": sorted(supporting_ids),
                   "digests": {}, "exports": {}, "overviews": {}}
         st.session_state["_ctd_analysis_cache"] = cached
     return cached
@@ -196,16 +205,18 @@ def summary_memo(report: dict, metrics: list[dict], lang: str = "ko", *, intelli
 
 def _import_panel(lang: str, *, expanded: bool) -> None:
     bi = lambda ko, en: ko if lang == "ko" else en
-    label = bi("CTD 가져오기 · 파일 선택", "Import CTD · choose files") if expanded else bi("CTD 다시 가져오기 · 파일 선택", "Replace CTD · choose files")
+    label = bi("CTD·CTA·IB 가져오기 · 파일 선택", "Import CTD / CTA / IB · choose files") if expanded else bi("문서 다시 가져오기 · 파일 선택", "Replace documents · choose files")
     with st.expander(label, expanded=expanded):
-        uploads = st.file_uploader(bi("CTD 문서 · 선택한 파일 순서대로 정리", "CTD documents · arranged in selected file order"),
+        uploads = st.file_uploader(bi("CTD·CTA·IB 문서 · 선택한 파일 순서대로 정리", "CTD / CTA / IB · arranged in selected file order"),
                                   type=["pdf", "docx", "xlsx", "txt"], accept_multiple_files=True,
                                   max_upload_size=20, key=f"ctd_upload_{st.session_state.get('ctd_upload_epoch', 0)}")
         st.caption(bi("최대 10개 · 파일당 20 MB · 합계 100 MB. 문서 안의 순서는 유지됩니다. PDF는 파일당 최대 120쪽이며, 큰 CTD는 섹션별로 나눠 주세요.",
                       "Up to 10 files · 20 MB each · 100 MB total. Source order is retained. PDFs are read up to 120 pages each; split large dossiers by section."))
         st.caption(bi("PDF의 본문·표와 스캔된 쪽을 자동으로 읽습니다. 자동 인식한 숫자와 표의 연결은 원문 확인 전입니다.",
                       "PDF text, tables and scanned pages are read automatically. OCR numbers and table alignment await source verification."))
-        run = st.button(bi("CTD 가져와 요약하기", "Import and summarise CTD"), type="primary",
+        st.caption(bi("본문으로 문서 유형을 구분합니다. IB 본문과 변경대비표는 따로 정리합니다. 구형 .doc·보호된 .symdocx는 PDF 또는 일반 DOCX로 저장해 가져오세요.",
+                      "Document types are identified from content. IB bodies and change tables stay separate. Save legacy .doc or protected .symdocx as PDF or standard DOCX before importing."))
+        run = st.button(bi("문서 가져와 요약하기", "Import and summarise documents"), type="primary",
                         key="ctd_import", icon=":material/auto_stories:", disabled=not uploads)
         registered = st.session_state.get("customer_document_intake", {}).get("files", {})
         # Receipt records are reused only after an explicit selection and action.
@@ -338,10 +349,15 @@ def _data(metrics: list[dict], lang: str) -> None:
 def _gaps(report: dict, metrics: list[dict], lang: str) -> None:
     bi = lambda ko, en: ko if lang == "ko" else en
     rows = report.get("checklist", [])
-    st.caption(bi("ICH M4 / M4Q(R1) 구조와 가져온 본문을 대조합니다. 미식별은 현재 파일에서 근거를 찾지 못했다는 뜻입니다. 신청 유형·지역별 적용성, 별도 파일과 상호참조를 확인해야 합니다.",
-                  "The imported body is mapped to ICH M4 / M4Q(R1). Not identified means no evidence located in these inputs. Confirm applicability, regional requirements, other files and cross-references."))
-    st.html(checklist_map([row for row in rows if len(row["code"].split(".")) <= 4], lang))
-    details = [row for row in rows if len(row["code"].split(".")) > 4]
+    ctd_applicable = report.get("ctd_checklist_applicable", True)
+    if ctd_applicable:
+        st.caption(bi("ICH M4 / M4Q(R1) 구조와 가져온 본문을 대조합니다. 미식별은 현재 파일에서 근거를 찾지 못했다는 뜻입니다. 신청 유형·지역별 적용성, 별도 파일과 상호참조를 확인해야 합니다.",
+                      "The imported body is mapped to ICH M4 / M4Q(R1). Not identified means no evidence located in these inputs. Confirm applicability, regional requirements, other files and cross-references."))
+        st.html(checklist_map([row for row in rows if len(row["code"].split(".")) <= 4], lang))
+    else:
+        st.info(bi("이 자료는 IB·기시법·품질자료 등 원문 구조로 검토합니다. CTD 전체 모듈의 미식별을 이 파일의 누락으로 표시하지 않습니다.",
+                   "These documents use their source structure. Unidentified CTD modules are not treated as missing from this IB or quality document."))
+    details = [row for row in rows if len(row["code"].split(".")) > 4] if ctd_applicable else []
     if details:
         with st.expander(bi("규격·시험법·배치·안정성 세부 항목 확인", "Inspect detailed specifications, methods, batches and stability")):
             st.html(checklist_map(details, lang))
@@ -419,8 +435,8 @@ def render(lang: str = "ko") -> None:
         _import_panel(lang, expanded=True)
     records = st.session_state.get(STATE_KEY, [])
     if not records:
-        st.info(bi("문서를 가져오면 제품·성분, 원료·완제품 관리항목, 독성시험과 보완 전략을 정리합니다. 명시되지 않은 값은 미식별로 표시합니다.",
-                   "Import documents to organise product/ingredient information, controls, toxicology studies and resolution strategies. Unstated values remain unidentified."))
+        st.info(bi("CTD·CTA·IB에서 제품·성분, 시험항목·기준, 독성·임상·안전성 정보를 정리합니다. 본문·변경표·계획은 구분해서 보여줍니다.",
+                   "Organise product, test criteria, toxicology, clinical and safety information from CTD / CTA / IB. Bodies, amendments and plans stay distinct."))
         return
     if any(pdf_needs_refresh(record) for record in records):
         from nora_character import nora_status_html
@@ -443,9 +459,13 @@ def render(lang: str = "ko") -> None:
     if lang not in analysis["overviews"]:
         analysis["overviews"][lang] = build_document_overview(report, metrics, intelligence, lang, document_data=analysis["document_data"])
     overview = analysis["overviews"][lang]
-    st.html(review_passport(overview,report,intelligence['quality'],lang,animate=st.session_state.get('vcc_motion_preference',True)))
-    render_outcomes(analysis["outcomes"], lang, prefix="ctd_outcomes",
-                    animate=st.session_state.get('vcc_motion_preference', True))
+    profile_strip(report, lang)
+    clinical = analysis["clinical_documents"]
+    has_clinical = any(d.get("profile", {}).get("family") in {"ib", "protocol", "amendment", "template"} for d in clinical["documents"])
+    if has_clinical:
+        render_clinical_documents(clinical, lang, animate=st.session_state.get('vcc_motion_preference', True))
+    else:
+        st.html(review_passport(overview,report,intelligence['quality'],lang,animate=st.session_state.get('vcc_motion_preference',True)))
     display_report = {**report, "conflicts": intelligence["profile_conflicts"],
                       "risks": [risk for risk in report.get("risks", []) if risk.get("id") not in intelligence["excluded_identity_conflict_ids"]]}
     tabs = st.tabs([bi("시험항목·기준", "Tests and criteria"), bi("문서 요약", "Document summary"), bi("전체 문서 데이터", "All document data"), bi("문서 비교", "Document comparison"), bi("문서 순서 · 섹션 요약", "Document order · summaries"), bi("누락 · 검토 신호", "Gaps · review signals")])
@@ -454,6 +474,9 @@ def render(lang: str = "ko") -> None:
         with st.expander(bi('추출한 수치 전체','All extracted numeric records'),expanded=False):
             _data(metrics,lang)
     with tabs[1]:
+        if not has_clinical or intelligence["quality"].get("controls") or metrics:
+            render_outcomes(analysis["outcomes"], lang, prefix="ctd_outcomes",
+                            animate=st.session_state.get('vcc_motion_preference', True))
         _overview(report, metrics, lang, overview)
     with tabs[2]:
         render_document_data(analysis["document_data"], lang, records=records)
@@ -477,9 +500,10 @@ def render(lang: str = "ko") -> None:
     with st.expander(bi("제품 세부정보·가져오기 현황", "Product details and import status"), expanded=False):
         st.html(identity_cards(intelligence["quality"].get("identity", {}), lang))
         st.html('<div class="ctd-stats">' + ''.join(f'<span><b>{count}</b>{escape(label)}</span>' for count, label in stats) + '</div>')
-    if not intelligence["quality"].get("identity", {}).get("product") and not intelligence["quality"].get("identity", {}).get("ingredient"):
-        st.warning(bi("이 문서가 어떤 제품의 CTD인지 아직 식별하지 못했습니다. 제품·성분 표기와 가이드라인·서식 여부를 확인하세요. 섹션 식별은 제품의 실제 제출 근거 확보와 별개입니다.",
-                      "The CTD product has not been identified. Check product/ingredient wording and whether the source is guidance or a template. Located headings do not establish product-specific submission evidence."))
+    clinical_identity = any(f["key"] in {"product", "ingredient"} for d in clinical["documents"] for f in d["metadata"])
+    if not clinical_identity and not intelligence["quality"].get("identity", {}).get("product") and not intelligence["quality"].get("identity", {}).get("ingredient"):
+        st.warning(bi("이 문서의 제품·성분을 아직 식별하지 못했습니다. 표기와 문서 유형·양식 여부를 확인하세요. 섹션 식별은 제품의 실제 근거 확보와 별개입니다.",
+                      "Product / ingredient information has not been identified. Check wording and document type. Located headings do not establish product-specific evidence."))
     if report.get("limited"):
         st.warning(bi("추출되지 않았거나 일부만 읽은 내용이 있습니다. 미식별 항목은 원본·OCR·나머지 분할 파일에서 확인하세요.",
                       "Some input is unreadable or only partly extracted. Check unidentified items in the originals, OCR text and remaining parts."))
@@ -507,9 +531,10 @@ def render(lang: str = "ko") -> None:
     st.divider()
     download, clear = st.columns([3, 1])
     if lang not in analysis["exports"]:
-        snapshot = {**report, "metrics": metrics, "document_intelligence": intelligence, "document_data": analysis["document_data"], "outcomes": analysis["outcomes"], "section_digests": list(analysis["digests"][lang].values()),
+        snapshot = {**report, "metrics": metrics, "document_intelligence": intelligence, "document_data": analysis["document_data"], "outcomes": analysis["outcomes"], "clinical_documents": clinical,
+                    "supporting_document_ids": analysis["supporting_document_ids"], "section_digests": list(analysis["digests"][lang].values()),
                     "document_overview": overview, "summary_method": "source_linked_category_summary", "review_status": "unconfirmed"}
-        analysis["exports"][lang] = {"memo":outcomes_memo(analysis["outcomes"], lang)+"\n\n"+overview_memo(overview)+"\n\n"+summary_memo(display_report, metrics, lang, intelligence=intelligence),
+        analysis["exports"][lang] = {"memo":clinical_memo(clinical, lang)+"\n\n"+outcomes_memo(analysis["outcomes"], lang)+"\n\n"+overview_memo(overview)+"\n\n"+summary_memo(display_report, metrics, lang, intelligence=intelligence),
                                      "json":json.dumps(snapshot, ensure_ascii=False, indent=2)}
     download.download_button(bi("섹션 요약·확인 메모 받기", "Download summaries and review memo"),
                              analysis["exports"][lang]["memo"], file_name="VCC_CTD_summary.md",
