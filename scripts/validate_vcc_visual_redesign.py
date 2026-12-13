@@ -77,5 +77,19 @@ class VisualShellChecks(unittest.TestCase):
             self.assertIn('vcc-nora',markup(page),route)
         self.assertTrue(motion_style(True));self.assertTrue(motion_style(False))
 
+    def test_workspace_header_is_html_not_markdown_code(self):
+        for route in ('method','validation'):
+            for language in ('ko','en'):
+                with self.subTest(route=route,language=language):
+                    page=AppTest.from_file(str(APP),default_timeout=45)
+                    page.query_params.update({'enter':'1','page':route,'lang':language});clean(page)
+                    header=[element.proto.body for element in page.get('html')
+                            if 'class="vcc-workspace-header"' in element.proto.body]
+                    self.assertEqual(len(header),1)
+                    self.assertIn('class="vcc-nora vcc-nora--compact"',header[0])
+                    self.assertIn('data:image/png;base64,',header[0])
+                    self.assertFalse(any('<header class="vcc-workspace-header"' in element.value
+                                         for element in page.markdown))
+
 
 if __name__=='__main__':unittest.main(verbosity=2)

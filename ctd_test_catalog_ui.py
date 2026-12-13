@@ -1,6 +1,7 @@
-"""List-first, selectable quality catalogue for the CTD reading desk."""
+"""Compact source comparison, with exact source records in closed details."""
 from hashlib import sha256
 from html import escape
+from base64 import b64encode
 import json
 import re
 
@@ -9,8 +10,9 @@ import streamlit as st
 
 from ctd_test_catalog import build_test_catalog, filter_test_catalog
 from document_intelligence_ui import _control_record, _evidence
-from ctd_test_catalog_visuals import (summary_html, lane_header_html, criterion_html,
-                                      requires_verification, planned_record)
+from ctd_comparison_board import build_comparison_board, verification_required as requires_verification, is_planned as planned_record
+from ctd_comparison_component import render_board, picked_cell
+from ctd_comparison_visuals import entity_comparison_html, evidence_flow_html
 
 
 def _t(lang, ko, en):
@@ -160,81 +162,121 @@ def _navigation(entries, event, prefix, context, *, final=False):
     return next((entry for entry in entries if entry['id'] == navigation.get('entry_id')), None)
 
 
-def _visual_catalog(entries, lang, prefix, context, selected):
-    """Native test buttons with full, wrapping literal criteria in two lanes."""
-    animate = st.session_state.get('vcc_motion_preference', True)
-    ui_key = 'catalog_visual_' + sha256((prefix+context).encode()).hexdigest()[:16]
-    st.html(summary_html(entries,lang,animate=animate))
-    st.html('<style>.st-key-'+ui_key+' [data-testid="stButton"] button{justify-content:flex-start;text-align:left;border:0;background:transparent;padding:0;width:100%;min-height:0;color:#28584f;font-size:.9rem;font-weight:650;box-shadow:none}.st-key-'+ui_key+' [data-testid="stButton"] button p{text-align:left;white-space:normal;overflow-wrap:anywhere;line-height:1.6}.st-key-'+ui_key+' [data-testid="stButton"] button:hover{color:#158c76;background:#f4f9f5}.st-key-'+ui_key+' [class*="st-key-'+ui_key+'_item_"]{border:1px solid #dde8e0;border-radius:14px;padding:12px 14px;margin:0 0 10px;background:#fff;gap:0!important}</style>')
-    numbered = {entry['id']:index+1 for index,entry in enumerate(entries)}
+def _cell_for_entry(board, entry_id):
+    for row in board['rows']:
+        for cell in row['cells'].values():
+            if entry_id in cell['entry_ids']:
+                return cell, row
+    cell = board['unassigned']
+    return (cell, None) if entry_id in cell['entry_ids'] else (None, None)
 
-    def lane(entity):
-        group = [entry for entry in entries if (entry.get('entity') if entry.get('entity') in {'substance','product'} else 'unassigned') == entity]
-        st.html(lane_header_html(entity,group,lang,animate=animate))
-        if not group:
-            st.caption(_t(lang,'현재 표시 범위에서 식별한 항목이 없습니다.','No identified items in the displayed scope.'))
-        for index,entry in enumerate(group):
-            with st.container(key=f'{ui_key}_item_{entry["id"]}'):
-                test = str(entry.get('test') or _t(lang,'시험명 미식별','Test not identified'))
-                literal_label = re.sub(r'([`*_{}\[\]()#+.!|>~])',r'\\\1',test.replace('\\','\\\\'))
-                st.button(f'{numbered[entry["id"]]:02d}  {literal_label}  ↗',width='stretch',
-                          key=f'{ui_key}_pick_{entry["id"]}',
-                          on_click=_choose_visual,args=(prefix,context,entry['id']))
-                st.html(criterion_html(entry,lang,selected=bool(selected and selected['id']==entry['id']),
-                                       animate=animate,index=index))
-    with st.container(key=ui_key):
-        substance, product = st.columns(2,gap='large')
-        with substance: lane('substance')
-        with product: lane('product')
-        if any(entry.get('entity') not in {'substance','product'} for entry in entries):
-            lane('unassigned')
+
+def _component_pick(board, context, prefix, component_key):
+    state = st.session_state.get(component_key, {})
+    event = state.get('pick') if hasattr(state, 'get') else None
+    cell = picked_cell(board, event, context)
+    if cell:
+        _choose_visual(prefix, context, cell['entry_ids'][0])
+
+
+def _compact_catalog(board, visible, event, lang, prefix, context, selected):
+    cell, row = _cell_for_entry(board, selected['id']) if selected else (None, None)
+    key = f'{prefix}_board_{sha256((context+lang).encode()).hexdigest()[:16]}'
+    st.session_state[f'{prefix}_board_key'] = key
+    result = render_board(board, context, lang, key=key, selected_cell=cell['id'] if cell else None,
+                 animate=st.session_state.get('vcc_motion_preference', True),
+                 on_pick=lambda: _component_pick(board, context, prefix, key))
+    # A real component event invokes its callback before the rerun. Reading its
+    # state also supports a restored session; unknown/stale IDs are rejected.
+    state = st.session_state.get(key, {})
+    pending = result.get('pick') if hasattr(result, 'get') else None
+    if pending is None:
+        pending = state.get('pick') if hasattr(state, 'get') else None
+    token = json.dumps(pending, sort_keys=True, ensure_ascii=False, default=str) if pending else None
+    if token and token != st.session_state.get(f'{prefix}_last_board_event'):
+        chosen = picked_cell(board, pending, context)
+        if chosen:
+            _choose_visual(prefix, context, chosen['entry_ids'][0])
+        st.session_state[f'{prefix}_last_board_event'] = token
+    return _navigation(visible, event, prefix, context, final=True)
 
 
 def render(quality, lang='ko', *, prefix='ctd_test_catalog'):
-    entries=build_test_catalog(quality.get('controls',[]))
-    fingerprint=catalog_fingerprint(entries)
-    st.markdown('### '+_t(lang,'전체 시험항목·시험기준','All test items and criteria'))
-    st.caption(_t(lang,'시험항목이나 기준을 클릭하면 전체 기준, 배치별 결과와 근거가 아래에 열립니다. 기준이 없는 항목도 목록에 표시합니다.',
-                       'Click a test or criterion to open its full criterion, batch results and evidence below. Items without an identified criterion remain listed.'))
+    entries = build_test_catalog(quality.get('controls', []))
+    fingerprint = catalog_fingerprint(entries)
+    st.markdown('### ' + _t(lang, '원료·완제 비교', 'Substance / product comparison'))
     if not entries:
-        st.info(_t(lang,'가져온 범위에서 구조화된 시험항목을 아직 식별하지 못했습니다. 문서 요약과 원문 범위를 확인하세요.',
-                        'No structured test items were identified in the imported scope. Inspect the document summary and source coverage.'))
-        st.session_state[f'{prefix}_selected_id']=None
-        st.session_state[f'{prefix}_selected_record_ids']=[]
-        st.session_state.pop(f'{prefix}_visual_navigation',None)
+        st.info(_t(lang, '현재 문서에서 구조화된 시험항목을 식별하지 못했습니다.', 'No structured test items were identified in this document.'))
+        st.session_state[f'{prefix}_selected_id'] = None
+        st.session_state[f'{prefix}_selected_record_ids'] = []
+        for suffix in ('visual_navigation', 'last_board_event', 'board_key'):
+            st.session_state.pop(f'{prefix}_{suffix}', None)
         return None
-    scopes=list(dict.fromkeys(entry.get('entity') if entry.get('entity') in {'substance','product'} else 'unassigned' for entry in entries))
-    entity='all'
-    if len(scopes)>1:
-        entity=st.pills(_t(lang,'대상','Scope'),['all']+scopes,default='all',
-                        format_func=lambda value:_t(lang,'전체','All') if value=='all' else _entity(value,lang),
-                        key=f'{prefix}_scope_{fingerprint}') or 'all'
-    query=st.text_input(_t(lang,'시험항목·기준 검색','Search tests and criteria'),placeholder=_t(lang,'시험명, 기준, 배치 또는 문서명','Test, criterion, batch or document'),
-                        key=f'{prefix}_search_{fingerprint}') if len(entries)>12 else ''
-    visible=filter_test_catalog(entries,entity=entity,query=query)
-    st.caption(_t(lang,f'{len(visible)}개 항목 · {sum(len(entry["records"]) for entry in visible)}개 문서 기재값',
-                       f'{len(visible)} items · {sum(len(entry["records"]) for entry in visible)} source records'))
+    comparison, connections = st.columns([1.3, 1], gap='medium')
+    overview_slot = comparison.container()
+    detail_slot = connections.container()
+    with st.expander(_t(lang, '검색·전체 기준표', 'Search and full source table'), expanded=False):
+        scopes = list(dict.fromkeys(entry.get('entity') if entry.get('entity') in {'substance', 'product'} else 'unassigned' for entry in entries))
+        entity = 'all'
+        if len(scopes) > 1:
+            entity = st.pills(_t(lang, '대상', 'Scope'), ['all'] + scopes, default='all',
+                              format_func=lambda value: _t(lang, '전체', 'All') if value == 'all' else _entity(value, lang),
+                              key=f'{prefix}_scope_{fingerprint}') or 'all'
+        query = st.text_input(_t(lang, '시험항목·기준 검색', 'Search tests and criteria'),
+                              placeholder=_t(lang, '시험명, 기준, 배치 또는 문서명', 'Test, criterion, batch or document'),
+                              key=f'{prefix}_search_{fingerprint}') if len(entries) > 12 else ''
+        visible = filter_test_catalog(entries, entity=entity, query=query)
+        context = f'{prefix}_table_{catalog_fingerprint(visible)}_{lang}'
+        frame = catalog_frame(visible, lang)
+        event = st.dataframe(frame, hide_index=True, width='stretch', height=min(500, 44 + 44 * len(visible)), row_height=44,
+                             column_config={frame.columns[0]: st.column_config.TextColumn(width=65),
+                                            frame.columns[1]: st.column_config.TextColumn(width=170),
+                                            frame.columns[2]: st.column_config.TextColumn(width=280),
+                                            frame.columns[3]: st.column_config.TextColumn(width=240),
+                                            frame.columns[4]: st.column_config.TextColumn(width=135)},
+                             on_select='rerun', selection_mode='single-cell', key=context)
     if not visible:
-        st.info(_t(lang,'검색 조건에 맞는 항목이 없습니다.','No items match the search.'))
-        st.session_state[f'{prefix}_selected_id']=None
-        st.session_state[f'{prefix}_selected_record_ids']=[]
-        st.session_state.pop(f'{prefix}_visual_navigation',None)
+        st.session_state[f'{prefix}_selected_id'] = None
+        st.session_state[f'{prefix}_selected_record_ids'] = []
+        st.session_state.pop(f'{prefix}_visual_navigation', None)
+        with overview_slot:
+            st.info(_t(lang, '검색 조건에 맞는 항목이 없습니다.', 'No items match the search.'))
         return None
-    key=f'{prefix}_table_{catalog_fingerprint(visible)}_{lang}'
-    selected=_navigation(visible,st.session_state.get(key,{}),prefix,key)
-    _visual_catalog(visible,lang,prefix,key,selected)
-    frame=catalog_frame(visible,lang)
-    with st.expander(_t(lang,'배치·시점별 전체표 · 셀을 눌러 상세 보기','Full batch / time-point table · select a cell for detail'),expanded=False):
-        event=st.dataframe(frame,hide_index=True,width='stretch',height=min(650,44+64*len(visible)),row_height=64,
-                       column_config={frame.columns[0]:st.column_config.TextColumn(width=65),
-                                      frame.columns[1]:st.column_config.TextColumn(width=170),
-                                      frame.columns[2]:st.column_config.TextColumn(width=280),
-                                      frame.columns[3]:st.column_config.TextColumn(width=240),
-                                      frame.columns[4]:st.column_config.TextColumn(width=135)},
-                       on_select='rerun',selection_mode='single-cell',key=key)
-    selected=_navigation(visible,event,prefix,key,final=True)
-    st.session_state[f'{prefix}_selected_id']=selected['id'] if selected else None
-    st.session_state[f'{prefix}_selected_record_ids']=[row.get('id') for row in selected['records']] if selected else []
+    selected = _navigation(visible, event, prefix, context)
+    board = build_comparison_board(visible)
+    st.session_state[f'{prefix}_board_entry_ids'] = [entry['id'] for entry in board['entries']]
+    with overview_slot:
+        selected = _compact_catalog(board, visible, event, lang, prefix, context, selected)
     if selected:
-        _detail(selected,lang,prefix,fingerprint)
+        cell, row = _cell_for_entry(board, selected['id'])
+        with detail_slot:
+            if row:
+                st.html(entity_comparison_html(row, lang, animate=st.session_state.get('vcc_motion_preference', True)))
+            members = cell['entries']
+            if len(members) > 1:
+                options = [entry['id'] for entry in members]
+                labels = {entry['id']: f"{i+1:02d} · {entry.get('test', '')} · {entry.get('location', '')}" for i, entry in enumerate(members)}
+                member_key = f'{prefix}_member_{sha256((context+cell["id"]+selected["id"]).encode()).hexdigest()[:16]}'
+                member_id = st.selectbox(_t(lang, '세부 시험·기준 자료', 'Source test / criterion'), options,
+                                         index=options.index(selected['id']), format_func=labels.get, key=member_key)
+                if member_id != selected['id']:
+                    selected = next(entry for entry in members if entry['id'] == member_id)
+                    _choose_visual(prefix, context, selected['id'])
+                    _navigation(visible, event, prefix, context, final=True)
+            records = selected['records']
+            point = 0
+            if len(records) > 1:
+                point = st.selectbox(_t(lang, '배치·시점', 'Batch / time point'), list(range(len(records))),
+                                     format_func=lambda i: ' · '.join(str(records[i].get(k)) for k in ('batch', 'timepoint', 'result') if _present(records[i].get(k))) or str(i+1),
+                                     key=f'{prefix}_flow_record_{selected["id"]}')
+            st.html(evidence_flow_html(cell, selected, lang, animate=st.session_state.get('vcc_motion_preference', True), selected_record=records[point] if records else None))
+            with st.expander(_t(lang, '기준·시험법·원문 상세', 'Criterion, method and source details'), expanded=False):
+                _detail(selected, lang, prefix, fingerprint)
+    else:
+        with detail_slot:
+            graphic = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 270 100"><path d="M60 30H130L190 67M60 70H130L190 67" fill="none" stroke="#c7dad4" stroke-width="2" stroke-dasharray="4 5"/><rect x="23" y="14" width="56" height="30" rx="9" fill="#e7f2ed" stroke="#a9cdbf"/><rect x="23" y="56" width="56" height="30" rx="9" fill="#f0ebf6" stroke="#c3b5d8"/><rect x="190" y="37" width="45" height="52" rx="8" fill="#eef4f6" stroke="#b4ced5"/><path d="M201 52H224M201 61H224M201 70H217" stroke="#97b5be" stroke-width="2"/></svg>'
+            image = 'data:image/svg+xml;base64,' + b64encode(graphic.encode()).decode()
+            st.html('<style>.vcc-connection-empty{border:1px dashed #dbe6e4;border-radius:18px;background:#f8fbfa;padding:26px 16px;text-align:center;color:#7d9692}.vcc-connection-empty img{width:100%;max-width:270px;height:100px}.vcc-connection-empty p{font-size:12px;line-height:1.8;margin:6px 0 0}</style><section class="vcc-connection-empty"><img src="'+image+'" alt=""><p>'+_t(lang,'항목을 선택하세요<br>기준 → 기재 결과 → 원문 근거','Select a test<br>Criterion → reported result → source')+'</p></section>')
+    st.session_state[f'{prefix}_selected_id'] = selected['id'] if selected else None
+    st.session_state[f'{prefix}_selected_record_ids'] = [row.get('id') for row in selected['records']] if selected else []
     return selected

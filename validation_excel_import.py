@@ -76,7 +76,7 @@ def _cell(value, kind: str, coordinate: str, number_format="", *, formula=None, 
 
 
 def _zip_preflight(blob: bytes) -> dict:
-    merged = {}
+    merged, extents = {}, {}
     try:
         with ZipFile(BytesIO(blob)) as archive:
             members = archive.infolist()
@@ -101,6 +101,7 @@ def _zip_preflight(blob: bytes) -> dict:
                         raise ExcelImportError("XML entities are not supported")
                     if name.startswith("xl/worksheets/") and name.endswith(".xml"):
                         seen_cells, ranges = set(), []
+                        max_row, max_col = 0, 0
                         for _, element in ET.iterparse(BytesIO(content), events=("end",)):
                             tag = element.tag.rsplit("}", 1)[-1]
                             if tag == "c":
@@ -115,6 +116,8 @@ def _zip_preflight(blob: bytes) -> dict:
                                 for letter in coordinate[1]:
                                     col = col * 26 + ord(letter) - 64
                                 _bounds(int(coordinate[2]), col, 0)
+                                max_row = max(max_row, int(coordinate[2]))
+                                max_col = max(max_col, col)
                                 xml_cells += 1
                                 if xml_cells > MAX_CELLS:
                                     raise ExcelImportError("Workbook cell count exceeds the import limit")
@@ -124,9 +127,10 @@ def _zip_preflight(blob: bytes) -> dict:
                                 ranges.append(element.attrib.get("ref", ""))
                             element.clear()
                         merged[name] = ranges
+                        extents[name] = (max_row, max_col)
             if "xl/workbook.xml" not in names or "[Content_Types].xml" not in names:
                 raise ExcelImportError("The file is not an XLSX workbook")
-        return merged
+        return {"merged": merged, "extents": extents}
     except ExcelImportError:
         raise
     except (BadZipFile, OSError, RuntimeError, ValueError, ET.ParseError) as exc:
@@ -145,7 +149,8 @@ def _bounds(rows: int, cols: int, total: int) -> int:
 def _read_xlsx(blob: bytes) -> list[dict]:
     from openpyxl import load_workbook
     from openpyxl.utils.cell import range_boundaries
-    merged = _zip_preflight(blob)
+    preflight = _zip_preflight(blob)
+    merged, extents = preflight["merged"], preflight["extents"]
     formulas = values = None
     try:
         formulas = load_workbook(BytesIO(blob), read_only=True, data_only=False, keep_links=False)
@@ -154,12 +159,17 @@ def _read_xlsx(blob: bytes) -> list[dict]:
             raise ExcelImportError("Too many workbook sheets")
         result, total = [], 0
         for sheet in formulas.worksheets:
-            total = _bounds(sheet.max_row or 0, sheet.max_column or 0, total)
-            ranges = [(ref, range_boundaries(ref)) for ref in merged.get(sheet._worksheet_path.lstrip("/"), [])]
+            _bounds(sheet.max_row or 0, sheet.max_column or 0, 0)
+            path = sheet._worksheet_path.lstrip("/")
+            actual_rows, actual_cols = extents.get(path, (0, 0))
+            total = _bounds(actual_rows, actual_cols, total)
+            ranges = [(ref, range_boundaries(ref)) for ref in merged.get(path, [])]
             rows = []
             cached_sheet = values[sheet.title]
-            formula_rows = sheet.iter_rows()
-            cached_rows = cached_sheet.iter_rows()
+            # Explicit XML extents prevent a missing/underdeclared optional
+            # dimension from truncating cells or yielding ragged input rows.
+            formula_rows = sheet.iter_rows(max_row=actual_rows, max_col=actual_cols) if actual_rows and actual_cols else []
+            cached_rows = cached_sheet.iter_rows(max_row=actual_rows, max_col=actual_cols) if actual_rows and actual_cols else []
             for row_index, (raw_row, cache_row) in enumerate(zip(formula_rows, cached_rows), 1):
                 if row_index > MAX_ROWS or len(raw_row) > MAX_COLS:
                     raise ExcelImportError("Actual sheet dimensions exceed the import limit")
@@ -189,7 +199,13 @@ def _read_xlsx(blob: bytes) -> list[dict]:
                             item["merged_range"] = ref
                     cells.append(item)
                 rows.append(cells)
-            result.append({"name": sheet.title, "max_row": sheet.max_row or 0, "max_column": sheet.max_column or 0, "rows": rows})
+            # Some valid producers omit the optional worksheet dimension. In
+            # read-only mode openpyxl then returns None even after yielding
+            # every typed row. The actual bounded cells own the usable extent.
+            actual_rows = len(rows)
+            actual_cols = max((len(row) for row in rows), default=0)
+            _bounds(actual_rows, actual_cols, 0)
+            result.append({"name": sheet.title, "max_row": actual_rows, "max_column": actual_cols, "rows": rows})
         return result
     finally:
         if formulas is not None:
@@ -509,3 +525,168 @@ def apply_to_tables(tables: dict, packet: dict, profile_key: str, context: dict)
         frame = frame.rename(columns={"Note": "Comment"})
     changed[profile_key] = frame
     return changed
+
+
+REVIEW_BUILD = "validation-workbook-review-2026-12-12.2"
+_X_LABELS = {"보정후실제농도", "실제농도", "보정농도", "correctedconcentration", "actualconcentration"}
+_Y_LABELS = {"피크면적", "피크넓이", "응답", "peakarea", "response", "instrumentresponse"}
+_SUMMARY_LABELS = {
+    "직선성/범위": "linearity", "직선성": "linearity", "linearity": "linearity",
+    "정확성": "accuracy", "accuracy": "accuracy", "반복정밀성": "repeatability", "repeatability": "repeatability",
+    "중간정밀성": "intermediate", "intermediateprecision": "intermediate", "특이성": "specificity", "specificity": "specificity",
+    "완건성": "robustness", "robustness": "robustness", "loq확인": "loq", "계산검토": "overall",
+}
+
+
+def _label_key(value) -> str:
+    return re.sub(r"\s+", "", _norm(value))
+
+
+def _source_cell(workbook: dict, sheet: dict, cell: dict) -> dict:
+    return {"filename": workbook["filename"], "source_sha256": workbook["sha256"], "sheet": sheet["name"], **deepcopy(cell)}
+
+
+def _source_value(cell: dict) -> dict:
+    """Keep a workbook's cached statement distinct from an independent result."""
+    if cell.get("kind") == "formula":
+        value = cell.get("cached") if cell.get("cache_status") == "cache_snapshot_unverified" else None
+        return {"value": value, "role": "formula_cache_unverified", "available": value not in (None, "")}
+    value = cell.get("raw")
+    return {"value": value, "role": "source_literal", "available": cell.get("kind") in {"number", "text"} and value not in (None, "")}
+
+
+def _raw_number(cell: dict) -> tuple[float | None, str]:
+    if cell.get("merged_range"):
+        return None, "merged_input"
+    if cell.get("kind") != "number" or isinstance(cell.get("raw"), bool):
+        return None, "formula_input_not_executed" if cell.get("kind") == "formula" else "missing_or_nonnumeric_input"
+    value = cell["raw"]
+    try:
+        number = float(value) if isinstance(value, (float, int)) else None
+    except (OverflowError, ValueError):
+        number = None
+    if number is None or not math.isfinite(number):
+        return None, "nonfinite_input"
+    if "%" in re.sub(r'"[^\"]*"|\\.', "", cell.get("number_format", "")):
+        return None, "percent_basis_not_selected"
+    return number, ""
+
+
+def _ols_values(points: list[dict]) -> dict:
+    """Unweighted ordinary least squares from paired literal cells, never Excel evaluation."""
+    available = [p for p in points if p["usable"]]
+    if len(available) < 2:
+        return {"status": "insufficient_points", "n": len(available), "slope": None, "intercept": None, "r2": None, "predictions": []}
+    xs, ys = [p["x"] for p in available], [p["y"] for p in available]
+    mx, my = math.fsum(xs) / len(xs), math.fsum(ys) / len(ys)
+    sxx = math.fsum((x - mx) ** 2 for x in xs)
+    if sxx <= 0:
+        return {"status": "constant_x", "n": len(xs), "slope": None, "intercept": None, "r2": None, "predictions": []}
+    slope = math.fsum((x - mx) * (y - my) for x, y in zip(xs, ys)) / sxx
+    intercept = my - slope * mx
+    predictions = [{"point_id": p["id"], "x": p["x"], "observed": p["y"], "predicted": slope * p["x"] + intercept,
+                    "residual": p["y"] - (slope * p["x"] + intercept)} for p in available]
+    sst = math.fsum((y - my) ** 2 for y in ys)
+    sse = math.fsum(p["residual"] ** 2 for p in predictions)
+    r2 = 1 - sse / sst if sst > 0 else None
+    if not all(math.isfinite(v) for v in (slope, intercept, sse, sst)) or r2 is not None and not math.isfinite(r2):
+        return {"status": "numeric_range_unavailable", "n": len(xs), "slope": None, "intercept": None, "r2": None, "predictions": []}
+    return {"status": "calculated" if sst > 0 else "constant_y_r2_undefined", "n": len(xs), "slope": slope, "intercept": intercept,
+            "r2": r2, "predictions": predictions, "method": "Unweighted OLS with intercept over paired literal source cells",
+            "review_status": "calculation_only; acceptance_and_independent_preparation_unconfirmed"}
+
+
+def _ols(points: list[dict]) -> dict:
+    try:
+        return _ols_values(points)
+    except (OverflowError, ValueError, ZeroDivisionError):
+        return {"status": "numeric_range_unavailable", "n": sum(p["usable"] for p in points), "slope": None, "intercept": None, "r2": None, "predictions": []}
+
+
+def build_validation_review(workbook: dict) -> dict:
+    """Find labelled calibration blocks, with no guessed X/Y or executed formulas.
+
+    Corrected/actual concentration rows are paired only with a nearby response
+    row in the same sheet and label column. Theoretical/planned concentrations
+    never substitute for actual concentrations. Every expected level, including
+    blanks and held formula cells, remains traceable.
+    """
+    sheets, detection_holds = [], []
+    for sheet in workbook.get("sheets", []):
+        rows = sheet.get("rows", [])
+        series, statements, metadata = [], [], []
+        for ri, row in enumerate(rows):
+            for ci, cell in enumerate(row):
+                if cell.get("kind") != "text" or cell.get("merged_range"):
+                    continue
+                label = _label_key(cell.get("raw"))
+                if label in _SUMMARY_LABELS and ci + 1 < len(row):
+                    other = row[ci + 1]
+                    if other.get("kind") not in {"blank", "blank_text"}:
+                        statements.append({"key": _SUMMARY_LABELS[label], "label": cell["raw"], **_source_value(other),
+                                           "source": _source_cell(workbook, sheet, other), "label_source": _source_cell(workbook, sheet, cell)})
+                if label in {"농도단위(공통표)", "농도단위", "concentrationunit", "최소r²", "minimumr²", "제품/함량/배치", "시험법id/버전"} and ci + 1 < len(row):
+                    metadata.append({"label": cell["raw"], **_source_value(row[ci + 1]), "source": _source_cell(workbook, sheet, row[ci + 1])})
+                if label not in _X_LABELS:
+                    continue
+                candidates = [index for index in range(ri + 1, min(ri + 3, len(rows)))
+                              if ci < len(rows[index]) and rows[index][ci].get("kind") == "text" and _label_key(rows[index][ci].get("raw")) in _Y_LABELS]
+                if not candidates:
+                    continue
+                intervening_x = any(ci < len(rows[index]) and rows[index][ci].get("kind") == "text" and _label_key(rows[index][ci].get("raw")) in _X_LABELS
+                                    for index in range(ri + 1, candidates[-1]))
+                if len(candidates) != 1 or intervening_x:
+                    detection_holds.append({"reason": "intervening_concentration_row" if intervening_x else "ambiguous_response_rows",
+                                            "source": _source_cell(workbook, sheet, cell),
+                                            "response_candidates": [_source_cell(workbook, sheet, rows[index][ci]) for index in candidates]})
+                    continue
+                yri = candidates[0]
+                headers = []
+                for prior in range(max(0, ri - 20), ri):
+                    found = [(j, c) for j, c in enumerate(rows[prior]) if j > ci and c.get("kind") == "text" and re.fullmatch(r"(?:L|Level\s*)[1-9]\d?", str(c.get("raw", "")).strip(), re.I)]
+                    if len(found) >= 2:
+                        headers = found
+                if headers:
+                    columns = [j for j, _ in headers]
+                else:
+                    columns = [j for j in range(ci + 1, min(len(row), len(rows[yri])))
+                               if row[j].get("kind") not in {"blank", "blank_text"} or rows[yri][j].get("kind") not in {"blank", "blank_text"}]
+                if not columns:
+                    continue
+                title_cells = [c for c in rows[ri - 1][:ci] if c.get("kind") == "text"] if ri else []
+                title = str(title_cells[-1]["raw"]) if title_cells else f"Calibration {len(series) + 1}"
+                sid = "vcal_" + sha256(_canonical([workbook["sha256"], sheet["name"], cell["coordinate"], rows[yri][ci]["coordinate"]])).hexdigest()[:20]
+                points = []
+                for j in columns:
+                    xc, yc = row[j], rows[yri][j]
+                    x, xr = _raw_number(xc); y, yr = _raw_number(yc)
+                    reasons = list(dict.fromkeys(reason for reason in (xr, yr) if reason))
+                    points.append({"id": sid + "_" + column_letter(j + 1), "level": next((c["raw"] for index, c in headers if index == j), column_letter(j + 1)),
+                                   "x": x, "y": y, "usable": not reasons, "hold_reasons": reasons,
+                                   "x_source": _source_cell(workbook, sheet, xc), "y_source": _source_cell(workbook, sheet, yc)})
+                regression = _ols(points)
+                cached_metrics = []
+                if ri:
+                    for prior in range(max(0, ri - 20), ri):
+                        for j, header in enumerate(rows[prior]):
+                            key = {"기울기": "slope", "slope": "slope", "절편": "intercept", "intercept": "intercept", "r²": "r2", "r2": "r2"}.get(_label_key(header.get("raw"))) if header.get("kind") == "text" else None
+                            if key and j < len(rows[ri - 1]):
+                                source = rows[ri - 1][j];value = _source_value(source)
+                                calculated = regression.get(key)
+                                source_number = value["value"]
+                                match = math.isclose(calculated, source_number, rel_tol=1e-8, abs_tol=1e-8) if isinstance(calculated,(int,float)) and isinstance(source_number,(int,float)) and not isinstance(source_number,bool) else None
+                                cached_metrics.append({"key": key, **value, "source": _source_cell(workbook, sheet, source), "independent_calculation_matches_snapshot": match})
+                units = list(dict.fromkeys(str(m["value"]) for m in metadata if _label_key(m["label"]) in {"농도단위(공통표)", "농도단위", "concentrationunit"} and m["role"] == "source_literal" and m["available"]))
+                series.append({"id": sid, "name": title, "sheet": sheet["name"], "x_label": cell["raw"], "y_label": rows[yri][ci]["raw"], "x_unit": units[0] if len(units) == 1 else "",
+                               "points": points, "expected_points": len(points), "usable_points": sum(p["usable"] for p in points), "regression": regression,
+                               "source_metrics": cached_metrics, "x_label_source": _source_cell(workbook, sheet, cell), "y_label_source": _source_cell(workbook, sheet, rows[yri][ci])})
+        if series:
+            sheets.append({"name": sheet["name"], "series": series, "statements": statements, "metadata": metadata,
+                           "usable_points": sum(s["usable_points"] for s in series), "expected_points": sum(s["expected_points"] for s in series)})
+    return {"build": REVIEW_BUILD, "source": {"filename": workbook.get("filename", ""), "sha256": workbook.get("sha256", "")}, "sheets": sheets,
+            "sheet_count": len(sheets), "series_count": sum(len(s["series"]) for s in sheets),
+            "usable_points": sum(s["usable_points"] for s in sheets), "expected_points": sum(s["expected_points"] for s in sheets),
+            "formula_count": sum(c.get("kind") == "formula" for s in workbook.get("sheets", []) for row in s.get("rows", []) for c in row),
+            "detection_holds": detection_holds,
+            "formula_policy": "Workbook formulas are not executed. Regression is independently calculated from paired literal cells. Cached workbook statements remain unverified source snapshots.",
+            "review_status": "source_preview_only; no_validation_acceptance_or_table_application"}
