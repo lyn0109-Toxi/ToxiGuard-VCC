@@ -2826,7 +2826,9 @@ def render_landing() -> None:
 
 def render_header(lang: str) -> None:
     from vcc_design import workspace_header
-    st.markdown(
+    # Nested NORA CSS contains blank lines. Markdown can interpret the indented
+    # HTML as a code block; the generated header is trusted, escaped HTML.
+    st.html(
         f"""
         <style>
           .main .block-container {{
@@ -3602,7 +3604,6 @@ def render_header(lang: str) -> None:
         </style>
         {workspace_header(lang)}
         """,
-        unsafe_allow_html=True,
     )
 
 

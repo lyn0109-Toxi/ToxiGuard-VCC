@@ -1,7 +1,8 @@
-"""Literal-criterion overview, evidence holds and native button navigation."""
+"""Literal-source helpers and compact-board evidence navigation."""
 from copy import deepcopy
 from html import escape
 from pathlib import Path
+import json
 import sys
 import unittest
 
@@ -50,8 +51,15 @@ def table(app):
 
 
 def pick(app, letter):
-    next(button for button in app.button if ('Synthetic '+letter) in button.label).click()
+    record=next(record for record in app.session_state['quality']['controls'] if record['id']==letter)
+    entity=record.get('entity')
+    cell_id='other|'+entity if entity in {'substance','product'} else 'unassigned|unassigned'
+    app.session_state[app.session_state['visual_check_board_key']]={'pick':{'context':table(app).key,'cell_id':cell_id}}
     return clean(app)
+
+
+def payload(app):
+    return json.loads(app.get('bidi_component')[0].proto.json)
 
 
 class CatalogVisualChecks(unittest.TestCase):
@@ -117,27 +125,31 @@ class CatalogVisualChecks(unittest.TestCase):
     def test_status_description_alone_does_not_turn_result_into_a_plan(self):
         self.assertFalse(planned_record(row('a',notes='The development plan is discussed elsewhere.')))
 
-    def test_initial_ui_shows_api_dp_and_every_full_criterion(self):
+    def test_initial_ui_compares_api_dp_without_long_criterion_cards(self):
         data=fixture();data['controls'][0]['criterion']='A'*2000+' FINAL RAW CRITERION'
         app=start(data)
         output=html(app)
-        self.assertIn('원료 · API',output)
-        self.assertIn('완제 · DP',output)
-        self.assertIn('대상 확인 필요',output)
-        self.assertIn(data['controls'][0]['criterion'],output)
-        self.assertEqual(len([b for b in app.button if 'Synthetic ' in b.label]),3)
+        board=payload(app)
+        self.assertLessEqual(len(board['rows']),10)
+        self.assertEqual(set(board['rows'][0]['cells']),{'substance','product'})
+        self.assertEqual(board['unassigned']['entries'],1)
+        self.assertNotIn(data['controls'][0]['criterion'],output)
+        self.assertEqual(table(app).value.iloc[0]['시험기준'],data['controls'][0]['criterion'])
+        self.assertNotEqual(board['rows'][0]['cells']['substance']['preview'],data['controls'][0]['criterion'])
+        self.assertTrue(all(not item.proto.expanded for item in app.expander))
+        self.assertEqual(len([b for b in app.button if 'Synthetic ' in b.label]),0)
 
-    def test_native_test_button_opens_original_existing_detail(self):
+    def test_board_cell_opens_original_existing_detail(self):
         app=pick(start(),'b')
         self.assertEqual(app.session_state['visual_check_selected_record_ids'],['b'])
         self.assertIn('class="ctd-test-detail"',html(app))
         self.assertTrue(any(code.value=='Synthetic evidence b' for code in app.code))
 
-    def test_native_selection_survives_a_rerun(self):
+    def test_board_selection_survives_a_rerun(self):
         app=pick(start(),'a');clean(app)
         self.assertEqual(app.session_state['visual_check_selected_record_ids'],['a'])
 
-    def test_table_then_card_then_another_table_row_keeps_exact_selection(self):
+    def test_table_then_board_then_another_table_row_keeps_exact_selection(self):
         app=start()
         app.session_state[table(app).key]={'selection':{'rows':[0]}};clean(app)
         self.assertEqual(app.session_state['visual_check_selected_record_ids'],['a'])
@@ -146,7 +158,7 @@ class CatalogVisualChecks(unittest.TestCase):
         app.session_state[table(app).key]={'selection':{'rows':[2]}};clean(app)
         self.assertEqual(app.session_state['visual_check_selected_record_ids'],['c'])
 
-    def test_scope_filter_clears_stale_native_selection(self):
+    def test_scope_filter_clears_stale_board_selection(self):
         app=pick(start(),'b')
         scope=next(item for item in app.get('button_group') if item.key.startswith('visual_check_scope_'))
         app.session_state[scope.key]='substance';clean(app)
@@ -155,14 +167,14 @@ class CatalogVisualChecks(unittest.TestCase):
         pick(app,'a')
         self.assertEqual(app.session_state['visual_check_selected_record_ids'],['a'])
 
-    def test_document_replacement_clears_stale_native_selection(self):
+    def test_document_replacement_clears_stale_board_selection(self):
         app=pick(start(),'a')
         updated=fixture()
         for record in updated['controls']:record['document_id']='new-document'
         app.session_state['quality']=updated;clean(app)
         self.assertIsNone(app.session_state['visual_check_selected_id'])
 
-    def test_empty_import_clears_native_and_record_selection(self):
+    def test_empty_import_clears_board_and_record_selection(self):
         app=pick(start(),'a')
         app.session_state['quality']={'controls':[]};clean(app)
         self.assertIsNone(app.session_state['visual_check_selected_id'])
@@ -186,7 +198,8 @@ class CatalogVisualChecks(unittest.TestCase):
     def test_global_motion_off_reaches_overview_and_detail(self):
         app=pick(start(motion=False),'a')
         output=html(app)
-        self.assertIn('class="ctdcatalog" data-animate="false"',output)
+        self.assertFalse(payload(app)['animate'])
+        self.assertIn('class="vcc-evidence-flow" data-animate="false"',output)
         self.assertIn('class="ctd-test-detail" data-animate="false"',output)
         self.assertNotIn('data-animate="true"',output)
 

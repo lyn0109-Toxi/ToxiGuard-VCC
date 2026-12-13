@@ -43,6 +43,9 @@ jobs:
       - run: python scripts/validate_ctd_test_catalog.py
       - run: python scripts/validate_ctd_test_catalog_ui.py
       - run: python scripts/validate_ctd_test_catalog_visuals.py
+      - run: python scripts/validate_ctd_comparison_board.py
+      - run: python scripts/validate_ctd_comparison_visuals.py
+      - run: python scripts/validate_ctd_compact_ui.py
       - run: python scripts/validate_document_profile.py
       - run: python scripts/validate_clinical_document.py
       - run: python scripts/validate_pdf_figure_ocr.py
@@ -70,6 +73,7 @@ jobs:
       - run: python scripts/validate_method_reference_ui.py
       - run: python scripts/validate_validation_excel_import.py
       - run: python scripts/validate_validation_excel_ui.py
+      - run: python scripts/validate_validation_excel_visuals.py
       - run: python scripts/validate_analytical_compendial_setup.py
       - run: python scripts/validate_analytical_setup_visuals.py
       - run: python scripts/validate_analytical_compact_ui.py

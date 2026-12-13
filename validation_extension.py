@@ -1240,43 +1240,44 @@ def apply_validation_extension(app: Any) -> None:
         profile = _profile(str(current))
         from validation_excel_ui import render as render_excel_import
         render_excel_import(lang, str(profile["key"]), current_calculation_context())
-        preparation, results, evidence = st.tabs(
-            [":material/science: 제조·농도", ":material/fact_check: 결과 판정", ":material/folder_open: 규제 근거"]
-            if ko else [":material/science: Preparation", ":material/fact_check: Result checks", ":material/folder_open: Regulatory evidence"]
-        )
-        # The PDE action writes to preparation widgets, so render the evidence
-        # tab before creating those widgets while displaying preparation first.
-        with evidence:
-            with st.expander("가이드라인·CTD 위치" if ko else "Guidelines and CTD locations", icon=":material/menu_book:"):
-                st.markdown(f'**{app.tr(lang, "regulatory_basis")}**  \n{profile["basis"]}')
-                st.markdown(f'**{app.tr(lang, "ctd_location")}**  \n{profile["ctd"]}')
-                st.caption(app.profile_copy(profile, "m14", lang))
-            if profile["key"] == "related_substances":
-                with st.expander("PDE/TDI 기준농도" if ko else "PDE/TDI concentration", icon=":material/calculate:"):
-                    render_related_pde_panel()
-            if profile["key"] == "elemental_impurities":
-                with st.expander("Q3D 원소·허용농도" if ko else "Q3D elements and limits", icon=":material/biotech:"):
-                    render_elemental_scope_panel()
-            with st.expander("ICH Q14 분석법 개발 근거" if ko else "ICH Q14 procedure development", icon=":material/assignment:"):
-                render_q14_development_panel(profile)
-        with preparation:
-            app.mini_heading(app.tr(lang, "sample_prep"), "calculator", "teal")
-            calc = concentration_review(profile)
-            with st.expander("LOD·LOQ·직선성" if ko else "LOD, LOQ and linearity", icon=":material/ssid_chart:"):
-                notes = lod_review(float(calc["reference_conc"]), str(calc["unit"]), profile)
-        with results:
-            render_validation_results(profile, lang)
+        with st.expander("직접 입력·상세 설정" if ko else "Manual entry and detailed settings", expanded=False):
+            preparation, results, evidence = st.tabs(
+                [":material/science: 제조·농도", ":material/fact_check: 결과 판정", ":material/folder_open: 규제 근거"]
+                if ko else [":material/science: Preparation", ":material/fact_check: Result checks", ":material/folder_open: Regulatory evidence"]
+            )
+            # The PDE action writes to preparation widgets, so render the evidence
+            # tab before creating those widgets while displaying preparation first.
+            with evidence:
+                with st.expander("가이드라인·CTD 위치" if ko else "Guidelines and CTD locations", icon=":material/menu_book:"):
+                    st.markdown(f'**{app.tr(lang, "regulatory_basis")}**  \n{profile["basis"]}')
+                    st.markdown(f'**{app.tr(lang, "ctd_location")}**  \n{profile["ctd"]}')
+                    st.caption(app.profile_copy(profile, "m14", lang))
+                if profile["key"] == "related_substances":
+                    with st.expander("PDE/TDI 기준농도" if ko else "PDE/TDI concentration", icon=":material/calculate:"):
+                        render_related_pde_panel()
+                if profile["key"] == "elemental_impurities":
+                    with st.expander("Q3D 원소·허용농도" if ko else "Q3D elements and limits", icon=":material/biotech:"):
+                        render_elemental_scope_panel()
+                with st.expander("ICH Q14 분석법 개발 근거" if ko else "ICH Q14 procedure development", icon=":material/assignment:"):
+                    render_q14_development_panel(profile)
+            with preparation:
+                app.mini_heading(app.tr(lang, "sample_prep"), "calculator", "teal")
+                calc = concentration_review(profile)
+                with st.expander("LOD·LOQ·직선성" if ko else "LOD, LOQ and linearity", icon=":material/ssid_chart:"):
+                    notes = lod_review(float(calc["reference_conc"]), str(calc["unit"]), profile)
+            with results:
+                render_validation_results(profile, lang)
 
-        calc["linearity_r2"] = st.session_state.get(f"ext_lod_{profile['key']}_r2")
-        records = dict(st.session_state.get("calculation_basis_records", {}))
-        records[str(profile["key"])] = dict(calc)
-        st.session_state["calculation_basis_records"] = records
-        if calc["evidence_status"] == "Unconfirmed":
-            notes.append(f"{_label(profile, 'en')}: Source evidence is unconfirmed; numerical examples do not establish product/batch applicability.")
-        if not calc["unit_comparable"]:
-            notes.append(f"{_label(profile, 'en')}: Solution concentration is in ug/mL; the declared reference unit requires a supported conversion basis.")
-        st.session_state["last_calc"] = calc
-        st.session_state["last_risk_notes"] = notes
+            calc["linearity_r2"] = st.session_state.get(f"ext_lod_{profile['key']}_r2")
+            records = dict(st.session_state.get("calculation_basis_records", {}))
+            records[str(profile["key"])] = dict(calc)
+            st.session_state["calculation_basis_records"] = records
+            if calc["evidence_status"] == "Unconfirmed":
+                notes.append(f"{_label(profile, 'en')}: Source evidence is unconfirmed; numerical examples do not establish product/batch applicability.")
+            if not calc["unit_comparable"]:
+                notes.append(f"{_label(profile, 'en')}: Solution concentration is in ug/mL; the declared reference unit requires a supported conversion basis.")
+            st.session_state["last_calc"] = calc
+            st.session_state["last_risk_notes"] = notes
 
     def response_rows() -> pd.DataFrame:
         refresh_calculation_context()

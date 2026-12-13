@@ -31,7 +31,7 @@ from clinical_document_ui import profile_strip, render as render_clinical_docume
 STATE_KEY = "ctd_reading_documents"
 MAX_DOCUMENTS = 10
 MAX_TOTAL_BYTES = 100 * 1024 * 1024
-ANALYSIS_BUILD = "2026-12-12.3-ib-development-headings"
+ANALYSIS_BUILD = "2026-12-12.4-compact-comparison"
 SCOPES = {
     "quality": ("품질 전체 · 원료 + 완제", "Quality · substance + product"),
     "substance": ("원료의약품 · 3.2.S", "Drug substance · 3.2.S"),
@@ -459,13 +459,13 @@ def render(lang: str = "ko") -> None:
     if lang not in analysis["overviews"]:
         analysis["overviews"][lang] = build_document_overview(report, metrics, intelligence, lang, document_data=analysis["document_data"])
     overview = analysis["overviews"][lang]
-    profile_strip(report, lang)
     clinical = analysis["clinical_documents"]
     has_clinical = any(d.get("profile", {}).get("family") in {"ib", "protocol", "amendment", "template"} for d in clinical["documents"])
     if has_clinical:
+        profile_strip(report, lang)
         render_clinical_documents(clinical, lang, animate=st.session_state.get('vcc_motion_preference', True))
     else:
-        st.html(review_passport(overview,report,intelligence['quality'],lang,animate=st.session_state.get('vcc_motion_preference',True)))
+        st.html(review_passport(overview,report,intelligence['quality'],lang,animate=st.session_state.get('vcc_motion_preference',True),compact=True))
     display_report = {**report, "conflicts": intelligence["profile_conflicts"],
                       "risks": [risk for risk in report.get("risks", []) if risk.get("id") not in intelligence["excluded_identity_conflict_ids"]]}
     tabs = st.tabs([bi("시험항목·기준", "Tests and criteria"), bi("문서 요약", "Document summary"), bi("전체 문서 데이터", "All document data"), bi("문서 비교", "Document comparison"), bi("문서 순서 · 섹션 요약", "Document order · summaries"), bi("누락 · 검토 신호", "Gaps · review signals")])

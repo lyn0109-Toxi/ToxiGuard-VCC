@@ -102,10 +102,12 @@ per file; split larger dossiers. Extraction and review bounds are shown as parti
 coverage. Image-only pages are recognized automatically with local OCR, including
 rotated scans; recognized values retain an explicit source-verification label.
 
-The first tab lists all identified test items, criteria and reported batch/time-point
-values. Select a row to open the full criterion, individual results and source
-evidence. Items without a criterion or an assigned substance/product scope remain
-in the default list. The seven-category overview is available under Document summary.
+The first tab compares substance/API and finished-product controls in a compact
+matrix of up to ten test areas. Select either side to follow its criterion,
+reported result and source location. Original tests, methods, units, reporting
+bases and batch/time-point records remain individually selectable in closed
+details; unassigned controls remain separate. A searchable full source table is
+also available. The seven-category overview is under Document summary.
 All document data adds a source-complete inventory of tables, prose and large
 embedded-figure text, grouped into ingredients/origin, excipients, formulations,
 manufacturing, physical/in-process controls, quality, dissolution and packaging.
@@ -126,10 +128,11 @@ evidence and OCR values awaiting source verification remain visible. Source
 locators are available in closed details, and the structured review export includes
 the dashboard data.
 
-The first view shows all identified test items and full literal criteria in
-substance/API and finished-product lanes. Select a test for its existing
-batch/time-point records and source evidence. Short entrance animations respect
-both the motion toggle and the operating system's reduced-motion preference.
+The comparison keeps different source criteria separate. Blank, planned and OCR
+values are not treated as confirmed results. Source connections animate only
+where the selected record contains the required evidence. Self-contained SVG
+images preserve chart geometry through Streamlit's HTML sanitiser; finite motion
+respects both the app toggle and the operating system's reduced-motion preference.
 
 The same reading desk accepts CTA quality dossiers and Investigator's Brochures.
 Document families are identified from body evidence; filenames are hints. IB
@@ -595,9 +598,17 @@ as draft defaults. Existing entries and reviewer applicability decisions remain
 separate from those defaults. A different review target opens a new workspace
 and retains the previous workspace in the session archive.
 
-The validation page accepts `.xlsx` and `.xls` result tables. Select the sheet,
-header and column mapping, inspect the preview, then apply it to the selected
-test. Import retains the original cells, units, file hash and scope. Missing
+The validation page accepts `.xlsx` and `.xls` result tables. Recognised experimental
+worksheets open directly as a concentration/response scatterplot with a fitted
+regression line, optional residuals, slope, intercept and R². Sheet and set
+selectors keep the view compact; raw cells and cached workbook metrics are
+available in closed details. Blank SOP templates remain pending. Fits use paired
+literal numeric cells from the same experimental block; ambiguous or formula-only
+points are held. R² alone is not a validation acceptance decision.
+
+For other layouts, open the manual result mapping, choose the sheet, header and
+columns, inspect the preview, then apply it to the selected test. Import retains
+the original cells, units, file hash and scope. Missing
 criteria are not inherited from the app's example values. Formula caches are
 snapshots requiring review; the app does not execute workbook formulas or
 macros. Imported criteria become informational when the product/batch context

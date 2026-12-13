@@ -88,7 +88,7 @@ def category_cards(overview, lang='ko'):
     return STYLE+'<section class="ctdv-overview" aria-label="'+label+'"><div class="ctdv-overview-head"><h3>'+escape(overview.get('title',''))+'</h3><span>'+_t(lang,'문서 인사이트','DOCUMENT INSIGHTS')+'</span></div><div class="ctdv-grid">'+''.join(cards)+'</div><p class="ctdv-note">'+_t(lang,'숫자는 연결된 근거 위치 수입니다. 시험 수·자료 충족률·승인 가능성을 뜻하지 않습니다. 전체 요약과 원문 위치는 아래 상세에서 확인하세요.','Counts describe linked source locations, not study counts, completeness or approval likelihood. Full summaries and source locations remain in the details below.')+'</p></section>'
 
 
-def review_passport(overview, report, quality, lang='ko', *, animate=True):
+def review_passport(overview, report, quality, lang='ko', *, animate=True, compact=False):
     from nora_character import nora_companion_html
     stats = ((len(report.get('documents',[])),_t(lang,'문서','Documents')),
              (len(build_test_catalog(quality.get('controls',[]))),_t(lang,'시험 항목','Test items')),
@@ -98,6 +98,8 @@ def review_passport(overview, report, quality, lang='ko', *, animate=True):
         values = list(dict.fromkeys(str(v.get('value')) for v in quality.get('identity',{}).get(key,[]) if v.get('value')))
         if values: tokens.append('<span>'+escape(_short(' / '.join(values),60))+'</span>')
     character=nora_companion_html(lang,state='review',compact=True,caption='',animate=animate)
+    if compact:
+        return STYLE+'<style>.ctdv-passport-slim{display:flex;align-items:center;gap:10px;padding:9px 14px;border:1px solid #dce8e4;border-radius:16px;margin:5px 0 14px;background:linear-gradient(115deg,#f0f7f3,#f7fafc);color:#27545a}.ctdv-passport-slim .vcc-nora__stage{width:42px}.ctdv-passport-slim .vcc-nora__caption{display:none}.ctdv-passport-slim h2{font-size:19px!important;margin:0!important;padding:0!important;overflow-wrap:anywhere}.ctdv-passport-slim small{color:#79908a;font-size:10px}.ctdv-passport-slim>span{margin-left:auto;color:#6f8c85;font-size:11px;white-space:nowrap}</style><section class="ctdv-passport-slim" aria-label="'+_t(lang,'문서 검토 현황','Document review snapshot')+'">'+character+'<div><small>VCC / QUALITY</small><h2>'+escape(_short(overview.get('title',''),100))+'</h2></div><span>'+str(stats[0][0])+' '+_t(lang,'문서','docs')+' · '+str(stats[2][0])+' '+_t(lang,'기재값','records')+'</span></section>'
     return STYLE+'<section class="ctdv-passport" aria-label="'+_t(lang,'문서 검토 현황','Document review snapshot')+'"><div class="ctdv-passport-intro"><div class="ctdv-companion">'+character+'</div><div class="ctdv-passport-copy"><div class="ctdv-kicker"><i></i> VCC / CTD READING DESK</div><h2>'+escape(overview.get('title',''))+'</h2><p>'+escape(overview.get('intro',''))+'</p><div class="ctdv-tokens">'+''.join(tokens)+'</div></div></div><div class="ctdv-passport-stats">'+''.join('<div><strong>'+str(count)+'</strong><small>'+label+'</small></div>' for count,label in stats)+'</div></section>'
 
 
