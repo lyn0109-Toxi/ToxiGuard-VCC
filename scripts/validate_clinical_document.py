@@ -72,6 +72,14 @@ class ClinicalReading(unittest.TestCase):
         pk = next(t for t in result["documents"][0]["topics"] if t["key"] == "pk")
         self.assertTrue(any("0.625" in f["value"] for f in pk["facts"]))
 
+    def test_english_development_plan_is_not_mixed_into_product_summary(self):
+        value = "A phase 1 clinical trial is planned in 24 healthy subjects."
+        result = bundle(COVER + ["1. Summary", "2.3 Development plan", value, "3. Formulation", "Dosage form: Injection"])
+        topics = {t["key"]: t for t in result["documents"][0]["topics"]}
+        self.assertEqual(topics["development"]["status"], "body_located")
+        self.assertTrue(any(f["value"] == value and f["state"] == "planned_as_stated" for f in topics["development"]["facts"]))
+        self.assertFalse(any(f["value"] == value for f in topics["overview"]["facts"]))
+
     def test_heading_only_is_not_a_data_or_absence_claim(self):
         result = bundle(COVER + ["4.2 Pharmacokinetics", "5.1 Clinical experience"])
         topics = {t["key"]: t for t in result["documents"][0]["topics"]}

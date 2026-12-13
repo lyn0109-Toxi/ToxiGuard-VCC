@@ -31,7 +31,7 @@ from clinical_document_ui import profile_strip, render as render_clinical_docume
 STATE_KEY = "ctd_reading_documents"
 MAX_DOCUMENTS = 10
 MAX_TOTAL_BYTES = 100 * 1024 * 1024
-ANALYSIS_BUILD = "2026-12-12.2-cta-ib-source-profiles"
+ANALYSIS_BUILD = "2026-12-12.3-ib-development-headings"
 SCOPES = {
     "quality": ("품질 전체 · 원료 + 완제", "Quality · substance + product"),
     "substance": ("원료의약품 · 3.2.S", "Drug substance · 3.2.S"),

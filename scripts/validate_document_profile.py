@@ -131,6 +131,11 @@ class DocumentProfileChecks(unittest.TestCase):
         self.assertIsNotNone(source_heading("2.3. Synthetic Acetate 서방주사제 개발 계획", {"family": "ib"}))
         self.assertIsNone(source_heading("2.3. Synthetic Acetate 서방주사제 개발 계획을 검토하였다.", {"family": "ib"}))
 
+    def test_english_development_plan_is_a_heading_but_prose_and_toc_are_not(self):
+        self.assertEqual(source_heading("2.3 Development plan", {"family": "ib"})["source_number"], "2.3")
+        self.assertIsNone(source_heading("2.3 Development plan ........ 15", {"family": "ib"}))
+        self.assertIsNone(source_heading("2.3 The development plan is being reviewed.", {"family": "ib"}))
+
     def test_unicode_normalization_keeps_cjk_profile_working(self):
         text = unicodedata.normalize("NFD", "임상시험자 자료집")
         self.assertEqual(classify_document("file.txt", extracted(text))["family"], "ib")

@@ -11,7 +11,7 @@ import json
 import re
 import unicodedata
 
-SCHEMA_VERSION = "document-profile-2026-12-12.1"
+SCHEMA_VERSION = "document-profile-2026-12-12.2"
 MAX_UNITS = 8000
 MAX_CHARACTERS = 1_000_000
 MAX_LINE = 2000
@@ -62,7 +62,7 @@ _CLINICAL_HEADING = re.compile(
     r"(?:non[- ]?clinical\s+)?(?:pharmacolog\w*|pharmacokinetic\w*|toxicolog\w*)(?:\s+.{0,100})?|"
     r"effects?\s+in\s+humans?(?:\s+.{0,80})?|human\s+(?:pharmacokinetics|experience)|clinical\s+(?:experience|studies|data)|"
     r"summary\s+of\s+data\s+and\s+guidance|reference\s+safety\s+information|risk[- ]benefit\s+assessment|"
-    r"(?:trial|study)\s+(?:design|objectives?|population)|(?:inclusion|exclusion)\s+criteria|safety\s+(?:assessment|monitoring)|"
+    r"(?:trial|study)\s+(?:design|objectives?|population)|development\s+(?:plan|strategy|background|status)|(?:inclusion|exclusion)\s+criteria|safety\s+(?:assessment|monitoring)|"
     r"(?:dose|dosing|treatment)\s+(?:regimen|schedule|plan)|statistical\s+(?:analysis|considerations)|"
     r"요약|서론|개요|구조\s*결정.{0,90}|물리\s*화학적?\s*성질.{0,90}|구조식.{0,80}|분자식|분자량|불순물\s*시험.{0,80}|제제|안정성|"
     r"(?:가속|장기|가혹)\s*안정성\s*(?:시험|자료).{0,80}|약리\s*작용.{0,100}|작용\s*기전.{0,80}|"
