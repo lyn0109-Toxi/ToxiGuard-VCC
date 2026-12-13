@@ -110,7 +110,13 @@ def render_workbook_review(review: dict, lang: str = "ko", *, profile_key: str =
     from validation_excel_visuals import overview_html, regression_metrics_html, regression_chart_html, source_status_html
     animate = st.session_state.get("vcc_motion_preference", True)
     st.html(overview_html(review, lang, animate=animate))
-    if review.get("detection_holds"):
+    if review.get("coverage_status") == "resource_limit_exceeded":
+        limits = review.get("review_limits", {})
+        sets = limits.get("max_series", 200)
+        points = limits.get("max_point_slots", 10000)
+        st.warning(_t(lang, f"자동 회귀 한도({sets:,}세트 / {points:,}점)를 초과해 분석을 보류했습니다. 부분 결과는 표시하지 않습니다. 파일을 나눠 다시 가져오세요.",
+                            f"Automatic regression exceeded its limit ({sets:,} sets / {points:,} point slots). Analysis is held and partial results are not shown. Split the file and import again."))
+    elif review.get("detection_holds"):
         st.info(_t(lang, f"X/Y 연결이 모호한 {len(review['detection_holds'])}개 구간은 자동 회귀에서 제외했습니다. 원문 셀을 확인하세요.",
                           f"{len(review['detection_holds'])} ambiguous X/Y blocks were excluded from automatic regression. Check their source cells."))
     sheets = review.get("sheets", [])

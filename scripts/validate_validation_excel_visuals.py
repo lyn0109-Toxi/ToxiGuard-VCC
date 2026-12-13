@@ -8,6 +8,7 @@ import math
 import re
 import sys
 import unittest
+from unittest.mock import patch
 from zipfile import ZipFile, ZIP_DEFLATED
 import xml.etree.ElementTree as ET
 
@@ -140,6 +141,38 @@ class ValidationWorkbookReading(unittest.TestCase):
         result=excel.build_validation_review(source)
         self.assertEqual(result['series_count'],0);self.assertEqual(result['detection_holds'][0]['reason'],'ambiguous_response_rows')
 
+    def test_dense_x_y_label_rows_do_not_amplify_into_overlapping_blocks(self):
+        source=fixture();source['sheets'][0]['rows']=[
+            [cell('Corrected concentration',f'{excel.column_letter(i+1)}1') for i in range(64)],
+            [cell('Peak area',f'{excel.column_letter(i+1)}2') for i in range(64)]]
+        result=excel.build_validation_review(source)
+        self.assertEqual((result['series_count'],result['expected_points']),(0,0))
+        self.assertEqual(len(result['detection_holds']),2)
+        self.assertEqual(result['coverage_status'],'held_blocks')
+
+    def test_multiple_response_labels_in_one_row_hold_the_block(self):
+        source=fixture();source['sheets'][0]['rows'][4][6]=cell('Response','G5')
+        result=excel.build_validation_review(source)
+        self.assertEqual(result['series_count'],0)
+        self.assertEqual(result['detection_holds'][0]['reason'],'multiple_response_labels_in_row')
+
+    def test_global_series_limit_discards_partial_review_before_next_allocation(self):
+        with patch.object(excel,'MAX_REVIEW_SERIES',2):
+            result=excel.build_validation_review(fixture(sets=3))
+        self.assertEqual((result['series_count'],result['expected_points']),(0,0))
+        self.assertEqual(result['coverage_status'],'resource_limit_exceeded')
+        hold=result['detection_holds'][-1]
+        self.assertTrue(hold['partial_results_discarded']);self.assertEqual(hold['discarded_series'],2)
+        self.assertEqual(hold['source']['coordinate'],'C14')
+
+    def test_global_point_limit_spans_sheets_and_discards_partial_review(self):
+        source=fixture(sets=2);other=deepcopy(source['sheets'][0]);other['name']='Other';source['sheets'].append(other)
+        with patch.object(excel,'MAX_REVIEW_POINT_SLOTS',8):
+            result=excel.build_validation_review(source)
+        self.assertEqual((result['series_count'],result['expected_points']),(0,0))
+        hold=result['detection_holds'][-1]
+        self.assertEqual(hold['discarded_point_slots'],6);self.assertEqual(hold['source']['sheet'],'Other')
+
     def test_all_blank_calibration_sets_remain_expected_without_fake_zeroes(self):
         result=excel.build_validation_review(fixture(blank=True,sets=3))
         self.assertEqual((result['series_count'],result['expected_points'],result['usable_points']),(3,9,0))
@@ -211,6 +244,13 @@ class ValidationWorkbookReading(unittest.TestCase):
 
 
 class ValidationGraphics(unittest.TestCase):
+    def test_resource_limit_has_split_file_warning_and_no_partial_graph(self):
+        with patch.object(excel,'MAX_REVIEW_SERIES',2):review=excel.build_validation_review(fixture(sets=3))
+        app=AppTest.from_string('import streamlit as st\nfrom validation_excel_ui import render_workbook_review\nrender_workbook_review(st.session_state["review"],"ko",prefix="qa_limit")',default_timeout=30)
+        app.session_state['review']=review;app.run()
+        self.assertFalse(app.exception);self.assertTrue(any('파일을 나눠' in warning.value and '부분 결과' in warning.value for warning in app.warning))
+        self.assertFalse(app.selectbox);self.assertFalse(any('data:image/svg+xml' in item.proto.body for item in app.get('html')))
+
     def test_ambiguous_review_has_a_visible_hold_even_without_a_valid_series(self):
         source=fixture();source['sheets'][0]['rows'][5][2]=cell('Peak area','C6');review=excel.build_validation_review(source)
         app=AppTest.from_string('import streamlit as st\nfrom validation_excel_ui import render_workbook_review\nrender_workbook_review(st.session_state["review"],"ko",prefix="qa_held")',default_timeout=30)

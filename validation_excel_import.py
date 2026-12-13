@@ -527,7 +527,9 @@ def apply_to_tables(tables: dict, packet: dict, profile_key: str, context: dict)
     return changed
 
 
-REVIEW_BUILD = "validation-workbook-review-2026-12-12.2"
+REVIEW_BUILD = "validation-workbook-review-2026-12-13.3"
+MAX_REVIEW_SERIES = 200
+MAX_REVIEW_POINT_SLOTS = 10000
 _X_LABELS = {"보정후실제농도", "실제농도", "보정농도", "correctedconcentration", "actualconcentration"}
 _Y_LABELS = {"피크면적", "피크넓이", "응답", "peakarea", "response", "instrumentresponse"}
 _SUMMARY_LABELS = {
@@ -612,9 +614,19 @@ def build_validation_review(workbook: dict) -> dict:
     blanks and held formula cells, remains traceable.
     """
     sheets, detection_holds = [], []
+    series_total = point_slots_total = 0
+    limit_exceeded = False
     for sheet in workbook.get("sheets", []):
         rows = sheet.get("rows", [])
         series, statements, metadata = [], [], []
+        ambiguous_rows = set()
+        for ri, row in enumerate(rows):
+            for labels, reason in ((_X_LABELS, "multiple_concentration_labels_in_row"), (_Y_LABELS, "multiple_response_labels_in_row")):
+                matches = [c for c in row if c.get("kind") == "text" and not c.get("merged_range") and _label_key(c.get("raw")) in labels]
+                if len(matches) > 1:
+                    ambiguous_rows.add(ri)
+                    detection_holds.append({"reason": reason, "source": _source_cell(workbook, sheet, matches[0]),
+                                            "label_cells": [_source_cell(workbook, sheet, c) for c in matches]})
         for ri, row in enumerate(rows):
             for ci, cell in enumerate(row):
                 if cell.get("kind") != "text" or cell.get("merged_range"):
@@ -627,7 +639,7 @@ def build_validation_review(workbook: dict) -> dict:
                                            "source": _source_cell(workbook, sheet, other), "label_source": _source_cell(workbook, sheet, cell)})
                 if label in {"농도단위(공통표)", "농도단위", "concentrationunit", "최소r²", "minimumr²", "제품/함량/배치", "시험법id/버전"} and ci + 1 < len(row):
                     metadata.append({"label": cell["raw"], **_source_value(row[ci + 1]), "source": _source_cell(workbook, sheet, row[ci + 1])})
-                if label not in _X_LABELS:
+                if label not in _X_LABELS or ri in ambiguous_rows:
                     continue
                 candidates = [index for index in range(ri + 1, min(ri + 3, len(rows)))
                               if ci < len(rows[index]) and rows[index][ci].get("kind") == "text" and _label_key(rows[index][ci].get("raw")) in _Y_LABELS]
@@ -641,6 +653,8 @@ def build_validation_review(workbook: dict) -> dict:
                                             "response_candidates": [_source_cell(workbook, sheet, rows[index][ci]) for index in candidates]})
                     continue
                 yri = candidates[0]
+                if yri in ambiguous_rows:
+                    continue
                 headers = []
                 for prior in range(max(0, ri - 20), ri):
                     found = [(j, c) for j, c in enumerate(rows[prior]) if j > ci and c.get("kind") == "text" and re.fullmatch(r"(?:L|Level\s*)[1-9]\d?", str(c.get("raw", "")).strip(), re.I)]
@@ -653,6 +667,15 @@ def build_validation_review(workbook: dict) -> dict:
                                if row[j].get("kind") not in {"blank", "blank_text"} or rows[yri][j].get("kind") not in {"blank", "blank_text"}]
                 if not columns:
                     continue
+                if series_total + 1 > MAX_REVIEW_SERIES or point_slots_total + len(columns) > MAX_REVIEW_POINT_SLOTS:
+                    detection_holds.append({"reason": "review_resource_limit_exceeded", "source": _source_cell(workbook, sheet, cell),
+                                            "max_series": MAX_REVIEW_SERIES, "max_point_slots": MAX_REVIEW_POINT_SLOTS,
+                                            "next_block_point_slots": len(columns), "discarded_series": series_total,
+                                            "discarded_point_slots": point_slots_total, "partial_results_discarded": True})
+                    limit_exceeded = True
+                    break
+                series_total += 1
+                point_slots_total += len(columns)
                 title_cells = [c for c in rows[ri - 1][:ci] if c.get("kind") == "text"] if ri else []
                 title = str(title_cells[-1]["raw"]) if title_cells else f"Calibration {len(series) + 1}"
                 sid = "vcal_" + sha256(_canonical([workbook["sha256"], sheet["name"], cell["coordinate"], rows[yri][ci]["coordinate"]])).hexdigest()[:20]
@@ -680,6 +703,11 @@ def build_validation_review(workbook: dict) -> dict:
                 series.append({"id": sid, "name": title, "sheet": sheet["name"], "x_label": cell["raw"], "y_label": rows[yri][ci]["raw"], "x_unit": units[0] if len(units) == 1 else "",
                                "points": points, "expected_points": len(points), "usable_points": sum(p["usable"] for p in points), "regression": regression,
                                "source_metrics": cached_metrics, "x_label_source": _source_cell(workbook, sheet, cell), "y_label_source": _source_cell(workbook, sheet, rows[yri][ci])})
+            if limit_exceeded:
+                break
+        if limit_exceeded:
+            sheets = []
+            break
         if series:
             sheets.append({"name": sheet["name"], "series": series, "statements": statements, "metadata": metadata,
                            "usable_points": sum(s["usable_points"] for s in series), "expected_points": sum(s["expected_points"] for s in series)})
@@ -688,5 +716,7 @@ def build_validation_review(workbook: dict) -> dict:
             "usable_points": sum(s["usable_points"] for s in sheets), "expected_points": sum(s["expected_points"] for s in sheets),
             "formula_count": sum(c.get("kind") == "formula" for s in workbook.get("sheets", []) for row in s.get("rows", []) for c in row),
             "detection_holds": detection_holds,
+            "coverage_status": "resource_limit_exceeded" if limit_exceeded else "held_blocks" if detection_holds else "all_detected_blocks",
+            "review_limits": {"max_series": MAX_REVIEW_SERIES, "max_point_slots": MAX_REVIEW_POINT_SLOTS},
             "formula_policy": "Workbook formulas are not executed. Regression is independently calculated from paired literal cells. Cached workbook statements remain unverified source snapshots.",
             "review_status": "source_preview_only; no_validation_acceptance_or_table_application"}
