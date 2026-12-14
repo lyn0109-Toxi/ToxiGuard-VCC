@@ -632,6 +632,14 @@ Estimated detection/quantitation limits are distinguished from experimental
 confirmation values. Missing data remain visible as waiting, and the graphics
 do not create acceptance rules or validation approval.
 
+The validation workspace uses an original transparent PNG atlas for the six
+navigation categories, a flat summary strip and compact chart controls.
+PNG illustrations carry no experimental data. Source-derived plots and units
+remain live, while saved workbook verdicts and formula snapshots are available
+inside the closed source-evidence section. Category art and source connections
+use finite entrance animations and respect the motion toggle and reduced-motion
+preference. Artwork and its generation prompt are in `assets/validation/README.md`.
+
 For other layouts, open the manual result mapping, choose the sheet, header and
 columns, inspect the preview, then apply it to the selected test. Import retains
 the original cells, units, file hash and scope. Missing

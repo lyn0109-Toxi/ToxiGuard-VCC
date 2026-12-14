@@ -15,5 +15,6 @@ CLOUD_ENTRYPOINT_BUILD = BUILD
 CLOUD_CTD_OUTCOMES_BUILD = "compact-review-validation-2026-12-12.1"
 CLOUD_METHOD_LOOKUP_BUILD = "finished-product-test-settings-2026-12-13.3"
 CLOUD_VALIDATION_GRAPHICS_BUILD = "validation-performance-2026-12-13.1"
+CLOUD_VALIDATION_PNG_DESIGN_BUILD = "validation-png-design-2026-12-13.1"
 
 app.main()
