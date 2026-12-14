@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from validation_performance import build_performance_review
+from validation_excel_import import build_validation_review
 
 
 def cell(value, coordinate, kind=None, number_format="General", cached=None):
@@ -55,7 +56,160 @@ def setcell(book, row, col, value, **kwargs):
     book["sheets"][0]["rows"][row-1][col-1] = cell(value,f'{chr(64+col)}{row}',**kwargs)
 
 
+def vertical_fixture():
+    """Synthetic column tables, separate from the user's source workbooks."""
+    rows = [[cell(None, f'{chr(65+c)}{r+1}') for c in range(9)] for r in range(72)]
+    book = {"filename":"public-column-validation.xlsx", "sha256":"public-column-synthetic", "sheets":[{"name":"Synthetic analyte", "rows":rows, "max_row":72, "max_column":9}]}
+    for r,label,value,fmt in [(2,"직선성 R² 하한",.9,"General"),(3,"회수율 하한",.8,"0.0%"),(4,"회수율 상한",1.2,"0.0%"),(5,"정밀성 RSD 상한",.05,"0.0%"),(6,"완건성 상대차 최대",.05,"0.0%")]:
+        setcell(book,r,2,label);setcell(book,r,3,value,number_format=fmt)
+    for c,v in enumerate(["표준 농도 단계","농도 (ng/mL)","응답 (counts)"],2):setcell(book,11,c,v)
+    for r,x in [(12,1),(13,2),(14,3)]:
+        setcell(book,r,2,f'L{r-11}');setcell(book,r,3,x);setcell(book,r,4,4*x+1)
+    setcell(book,15,2,"R²");setcell(book,15,3,"=RSQ(D12:D14,C12:C14)",cached=.123)
+    setcell(book,19,2,"03  Accuracy")
+    for c,v in enumerate(["첨가 수준 / 조제","첨가 (ng/mL)","원검액 (ng/mL)","첨가 검액 (ng/mL)","회수율"],2):setcell(book,20,c,v)
+    for r,v in [(21,10.8),(22,11.2)]:
+        for c,val in enumerate([f'Low / {r}',10,1,v,"=(E21-D21)/C21"],2):setcell(book,r,c,val,cached=.999 if c==6 else None)
+    setcell(book,23,2,"정확성 종합")
+    setcell(book,24,2,"04  Precision")
+    for c,v in enumerate(["독립 조제","일자 1 / 담당 A","일자 2 / 담당 B","단위"],2):setcell(book,25,c,v)
+    for r,a,b in [(26,9.9,10.1),(27,10,10),(28,10.1,9.9)]:
+        for c,v in enumerate([f'P{r}',a,b,"ng/mL"],2):setcell(book,r,c,v)
+    setcell(book,29,2,"반복 RSD (A / B)");setcell(book,29,3,"=0",cached=0)
+    setcell(book,34,2,"05  Sensitivity")
+    for c,v in enumerate(["독립 조제","LOD에서 S/N","LOQ에서 S/N","LOQ 역산 (ng/mL)","LOQ 회수율"],2):setcell(book,35,c,v)
+    for r,l,q,v in [(36,8,17,.495),(37,7.5,16,.5),(38,8.5,18,.505)]:
+        for c,value in enumerate([f'Q{r}',l,q,v,"=E36/C40"],2):setcell(book,r,c,value,cached=99 if c==6 else None)
+    setcell(book,40,2,"실측 LOQ 시험 농도 (ng/mL)");setcell(book,40,3,.5)
+    setcell(book,41,2,"실측 LOD 시험 농도 (ng/mL)");setcell(book,41,3,.1)
+    setcell(book,42,2,"LOD 확인 (예시 S/N ≥ 7)")
+    setcell(book,43,2,"LOQ 확인 (S/N ≥ 15, 회수율·정밀성)")
+    setcell(book,49,2,"06  Robustness")
+    for c,v in [(2,"조건"),(3,"정량값 (ng/mL)"),(6,"기준 대비 절대편차")]:setcell(book,50,c,v)
+    for r,name,v in [(51,"기준 조건",100),(52,"Changed A",103),(53,"Changed B",98)]:setcell(book,r,2,name);setcell(book,r,3,v)
+    setcell(book,55,2,"07  Samples")
+    return book
+
+
 class PerformanceTests(unittest.TestCase):
+    def test_vertical_tables_are_source_linked_and_analytes_separate(self):
+        book=vertical_fixture();other=deepcopy(book["sheets"][0]);other["name"]="Another synthetic analyte";book["sheets"].append(other)
+        review=build_validation_review(book)
+        self.assertEqual(review["series_count"],2)
+        for sheet in review["sheets"]:
+            self.assertAlmostEqual(sheet["series"][0]["regression"]["slope"],4)
+            self.assertEqual(sheet["series"][0]["checks"][0]["status"],"within")
+            self.assertFalse(sheet["series"][0]["source_metrics"][0]["independent_calculation_matches_snapshot"])
+            self.assertTrue(all(g["analyte"]==sheet["name"] for panel in sheet["panels"].values() for g in panel["groups"]))
+            self.assertEqual([g["metrics"]["n"] for g in sheet["panels"]["precision"]["groups"]],[3,3,6])
+
+    def test_vertical_percentage_limits_are_display_values_not_raw_fractions(self):
+        group=get(vertical_fixture(),"accuracy")["groups"][0]
+        checks=[c for c in group["checks"] if c["metric"]=="recovery"]
+        self.assertEqual((checks[0]["lower"],checks[0]["upper"],checks[0]["unit"]),(80,120,"%"))
+        self.assertEqual([c["status"] for c in checks],["within","within"])
+        self.assertEqual(group["source_values"][0]["value"],.999)
+
+    def test_explicit_sn_thresholds_are_read_from_source_labels(self):
+        book=vertical_fixture()
+        lod=get(book,"lod")["groups"][0]
+        self.assertEqual(lod["metrics"]["min_signal_to_noise"],7.5)
+        self.assertEqual(lod["checks"][0]["lower"],7)
+        setcell(book,37,3,6.9)
+        self.assertEqual(get(book,"lod")["groups"][0]["checks"][0]["status"],"outside")
+        self.assertEqual(get(book,"loq")["groups"][0]["checks"][0]["lower"],15)
+
+    def test_vertical_interior_missing_values_do_not_truncate_later_preparations(self):
+        book=vertical_fixture();setcell(book,27,2,None)
+        group=get(book,"precision")["groups"][0]
+        self.assertEqual(len(group["points"]),3);self.assertEqual(group["metrics"]["n"],2)
+        self.assertEqual(group["checks"][0]["status"],"held")
+        self.assertEqual(group["points"][-1]["sources"][1]["coordinate"],"C28")
+        for c in (3,4,5):setcell(book,37,c,None)
+        self.assertEqual(len(get(book,"loq")["groups"][1]["points"]),3)
+        self.assertEqual(get(book,"loq")["groups"][0]["checks"][0]["status"],"held")
+
+    def test_vertical_regression_missing_level_or_response_is_held(self):
+        for col in (2,3,4):
+            book=vertical_fixture();setcell(book,13,col,None)
+            series=build_validation_review(book)["sheets"][0]["series"][0]
+            self.assertEqual(len(series["points"]),3)
+            self.assertEqual(series["checks"][0]["status"],"held")
+
+    def test_source_formula_limit_does_not_become_acceptance(self):
+        book=vertical_fixture();setcell(book,3,3,"=.8",cached=.8,number_format="0.0%")
+        self.assertEqual(get(book,"accuracy")["groups"][0]["checks"][0]["status"],"held")
+
+    def test_relative_robustness_retains_percent_basis(self):
+        group=get(vertical_fixture(),"robustness")["groups"][0]
+        self.assertAlmostEqual(group["metrics"]["max_abs_delta"],3)
+        self.assertEqual(group["unit"],"%")
+        self.assertEqual(group["checks"][0]["upper"],5)
+        self.assertEqual(group["checks"][0]["status"],"within")
+
+    def test_planned_empty_slots_separate_from_partial_inputs_and_n_check(self):
+        book=fixture();setcell(book,8,2,"Low");setcell(book,8,7,"=0")
+        setcell(book,39,2,"농도별 독립 조제 수");setcell(book,39,3,4)
+        group=get(book,"accuracy")["groups"][0]
+        self.assertTrue(group["points"][-1]["planned_unused"])
+        self.assertEqual(group["holds"],[])
+        self.assertEqual(group["checks"][0]["status"],"outside")
+        setcell(book,8,3,"PARTIAL")
+        group=get(book,"accuracy")["groups"][0]
+        self.assertTrue(group["holds"])
+
+    def test_scope_includes_unrecognized_sources_and_unreviewed_sections(self):
+        book=vertical_fixture();setcell(book,65,2,"08  가상 완제 시료: 노출 비교")
+        book["sheets"].append({"name":"Notes", "rows":[[cell("Source notes","A1")]],"max_row":1,"max_column":1})
+        review=build_validation_review(book)
+        self.assertEqual([s["recognized"] for s in review["source_sheets"]],[True,False])
+        self.assertEqual(len(review["sheets"][0]["unreviewed_sections"]),1)
+
+    def test_loq_specific_limits_are_not_accuracy_limits(self):
+        book=fixture()
+        for row,label,value in [(36,"LOQ 회수 하한 (%)",99),(37,"LOQ 회수 상한 (%)",101),(38,"LOQ 최대 RSD (%)",1),(39,"LOQ 최소 조제 수",4)]:
+            setcell(book,row,2,label);setcell(book,row,3,value)
+        group=get(book,"loq")["groups"][2]
+        checks=group["checks"]
+        self.assertEqual([check["status"] for check in checks if check["metric"]=="recovery"],["outside","within","outside"])
+        self.assertEqual(next(check for check in checks if check["metric"]=="n")["status"],"outside")
+        self.assertEqual(next(check for check in checks if check["metric"]=="rsd")["status"],"outside")
+
+    def test_source_loq_requirement_adds_numeric_comparison(self):
+        group=get(fixture(),"loq")["groups"][1]
+        self.assertEqual(group["checks"][0]["metric"],"loq")
+        self.assertEqual(group["checks"][0]["status"],"outside")
+        self.assertEqual(group["checks"][0]["upper"],.3)
+
+    def test_extreme_new_calculations_remain_json_finite(self):
+        import json
+        book=vertical_fixture();setcell(book,3,3,1e308,number_format="0.0%")
+        setcell(book,40,3,1e-300);setcell(book,36,5,1e308)
+        setcell(book,51,3,1e-300);setcell(book,52,3,1e308)
+        review=build_validation_review(book)
+        json.dumps(review,allow_nan=False)
+        self.assertEqual(review["sheets"][0]["panels"]["accuracy"]["groups"][0]["checks"][0]["status"],"held")
+
+    def test_saved_formula_mismatch_is_separate_from_observation(self):
+        group=get(fixture(),"accuracy")["groups"][0]
+        self.assertFalse(group["source_values"][0]["independent_calculation_matches_snapshot"])
+        self.assertEqual(group["source_values"][0]["value"],999)
+        self.assertAlmostEqual(group["source_values"][0]["independent_value"],98)
+
+    def test_vertical_regression_resource_guards_discard_partial_results(self):
+        book=vertical_fixture();other=deepcopy(book["sheets"][0]);other["name"]="Other";book["sheets"].append(other)
+        for key,limit in [("MAX_REVIEW_SERIES",1),("MAX_REVIEW_POINT_SLOTS",4)]:
+            with patch("validation_excel_import."+key,limit):
+                review=build_validation_review(book)
+            self.assertEqual(review["sheets"],[])
+            self.assertEqual(review["coverage_status"],"resource_limit_exceeded")
+
+    def test_quoted_percent_literal_is_not_fraction_format(self):
+        book=vertical_fixture();setcell(book,3,3,80,number_format='0.0"%"')
+        check=get(book,"accuracy")["groups"][0]["checks"][0]
+        self.assertEqual(check["lower"],80)
+        self.assertEqual(check["status"],"within")
+
     def test_accuracy_calculated_from_literals_not_cache(self):
         group=get(fixture(),"accuracy")["groups"][0]
         self.assertEqual(group["metrics"]["n"],3); self.assertAlmostEqual(group["metrics"]["mean"],100)

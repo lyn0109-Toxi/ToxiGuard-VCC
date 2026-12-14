@@ -527,7 +527,7 @@ def apply_to_tables(tables: dict, packet: dict, profile_key: str, context: dict)
     return changed
 
 
-REVIEW_BUILD = "validation-workbook-review-2026-12-13.4"
+REVIEW_BUILD = "validation-workbook-review-2026-12-14.2"
 MAX_REVIEW_SERIES = 200
 MAX_REVIEW_POINT_SLOTS = 10000
 _X_LABELS = {"보정후실제농도", "실제농도", "보정농도", "correctedconcentration", "actualconcentration"}
@@ -603,6 +603,84 @@ def _ols(points: list[dict]) -> dict:
         return _ols_values(points)
     except (OverflowError, ValueError, ZeroDivisionError):
         return {"status": "numeric_range_unavailable", "n": sum(p["usable"] for p in points), "slope": None, "intercept": None, "r2": None, "predictions": []}
+
+
+def _vertical_calibrations(workbook, sheet, *, max_series, max_points):
+    """Read an explicitly labelled concentration/response column table."""
+    found = []
+    rows = sheet.get("rows", [])
+    for ri, row in enumerate(rows):
+        id_columns = [ci for ci, cell in enumerate(row) if cell.get("kind") == "text" and _label_key(cell.get("raw")) in {"표준농도단계", "standardlevel"}]
+        x_columns = [ci for ci, cell in enumerate(row) if cell.get("kind") == "text" and re.fullmatch(r"(?:농도|concentration)\s*\(([^()]+)\)", str(cell.get("raw", "")).strip(), re.I)]
+        y_columns = [ci for ci, cell in enumerate(row) if cell.get("kind") == "text" and re.fullmatch(r"(?:응답|응답비|response|responseratio)\s*(?:\([^()]+\))?", str(cell.get("raw", "")).strip(), re.I)]
+        if len(id_columns) != 1 or len(x_columns) != 1 or len(y_columns) != 1:
+            continue
+        pid, xc, yc = id_columns[0], x_columns[0], y_columns[0]
+        if any(row[ci].get("merged_range") for ci in (pid, xc, yc)):
+            continue
+        identifier = "vcal_"+sha256(_canonical([workbook["sha256"], sheet["name"], row[xc]["coordinate"], row[yc]["coordinate"]])).hexdigest()[:20]
+        points = []
+        for rr in range(ri+1, len(rows)):
+            if max(pid, xc, yc) >= len(rows[rr]):
+                break
+            level_cell, x_cell, y_cell = [rows[rr][ci] for ci in (pid, xc, yc)]
+            level = str(level_cell.get("raw", "")).strip() if level_cell.get("kind") == "text" else ""
+            valid_level = re.fullmatch(r"(?:L|Level\s*)[1-9]\d?", level, re.I)
+            if level and not valid_level:
+                break
+            if sum(len(item["points"]) for item in found)+len(points) >= max_points:
+                return None
+            x, xr = _raw_number(x_cell); y, yr = _raw_number(y_cell)
+            reasons = list(dict.fromkeys(reason for reason in (xr, yr, "missing_standard_level" if not valid_level else "") if reason))
+            points.append({"id": identifier+"_"+str(rr+1), "level": level or str(rr+1), "x": x, "y": y,
+                           "usable": not reasons, "hold_reasons": reasons,
+                           "x_source": _source_cell(workbook, sheet, x_cell), "y_source": _source_cell(workbook, sheet, y_cell),
+                           "level_source": _source_cell(workbook, sheet, level_cell)})
+        if not points:
+            continue
+        if len(found) >= max_series:
+            return None
+        regression = _ols(points)
+        unit = re.fullmatch(r"(?:농도|concentration)\s*\(([^()]+)\)", str(row[xc]["raw"]).strip(), re.I)[1]
+        cached_metrics = []
+        summary_row = ri+1+len(points)
+        if summary_row < len(rows) and pid < len(rows[summary_row]) and _label_key(rows[summary_row][pid].get("raw")) in {"r²", "r2"}:
+            source = rows[summary_row][xc]
+            value = _source_value(source)
+            number = value["value"]
+            match = math.isclose(regression["r2"], number, rel_tol=1e-8, abs_tol=1e-8) if isinstance(regression.get("r2"), (float, int)) and isinstance(number, (float, int)) and not isinstance(number, bool) else None
+            cached_metrics.append({"key": "r2", **value, "source": _source_cell(workbook, sheet, source), "independent_calculation_matches_snapshot": match})
+        found.append({"id": identifier, "name": "직선성", "sheet": sheet["name"], "x_label": row[xc]["raw"], "y_label": row[yc]["raw"], "x_unit": unit,
+                      "points": points, "expected_points": len(points), "usable_points": sum(point["usable"] for point in points), "regression": regression,
+                      "source_metrics": cached_metrics, "x_label_source": _source_cell(workbook, sheet, row[xc]), "y_label_source": _source_cell(workbook, sheet, row[yc]),
+                      "orientation": "vertical"})
+    return found
+
+
+def _review_scope(workbook, review_sheets):
+    """Report linked method characteristics without implying whole-sheet review."""
+    by_name = {sheet["name"]: sheet for sheet in review_sheets}
+    inventory = []
+    for source_sheet in workbook.get("sheets", []):
+        analyzed = by_name.get(source_sheet["name"])
+        linked = (["linearity"] if analyzed and analyzed.get("series") else [])
+        if analyzed:
+            linked += [kind for kind, panel in analyzed.get("panels", {}).items() if panel.get("groups") or panel.get("status") == "not_applicable"]
+        unreviewed = []
+        for row in source_sheet.get("rows", []):
+            for cell in row:
+                if cell.get("kind") != "text":
+                    continue
+                text = str(cell.get("raw", ""))
+                if any(label in text for label in ("표준액 조제 및 함량 계산", "분해산물 정량 환산", "시간점별 용기 편차", "시간점별 용기편차", "가상 완제 시료", "특이성 / 바탕")):
+                    unreviewed.append({"label": text, "source": _source_cell(workbook, source_sheet, cell), "reason": "outside_current_method_calculation_scope"})
+        item = {"name": source_sheet["name"], "recognized": bool(analyzed), "rows": source_sheet.get("max_row", len(source_sheet.get("rows", []))),
+                "columns": source_sheet.get("max_column", 0), "analyzed_sections": linked, "unreviewed_sections": unreviewed,
+                "scope": "method_characteristics_only" if linked else "source_received_only"}
+        inventory.append(item)
+        if analyzed:
+            analyzed["analyzed_sections"], analyzed["unreviewed_sections"] = deepcopy(linked), deepcopy(unreviewed)
+    return inventory
 
 
 def build_validation_review(workbook: dict) -> dict:
@@ -708,6 +786,21 @@ def build_validation_review(workbook: dict) -> dict:
         if limit_exceeded:
             sheets = []
             break
+        vertical = _vertical_calibrations(workbook, sheet, max_series=MAX_REVIEW_SERIES-series_total, max_points=MAX_REVIEW_POINT_SLOTS-point_slots_total)
+        if vertical is None:
+            detection_holds.append({"reason": "review_resource_limit_exceeded", "partial_results_discarded": True})
+            limit_exceeded = True
+            sheets = []
+            break
+        vertical_points = sum(len(item["points"]) for item in vertical)
+        if series_total+len(vertical) > MAX_REVIEW_SERIES or point_slots_total+vertical_points > MAX_REVIEW_POINT_SLOTS:
+            detection_holds.append({"reason": "review_resource_limit_exceeded", "partial_results_discarded": True})
+            limit_exceeded = True
+            sheets = []
+            break
+        series_total += len(vertical)
+        point_slots_total += vertical_points
+        series += vertical
         if series:
             sheets.append({"name": sheet["name"], "series": series, "statements": statements, "metadata": metadata,
                            "usable_points": sum(s["usable_points"] for s in series), "expected_points": sum(s["expected_points"] for s in series)})
@@ -721,7 +814,7 @@ def build_validation_review(workbook: dict) -> dict:
             "formula_policy": "Workbook formulas are not executed. Regression is independently calculated from paired literal cells. Cached workbook statements remain unverified source snapshots.",
             "review_status": "source_preview_only; no_validation_acceptance_or_table_application"}
     if not limit_exceeded:
-        from validation_performance import build_performance_review
+        from validation_performance import attach_source_checks, build_performance_review
         performance = build_performance_review(workbook)
         by_name = {sheet["name"]: sheet for sheet in sheets}
         for detail in performance.get("sheets", []):
@@ -733,4 +826,8 @@ def build_validation_review(workbook: dict) -> dict:
             by_name[name]["panels"] = detail["panels"]
         result["performance"] = {key: value for key, value in performance.items() if key not in {"sheets", "source"}}
         result["sheet_count"] = len(sheets)
+        for source_sheet in workbook.get("sheets", []):
+            if source_sheet["name"] in by_name:
+                attach_source_checks(workbook, source_sheet, series=by_name[source_sheet["name"]]["series"])
+    result["source_sheets"] = _review_scope(workbook, sheets)
     return result

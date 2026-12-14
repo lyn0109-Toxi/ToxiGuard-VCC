@@ -632,6 +632,24 @@ Estimated detection/quantitation limits are distinguished from experimental
 confirmation values. Missing data remain visible as waiting, and the graphics
 do not create acceptance rules or validation approval.
 
+Both horizontal calibration blocks and labelled vertical concentration/response
+tables are recognised. The compact evidence journey connects source inputs,
+independent calculations, explicit source criteria and review items. Its replay
+button repeats the finite animation without changing data. Source-defined
+limits appear beside the plot as comparison bands; outside and held comparisons
+remain visible separately. Analytes, concentration units and experimental
+confirmation versus estimated limits stay distinct. Empty optional template
+slots are separated from incomplete records when the source's preparation plan
+supports that distinction.
+
+The workbook coverage view retains unrecognised sheets and identifies additional
+source sections outside the automatic method-performance calculation scope.
+Summary sheets, preparation plans, sample exposure calculations and individual
+dissolution-vessel results are not certified by the six-characteristic graphics.
+Workbook formulas, saved verdicts and caches are preserved rather than executed.
+Selecting a worksheet, characteristic or group never applies its preview to the
+editable result table; that still requires the explicit mapping action.
+
 The validation workspace uses an original transparent PNG atlas for the six
 navigation categories, a flat summary strip and compact chart controls.
 PNG illustrations carry no experimental data. Source-derived plots and units
