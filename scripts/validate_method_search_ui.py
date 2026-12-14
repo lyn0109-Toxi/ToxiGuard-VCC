@@ -59,8 +59,10 @@ def start(query: str = "", *, lang: str = "ko", imported=(), page_key: str = "re
         "apply_validation_extension(app)\napply_analytical_workspace(app)\napply_evidence_workbench(app)\n"
         "app.main()\n"
         "def restore_invalid_fixture_state():\n"
+        f"    widgets = st.session_state.get({PREFIX!r}, {{}}).get('widget_keys', {{}})\n"
         "    for suffix in ('api', 'source', 'test'):\n"
-        f"        st.session_state[{PREFIX!r} + '_' + suffix] = 'synthetic-invalid-restored-value'\n"
+        "        if suffix in widgets:\n"
+        "            st.session_state[widgets[suffix]] = 'synthetic-invalid-restored-value'\n"
         "st.button('Restore invalid fixture state', key='_fixture_invalid_restore', on_click=restore_invalid_fixture_state)\n"
     )
     page = AppTest.from_string(source, default_timeout=30)
@@ -79,6 +81,10 @@ def search(page: AppTest, query: str) -> AppTest:
 
 def summary(page: AppTest) -> dict:
     return page.session_state[PREFIX]
+
+
+def widget_key(page: AppTest, suffix: str) -> str:
+    return summary(page)["widget_keys"][suffix]
 
 
 def html(page: AppTest) -> str:
@@ -147,10 +153,10 @@ class MethodSearchUI(unittest.TestCase):
     def test_method_source_and_test_switching_do_not_seed_or_clear_existing_user_input(self):
         page = start("타이레놀")
         before = deepcopy(page.session_state[STATE_KEY])
-        page.pills(key=PREFIX + "_source").set_value(TABLET)
+        page.pills(key=widget_key(page, "source")).set_value(TABLET)
         run(page)
         self.assertEqual(page.session_state[STATE_KEY], before)
-        self.assertEqual(page.pills(key=PREFIX + "_source").value, TABLET)
+        self.assertEqual(page.pills(key=widget_key(page, "source")).value, TABLET)
         settings = graphic(page, "settings")
         self.assertIn('data-reference="' + TABLET + '"', settings)
         self.assertIn('data-test="assay"', settings)
@@ -158,12 +164,12 @@ class MethodSearchUI(unittest.TestCase):
         self.assertIn("공개 정의 · 상세조건은 각조 원문 확인", settings)
         self.assertIn('<img class="msv-route-asset"', settings)
         self.assertNotIn('<svg', settings)
-        self.assertEqual(page.selectbox(key=PREFIX + "_test").value, "assay")
+        self.assertEqual(page.selectbox(key=widget_key(page, "test")).value, "assay")
 
     def test_explicit_monograph_open_keeps_brand_identity_separate_and_archives_existing_workspace(self):
         page = start("타이레놀")
         before = deepcopy(page.session_state[STATE_KEY])
-        page.pills(key=PREFIX + "_source").set_value(TABLET)
+        page.pills(key=widget_key(page, "source")).set_value(TABLET)
         run(page)
         page.button(key=PREFIX + "_open_" + TABLET).click()
         run(page)
@@ -184,11 +190,11 @@ class MethodSearchUI(unittest.TestCase):
 
     def test_opening_selected_water_test_keeps_that_test_in_the_compact_method_workspace(self):
         page = start("텔미사르탄")
-        page.selectbox(key=PREFIX + "_api").set_value(TELMI)
+        page.selectbox(key=widget_key(page, "api")).set_value(TELMI)
         run(page)
-        page.pills(key=PREFIX + "_source").set_value(TELMI)
+        page.pills(key=widget_key(page, "source")).set_value(TELMI)
         run(page)
-        page.selectbox(key=PREFIX + "_test").set_value("water")
+        page.selectbox(key=widget_key(page, "test")).set_value("water")
         run(page)
         self.assertIn('data-test="water"', graphic(page, "settings"))
         page.button(key=PREFIX + "_open_" + TELMI).click()
@@ -247,8 +253,8 @@ class MethodSearchUI(unittest.TestCase):
         page.button(key="_fixture_invalid_restore").click()
         run(page)
         self.assertIn(API, summary(page)["selected_reference_ids"])
-        self.assertEqual(page.pills(key=PREFIX + "_source").value, API)
-        self.assertEqual(page.selectbox(key=PREFIX + "_test").value, "assay")
+        self.assertEqual(page.pills(key=widget_key(page, "source")).value, API)
+        self.assertEqual(page.selectbox(key=widget_key(page, "test")).value, "assay")
         self.assertNotIn("synthetic-invalid", graphic(page, "settings"))
         self.assertEqual(page.session_state[STATE_KEY], before)
 
@@ -291,11 +297,51 @@ class MethodSearchUI(unittest.TestCase):
 
     def test_new_query_replaces_stale_source_and_test_widgets(self):
         page = start("타이레놀")
-        page.pills(key=PREFIX + "_source").set_value(TABLET)
+        old_api_id = page.selectbox(key=widget_key(page, "api")).proto.id
+        old_product_id = page.selectbox(key=widget_key(page, "product")).proto.id
+        page.pills(key=widget_key(page, "source")).set_value(TABLET)
         run(page)
+        old_source_id = page.pills(key=widget_key(page, "source")).proto.id
+        old_test_id = page.selectbox(key=widget_key(page, "test")).proto.id
+        self.assertIn('data-reference="' + TABLET + '"', graphic(page, "settings"))
         search(page, "텔미사르탄")
         self.assertNotIn(TABLET, summary(page)["linked_reference_ids"])
-        self.assertNotEqual(page.pills(key=PREFIX + "_source").value, TABLET)
+        api_picker = page.selectbox(key=widget_key(page, "api"))
+        product_picker = page.selectbox(key=widget_key(page, "product"))
+        source_picker = page.pills(key=widget_key(page, "source"))
+        test_picker = page.selectbox(key=widget_key(page, "test"))
+        # Streamlit 1.68 preserves keyed frontend widget state even when its
+        # backend value is popped. New query contexts must therefore produce
+        # different wire IDs, so the client mounts the new source labels too.
+        self.assertNotEqual(api_picker.proto.id, old_api_id)
+        self.assertNotEqual(product_picker.proto.id, old_product_id)
+        self.assertNotEqual(source_picker.proto.id, old_source_id)
+        self.assertNotEqual(test_picker.proto.id, old_test_id)
+        self.assertEqual(api_picker.value, TELMI)
+        self.assertEqual(product_picker.value, TELMI_TABLET)
+        self.assertEqual(source_picker.value, TELMI)
+        self.assertEqual(test_picker.value, "assay")
+        self.assertIn('data-reference="' + source_picker.value + '"', graphic(page, "settings"))
+        self.assertIn('data-test="' + test_picker.value + '"', graphic(page, "settings"))
+        self.assertIn('data-reference="' + api_picker.value + '"', graphic(page, "matrix"))
+        self.assertIn('data-reference="' + product_picker.value + '"', graphic(page, "matrix"))
+        self.assertNotIn('data-reference="' + API + '"', graphic(page, "matrix"))
+        self.assertEqual(page.session_state[STATE_KEY], workspace())
+
+    def test_changing_source_replaces_the_test_control_and_keeps_graph_values_in_sync(self):
+        page = start("텔미사르탄")
+        page.selectbox(key=widget_key(page, "test")).set_value("water")
+        run(page)
+        before_test_id = page.selectbox(key=widget_key(page, "test")).proto.id
+        self.assertIn('data-test="water"', graphic(page, "settings"))
+        page.pills(key=widget_key(page, "source")).set_value(TELMI_TABLET)
+        run(page)
+        test_picker = page.selectbox(key=widget_key(page, "test"))
+        self.assertNotEqual(test_picker.proto.id, before_test_id)
+        self.assertEqual(test_picker.value, "assay")
+        self.assertEqual(page.pills(key=widget_key(page, "source")).value, TELMI_TABLET)
+        self.assertIn('data-reference="' + TELMI_TABLET + '"', graphic(page, "settings"))
+        self.assertIn('data-test="assay"', graphic(page, "settings"))
         self.assertEqual(page.session_state[STATE_KEY], workspace())
 
     def test_both_languages_keep_scoped_criteria_and_pending_approval(self):
