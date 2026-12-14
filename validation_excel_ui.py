@@ -277,7 +277,7 @@ def _render_coverage(review, lang, prefix, names):
             st.json({"unreviewed_sections": review["unreviewed_sections"]}, expanded=False)
 
 
-def render_workbook_review(review: dict, lang: str = "ko", *, profile_key: str = "assay", prefix: str = "vex_review") -> None:
+def _render_method_review(review: dict, lang: str = "ko", *, profile_key: str = "assay", prefix: str = "vex_review") -> None:
     """Choose one worksheet and validation characteristic with exact source evidence."""
     from validation_design import design_style, workbook_header_html
     animate = st.session_state.get("vcc_motion_preference", True)
@@ -307,8 +307,9 @@ def render_workbook_review(review: dict, lang: str = "ko", *, profile_key: str =
     unreviewed = scope_info.get("unreviewed_sections", [])
     if unreviewed:
         labels = ", ".join(str(entry.get("label", "")) for entry in unreviewed)
-        st.caption(_t(lang, "추가 확인 영역: "+labels+". 아래는 연결된 시험법 성능의 계산·기준 비교입니다.",
-                           "Additional source review: "+labels+". The graphics below cover the connected method-performance calculations and criteria."))
+        coa_linked = any(item.get("sheet") == selected for item in review.get("coa", {}).get("items", []))
+        st.caption(_t(lang, ("COA 요약에서 시료 결과 확인: " if coa_linked else "추가 확인 영역: ")+labels+". 아래는 연결된 시험법 성능의 계산·기준 비교입니다.",
+                           ("Sample results in the COA summary: " if coa_linked else "Additional source review: ")+labels+". The graphics below cover the connected method-performance calculations and criteria."))
     panels = sheet.get("panels", {})
     characteristic = "linearity"
     sheet_key = prefix + "_" + sha256(selected.encode()).hexdigest()[:10]
@@ -325,6 +326,20 @@ def render_workbook_review(review: dict, lang: str = "ko", *, profile_key: str =
         _render_performance_review(panel, lang, sheet_key + "_" + characteristic, animate, statements=sheet.get("statements", []), review=review, sheet=sheet)
     st.download_button(_t(lang, "밸리데이션·근거 데이터 받기", "Download validation and source data"),
                        json.dumps(review, ensure_ascii=False, indent=2), file_name="VCC_validation_workbook_review.json", mime="application/json", key=prefix + "_download", on_click="ignore")
+
+
+def render_workbook_review(review: dict, lang: str = "ko", *, profile_key: str = "assay", prefix: str = "vex_review") -> None:
+    """Open sample-level COA review first when supported source records exist."""
+    coa = review.get("coa") or {}
+    if coa.get("items"):
+        from validation_coa_ui import render_coa_review
+        summary, method = st.tabs([_t(lang,"COA 요약","COA summary"), _t(lang,"시험법 밸리데이션","Method validation")])
+        with summary:
+            render_coa_review(coa,lang,prefix=prefix + "_coa")
+        with method:
+            _render_method_review(review,lang,profile_key=profile_key,prefix=prefix)
+    else:
+        _render_method_review(review,lang,profile_key=profile_key,prefix=prefix)
 
 
 def render(lang: str, profile_key: str, context: dict) -> dict | None:
@@ -366,9 +381,9 @@ def render(lang: str, profile_key: str, context: dict) -> dict | None:
                 workbook = cached["workbook"]
             review = excel.build_validation_review(workbook)
             st.session_state["_validation_excel_review"] = {"context_fingerprint": scope, "review": review, "profile_key": profile_key}
-            if review["sheets"] or review.get("detection_holds"):
+            if review["sheets"] or review.get("detection_holds") or review.get("coa", {}).get("items"):
                 render_workbook_review(review, lang, profile_key=profile_key, prefix=prefix + "_review_" + digest[:12])
-            with st.expander(_t(lang, "결과표 적용과 수동 셀 매핑", "Apply result table and map cells manually"), expanded=not bool(review["sheets"])):
+            with st.expander(_t(lang, "결과표 적용과 수동 셀 매핑", "Apply result table and map cells manually"), expanded=not bool(review["sheets"] or review.get("coa", {}).get("items"))):
                 st.caption(_t(lang, "가져오기 한도: 파일 10 MB · 20시트 · 시트당 2,000행/64열 · 전체 60,000셀", "Import limits: 10 MB · 20 sheets · 2,000 rows/64 columns per sheet · 60,000 cells total"))
                 # Mapping widget identity follows the file, not just the profile.
                 key = prefix + "_" + digest[:12]

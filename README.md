@@ -650,6 +650,26 @@ Workbook formulas, saved verdicts and caches are preserved rather than executed.
 Selecting a worksheet, characteristic or group never applies its preview to the
 editable result table; that still requires the explicit mapping action.
 
+Supported final-sample sections open a separate **COA summary** before the method
+validation tab. It shows assay, individual impurities, dissolution media and
+trace-analyte sample records against source-linked specifications or explicitly
+labelled converted exposure limits. The compact table retains individual sample
+ranges without averaging away an exceedance; different sources, units, analytes
+and batch identifiers remain separate. Dissolution is summarized by time-point
+coverage, with each time-point result and RSD retained in the sample evidence.
+Recovery limits do not become assay product specifications, and RSD variability
+limits do not become dissolution Q or equivalence acceptance criteria.
+
+The supported calculations independently use source literals for standard
+potency/water correction, single-point assay, declared impurity RRF/CF paths,
+cumulative sampling corrections and trace exposure conversions. Missing product
+specifications, reporting-range or LOQ qualification gaps, absent vessel results
+and missing conversion inputs remain held. Below-LOD, below-LOQ and above-range
+records remain distinct rather than becoming zeroes. A COA summary is a source
+review draft; it does not issue a certificate or confirm batch release, and it
+does not execute arbitrary Excel formulas or treat saved approval cells as
+evidence of release.
+
 The validation workspace uses an original transparent PNG atlas for the six
 navigation categories, a flat summary strip and compact chart controls.
 PNG illustrations carry no experimental data. Source-derived plots and units

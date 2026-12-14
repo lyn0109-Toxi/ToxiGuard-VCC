@@ -527,7 +527,7 @@ def apply_to_tables(tables: dict, packet: dict, profile_key: str, context: dict)
     return changed
 
 
-REVIEW_BUILD = "validation-workbook-review-2026-12-14.2"
+REVIEW_BUILD = "validation-workbook-review-2026-12-14.3-coa"
 MAX_REVIEW_SERIES = 200
 MAX_REVIEW_POINT_SLOTS = 10000
 _X_LABELS = {"보정후실제농도", "실제농도", "보정농도", "correctedconcentration", "actualconcentration"}
@@ -830,4 +830,6 @@ def build_validation_review(workbook: dict) -> dict:
             if source_sheet["name"] in by_name:
                 attach_source_checks(workbook, source_sheet, series=by_name[source_sheet["name"]]["series"])
     result["source_sheets"] = _review_scope(workbook, sheets)
+    from validation_coa import build_coa_review
+    result["coa"] = build_coa_review(workbook)
     return result
