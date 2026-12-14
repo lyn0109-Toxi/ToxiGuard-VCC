@@ -23,6 +23,7 @@ STYLE = """<style>
 .stbl-chart{background:linear-gradient(105deg,#f4f9f6,#faf8fc);border:1px solid #e0e8e2;border-radius:15px;padding:16px 18px 11px}.stbl-lane{display:grid;grid-template-columns:135px minmax(80px,1fr) 92px;gap:10px;align-items:center;min-height:43px}.stbl-lane-label{font-size:.71rem;color:#516f64;line-height:1.5}.stbl-lane-label small{display:block;font-size:.61rem;color:#6b8076}.stbl-lane-value{text-align:right;font-size:.76rem;font-weight:600;font-variant-numeric:tabular-nums;color:#3e7369}.stbl-track{height:9px;border-radius:6px;background:#e5ede8;position:relative;min-width:0}.stbl-solid{position:absolute;left:0;top:0;height:9px;width:var(--extent);border-radius:6px;background:linear-gradient(90deg,#acd6c6,#5f9e8e);transform-origin:left}.stbl-extension{position:absolute;left:var(--start);top:0;box-sizing:border-box;width:var(--extent);height:9px;border:1px dashed #9a85b9;border-radius:5px;background:repeating-linear-gradient(120deg,#e9e1f2 0,#e9e1f2 4px,#f9f6fc 4px,#f9f6fc 8px);transform-origin:left}.stbl-point{position:absolute;top:-2px;left:var(--point);width:12px;height:12px;border:2px solid #789094;background:white;border-radius:50%;box-sizing:border-box;transform:translateX(-50%)}.stbl-axis{display:flex;justify-content:space-between;margin:1px 102px 0 145px;font-size:.58rem;color:#6b8178}.stbl-no-track{font-size:.66rem;color:#75867e}.stbl-note{font-size:.67rem;line-height:1.7;color:#63786f;margin:11px 0 0}.stbl-legend{display:flex;gap:15px;flex-wrap:wrap;font-size:.62rem;color:#64786e;margin:11px 0 0}.stbl-legend span{display:flex;align-items:center;gap:5px}.stbl-legend i{display:inline-block;width:15px;height:5px;border-radius:3px;background:#79b5a0}.stbl-legend .scenario{background:#ece4f3;border:1px dashed #9a85b9}.stbl-legend .claim{background:white;border:1px solid #789094;width:7px;height:7px;border-radius:50%}
 .stbl-studies{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-bottom:1px solid #e3ebe6;margin:13px 0 11px;padding-bottom:11px}.stbl-study{display:flex;gap:9px;align-items:center;min-width:0;padding:0 12px}.stbl-study:first-child{padding-left:0}.stbl-study+.stbl-study{border-left:1px solid #e5ece7}.stbl-study i{display:block;flex:none;width:8px;height:8px;background:#b3c8be;border-radius:50%;box-shadow:0 0 0 4px #edf4ef}.stbl-study[data-found=true] i{background:#68a38f;box-shadow:0 0 0 4px #e9f3ed}.stbl-study b{display:block;font-size:.72rem;font-weight:600;color:#466c5e}.stbl-study small{display:block;font-size:.63rem;line-height:1.6;color:#687e72}.stbl-gaps{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.stbl-gaps span{display:inline-block;font-size:.64rem;line-height:1.6;border:1px solid #e7dfcc;background:#fdfaf3;color:#8b734c;border-radius:16px;padding:3px 8px}.stbl-gaps .stbl-gap-title{border:0;background:transparent;padding-left:0;color:#6e7d70}.stbl-empty{padding:19px 20px;border:1px dashed #cfddd3;border-radius:15px;background:linear-gradient(115deg,#f3f8f4,#faf8fc)}.stbl-empty h3{font-size:1rem!important}.stbl-empty p{font-size:.75rem;line-height:1.75;color:#637c6d;margin:8px 0 0}.stbl-route{display:flex;gap:10px;align-items:center;margin-top:16px;font-size:.67rem;color:#6d8275}.stbl-route i{height:1px;background:#ccdcd0;flex:1;max-width:55px}
 .stbl-study[data-state=unverified] i{background:#bc9159;box-shadow:0 0 0 4px #f9f1e5}.stbl-study[data-state=conditions_only] i,.stbl-study[data-state=missing] i{background:#b3c2b9;box-shadow:0 0 0 4px #f0f4f1}
+.stbl-extension.stbl-candidate{border:1px dashed #4d8d79;background:repeating-linear-gradient(120deg,#dceee5 0,#dceee5 4px,#f5faf7 4px,#f5faf7 8px)}.stbl-legend .candidate{background:#dceee5;border:1px dashed #4d8d79}.stbl-metric[data-kind=candidate] b{color:#3e8576}
 @keyframes stbl-enter{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}@keyframes stbl-grow{from{transform:scaleX(0)}to{transform:scaleX(1)}}.stbl[data-animate=true] .stbl-head{animation:stbl-enter .4s ease-out 1 both}.stbl[data-animate=true] .stbl-solid{animation:stbl-grow .65s ease-out 1 both}.stbl[data-animate=true] .stbl-extension{animation:stbl-grow .7s ease-out .18s 1 both}.stbl[data-animate=false] *{animation:none!important;transition:none!important}@media(prefers-reduced-motion:reduce){.stbl *{animation:none!important;transition:none!important}}@media(max-width:650px){.stbl-lane{grid-template-columns:95px minmax(40px,1fr) 70px;gap:7px}.stbl-lane-label{font-size:.63rem}.stbl-lane-label small{font-size:.57rem}.stbl-lane-value{font-size:.68rem}.stbl-axis{margin-left:102px;margin-right:77px}.stbl-chart{padding:12px}.stbl-metric{padding:3px 9px}.stbl-metric b{font-size:1.22rem}.stbl-metric small{font-size:.62rem}.stbl-metric em{font-size:.58rem}.stbl-study{padding:0 8px}.stbl-study b{font-size:.66rem}.stbl-study small{font-size:.58rem}.stbl-head{align-items:flex-start}.stbl-status{font-size:.6rem}.stbl-legend{gap:9px}}
 </style>"""
 
@@ -67,7 +68,8 @@ def _gaps(scope, lang):
         seen.add("verified_sources")
     candidates=[*scope.get("issues", []), *scope.get("assessment", {}).get("conditions", [])]
     ranks={"blocked":0,"error":0,"warning":1,"missing":2,"info":3}
-    candidates.sort(key=lambda c:ranks.get(c.get("severity",c.get("status")),2))
+    candidates.sort(key=lambda c:(ranks.get(c.get("severity",c.get("status")),2),
+                                  0 if c.get("code",c.get("key"))=="long_term_schedule_review" else 1))
     for item in candidates:
         if item.get("status") == "met":
             continue
@@ -130,55 +132,107 @@ def _options(value, options):
 
 
 def timeline_html(scope, lang="ko", *, animate=True):
-    """Render one model scope, preserving measured/scenario/claim distinctions."""
+    """Keep reported endpoints, shared coverage and conditional limits separate."""
     assessment = scope.get("assessment", {})
     status = assessment.get("status", "insufficient")
-    observed = scope.get("common_months",assessment.get("observed_months"))
-    if not _number(observed):
-        observed = None
+    common = scope.get("common_months", assessment.get("common_months"))
+    common = common if _number(common) else None
+    long_max = scope.get("studies", {}).get("long_term", {}).get("observed_months")
+    if not _number(long_max):
+        long_max = scope.get("observed_months")
+    long_max = long_max if _number(long_max) else None
+    reported = long_max
+    if reported is None:
+        reported = scope.get("max_observed_months")
+    reported = reported if _number(reported) else None
     candidate = assessment.get("candidate_months") if status == "conditional_candidate" else None
-    if not _number(candidate):
-        candidate = None
+    candidate = candidate if _number(candidate) else None
     scenario = assessment.get("scenario_months") if status in {"scenario_only", "conditional_candidate"} else None
-    if not _number(scenario):
+    scenario = scenario if _number(scenario) else None
+    scenario_basis = assessment.get("scenario_basis_months", long_max)
+    scenario_basis = scenario_basis if _number(scenario_basis) else None
+    candidate_basis = assessment.get("candidate_basis_months", common)
+    candidate_basis = candidate_basis if _number(candidate_basis) else None
+    if scenario_basis is None or scenario is not None and scenario < scenario_basis:
         scenario = None
-    extent = candidate if candidate is not None else scenario
+    if candidate_basis is None or candidate is not None and candidate < candidate_basis:
+        candidate = None
+    distinct_candidate = candidate is not None and scenario is not None and abs(candidate - scenario) > 1e-9
     claims = _claims(scope)
-    max_month = max([v for v in [observed, extent, *[c["months"] for c in claims]] if _number(v)], default=1) or 1
+    max_month = max([v for v in [reported, common, candidate, scenario, *[c["months"] for c in claims]] if _number(v)], default=1) or 1
     state_labels = {"insufficient": ("자료 연결 필요", "Evidence needed"), "scenario_only": ("조건 확인 필요", "Conditions unverified"),
                     "conditional_candidate": ("조건부 예측 후보", "Conditional candidate"), "held": ("예측 보류", "Projection held"),
                     "not_applicable": ("별도 평가 대상", "Separate evaluation")}
     headline = state_labels.get(status, state_labels["insufficient"])[lang != "ko"]
-    forecast_label = _t(lang, "조건부 예측 후보", "Conditional candidate") if candidate is not None else _t(lang, "조건 충족 가정 상한", "Hypothetical rule ceiling")
-    forecast_note = _t(lang, "허가기간 미확정", "Approval not established") if candidate is not None else _t(lang, "미확정 · 예측 채택 전", "Unconfirmed · not a prediction")
-    maximum=scope.get("max_observed_months",scope.get("observed_months"))
-    measured_note=_t(lang,"공통 확보 ","Common coverage ")+_months(observed,lang)
+    schedule_note = _t(lang,"일부 항목 후속시점·시험일정 확인","Review follow-up times and test schedules")
+    measured_note = _t(lang,"추출 항목 공통 ","Shared extracted coverage ")+_months(common,lang) if common is not None and common > 0 else schedule_note
     if _scope_unverified(scope):
-        measured_note+=" · "+_t(lang,"OCR 원문 대조 전","OCR source verification pending")
-    if not _number(maximum):
-        maximum=observed
-    stat_values = [(_t(lang, "최대 실측 기재시점", "Latest reported observation"), _months(maximum, lang), measured_note),
-                   (forecast_label, _months(extent, lang), forecast_note),
-                   (_t(lang, "문서 명시기간", "Document-stated periods"), _t(lang, f"{len(claims)}건", str(len(claims))), _t(lang, "제안·승인 기재 구분", "Source proposal/approval distinguished"))]
-    metrics = ''.join('<div class="stbl-metric"><small>'+escape(label)+'</small><b>'+escape(value)+'</b><em>'+escape(note)+'</em></div>' for label,value,note in stat_values)
-    solid = '<span class="stbl-solid" style="--extent:'+f'{100*observed/max_month:.4f}'+'%"></span>' if observed is not None else ''
-    measured_track = '<div class="stbl-track" aria-hidden="true">'+solid+'</div>' if observed is not None else '<div class="stbl-no-track">'+_t(lang,"공통 실측기간 미확인","Common coverage unverified")+'</div>'
-    lanes = '<div class="stbl-lane"><div class="stbl-lane-label">'+_t(lang,"실측 자료","Measured data")+'</div>'+measured_track+'<div class="stbl-lane-value">'+escape(_months(observed,lang))+'</div></div>'
-    if extent is not None and observed is not None and extent >= observed:
-        extension = '<span class="stbl-extension" style="--start:'+f'{100*observed/max_month:.4f}'+'%;--extent:'+f'{100*(extent-observed)/max_month:.4f}'+'%"></span>'
-        lanes += '<div class="stbl-lane"><div class="stbl-lane-label">'+_t(lang,"조건부 외삽","Conditional extrapolation")+'<small>'+_t(lang,"조건 충족 가정 · 미확정","Conditions assumed · unconfirmed")+'</small></div><div class="stbl-track" aria-hidden="true">'+solid+extension+'</div><div class="stbl-lane-value">'+escape(_months(extent,lang))+'</div></div>'
+        measured_note += " · " + _t(lang,"OCR 원문 대조 전","OCR source verification pending")
+    measured_label = _t(lang,"장기 최대 기재시점","Latest reported long-term point") if long_max is not None else _t(lang,"최대 실측 기재시점","Latest reported observation")
+    if candidate is not None and not distinct_candidate:
+        forecast = candidate
+        forecast_label = _t(lang,"조건부 예측 후보","Conditional candidate")
+        forecast_note = _t(lang,"공통 확보 ","Shared coverage ")+_months(candidate_basis,lang)+" · "+_t(lang,"허가기간 미확정","Approval not established")
+    else:
+        forecast = scenario
+        forecast_label = _t(lang,"조건 충족 가정 상한","Hypothetical rule ceiling")
+        forecast_note = (_t(lang,"장기 최대 ","Latest long-term ")+_months(scenario_basis,lang)+" · " if scenario is not None else "")+_t(lang,"미확정 · 예측 채택 전","Unconfirmed · not a prediction")
+    stat_values = [(measured_label,_months(reported,lang),measured_note,"reported"),
+                   (forecast_label,_months(forecast,lang),forecast_note,"scenario")]
+    if distinct_candidate:
+        stat_values.append((_t(lang,"검토 조건부 상한","Reviewed conditional ceiling"),_months(candidate,lang),
+                            _t(lang,"공통 확보 ","Shared coverage ")+_months(candidate_basis,lang)+" · "+_t(lang,"허가기간 미확정","Approval not established"),"candidate"))
+    else:
+        stat_values.append((_t(lang,"문서 명시기간","Document-stated periods"),_t(lang,f"{len(claims)}건",str(len(claims))),
+                            _t(lang,"제안·승인 기재 구분","Source proposal/approval distinguished"),"claims"))
+    metrics = ''.join('<div class="stbl-metric" data-kind="'+kind+'"><small>'+escape(label)+'</small><b>'+escape(value)+'</b><em>'+escape(note)+'</em></div>' for label,value,note,kind in stat_values)
+
+    def solid(end):
+        return '<span class="stbl-solid" style="--extent:'+f'{100*(end/max_month):.4f}'+'%"></span>'
+
+    def lane(kind,label,track,end,note=""):
+        label_html = escape(label)+('<small>'+escape(note)+'</small>' if note else '')
+        return '<div class="stbl-lane" data-lane="'+kind+'"><div class="stbl-lane-label">'+label_html+'</div>'+track+'<div class="stbl-lane-value">'+escape(_months(end,lang))+'</div></div>'
+
+    def extension_lane(kind,label,basis,end,note):
+        extension_class = "stbl-extension stbl-candidate" if kind=="candidate" else "stbl-extension"
+        extension = '<span class="'+extension_class+'" style="--start:'+f'{100*(basis/max_month):.4f}'+'%;--extent:'+f'{100*((end-basis)/max_month):.4f}'+'%"></span>'
+        track = '<div class="stbl-track" aria-hidden="true">'+solid(basis)+extension+'</div>'
+        return lane(kind,label,track,end,note)
+
+    if reported is not None:
+        reported_track = '<div class="stbl-track" aria-hidden="true">'+solid(reported)+'</div>'
+        source_note = _t(lang,"항목별 관찰범위는 다를 수 있음","Attribute coverage may differ")
+        if _scope_unverified(scope):
+            source_note = _t(lang,"OCR 원문 대조 전","OCR source verification pending")
+        lanes = lane("reported",measured_label,reported_track,reported,source_note)
+    else:
+        lanes = lane("reported",measured_label,'<div class="stbl-no-track">'+_t(lang,"시점별 기재값 미확인","Reported time points unverified")+'</div>',None)
+    if common is not None and common > 0 and (reported is None or abs(common-reported)>1e-9):
+        lanes += lane("common",_t(lang,"추출 항목 공통기간","Shared extracted coverage"),
+                      '<div class="stbl-track" aria-hidden="true">'+solid(common)+'</div>',common)
+    if candidate is not None:
+        lanes += extension_lane("candidate",_t(lang,"검토 조건부 상한","Reviewed conditional ceiling"),candidate_basis,candidate,
+                                _t(lang,"공통 관찰기간 기준 · 승인 아님","Based on shared coverage · not approval"))
+    if scenario is not None and (candidate is None or distinct_candidate):
+        lanes += extension_lane("scenario",_t(lang,"조건부 외삽 가정","Conditional extrapolation scenario"),scenario_basis,scenario,
+                                _t(lang,"조건 충족 가정 · 미확정","Conditions assumed · unconfirmed"))
     claim_status = {"proposed": ("문서 제안", "Source proposal"), "document_stated": ("문서 기재", "Source-stated"), "approved_as_stated": ("문서상 승인 기재 · 미검증", "Source states approval · unverified")}
     for claim in claims[:4]:
         label = claim_status[claim["claim_status"]][lang != "ko"]
         if claim["claim_kind"] == "retest_period":
             label += _t(lang," · 재시험"," · retest")
-        marker = '<span class="stbl-point" style="--point:'+f'{100*claim["months"]/max_month:.4f}'+'%"></span>'
-        lanes += '<div class="stbl-lane"><div class="stbl-lane-label">'+escape(label)+'</div><div class="stbl-track" aria-hidden="true">'+marker+'</div><div class="stbl-lane-value">'+escape(_months(claim["months"],lang))+'</div></div>'
-    axis = '<div class="stbl-axis" aria-hidden="true"><span>0</span><span>'+escape(_months(max_month,lang))+'</span></div>' if observed is not None or claims else ''
-    legend = '<div class="stbl-legend"><span><i></i>'+_t(lang,"실측","Measured")+'</span><span><i class="scenario"></i>'+_t(lang,"조건부 가정","Conditional assumption")+'</span><span><i class="claim"></i>'+_t(lang,"문서 명시","Document-stated")+'</span></div>'
+        marker = '<span class="stbl-point" style="--point:'+f'{100*(claim["months"]/max_month):.4f}'+'%"></span>'
+        lanes += lane("claim",label,'<div class="stbl-track" aria-hidden="true">'+marker+'</div>',claim["months"])
+    axis = '<div class="stbl-axis" aria-hidden="true"><span>0</span><span>'+escape(_months(max_month,lang))+'</span></div>' if reported is not None or claims else ''
+    legend = '<div class="stbl-legend"><span><i></i>'+_t(lang,"기재 관찰시점","Reported endpoint")+'</span><span><i class="scenario"></i>'+_t(lang,"조건부 가정","Conditional assumption")+'</span>'
+    if candidate is not None:
+        legend += '<span><i class="candidate"></i>'+_t(lang,"검토 조건부 상한","Reviewed conditional ceiling")+'</span>'
+    legend += '<span><i class="claim"></i>'+_t(lang,"문서 명시","Document-stated")+'</span></div>'
     gaps = _gaps(scope, lang)
     gap_html = '<div class="stbl-gaps"><span class="stbl-gap-title">'+_t(lang,f"확인 필요 {len(gaps)}",f"{len(gaps)} checks needed")+'</span>'+''.join('<span>'+escape(label)+'</span>' for label in gaps[:3])+('<span>+'+str(len(gaps)-3)+'</span>' if len(gaps)>3 else '')+'</div>' if gaps else ''
-    note = _t(lang,"실측·조건부 외삽·문서 명시기간은 서로 다른 근거입니다. 조건 확인과 자료평가를 거친 제안값이며 승인 유효기간을 확정하지 않습니다.","Measured coverage, conditional extrapolation and stated periods are distinct evidence. Proposals require verified conditions and data evaluation; approved shelf life is not established here.")
+    note = _t(lang,"최대 기재시점과 전체 항목의 공통 확보범위는 구분합니다. 가정 상한은 조건을 모두 충족한다고 가정한 값이며, 검토 조건부 상한·문서 명시기간·승인 유효기간과 다릅니다.",
+              "The latest reported point differs from coverage shared across attributes. A hypothetical ceiling assumes all conditions are met; it differs from the reviewed conditional ceiling, source-stated period and approved shelf life.")
     unassigned_count=len(scope.get("studies",{}).get("unassigned",{}).get("series_ids",[]))
     unassigned_note='<p class="stbl-note stbl-unassigned">'+_t(lang,f"시험유형 연결 전 {unassigned_count}개 항목",f"{unassigned_count} tests await study-type linkage")+'</p>' if unassigned_count else ''
     return STYLE+'<section class="stbl" data-animate="'+str(bool(animate)).lower()+'" data-status="'+escape(status,quote=True)+'"><div class="stbl-head"><h3>'+_t(lang,"안정성 · 유효기간 한눈에","Stability and shelf life at a glance")+'</h3><span class="stbl-status" data-state="'+escape(status,quote=True)+'">'+escape(headline)+'</span></div><div class="stbl-metrics">'+metrics+'</div><div class="stbl-chart" role="group" aria-label="'+_t(lang,"실측과 조건부 외삽 비교","Measured and conditional projection comparison")+'">'+lanes+axis+legend+'</div>'+_study_chips(scope,lang)+unassigned_note+gap_html+'<p class="stbl-note">'+note+'</p></section>'

@@ -28,9 +28,33 @@ def fixture(*,unassigned=False):
 
 def scope_fixture(status="scenario_only"):
     return {"id":"scope","entity":"product","label":"Synthetic CTD","observed_months":12,"max_observed_months":12,"common_months":12,
-            "assessment":{"status":status,"observed_months":12,"scenario_months":24,"candidate_months":24 if status=="conditional_candidate" else None,"conditions":[]},
+            "assessment":{"status":status,"observed_months":12,"common_months":12,"scenario_basis_months":12,"candidate_basis_months":12,"scenario_months":24,"candidate_months":24 if status=="conditional_candidate" else None,"conditions":[]},
             "studies":{"long_term":{"observed_months":12,"source_count":5},"accelerated":{"observed_months":6,"source_count":3},"stress":{"source_count":1}},
             "claims":[{"claim_kind":"shelf_life","claim_status":"approved_as_stated","months":30}],"issues":[]}
+
+
+def nine_month_scope(*,common=0,status="scenario_only",candidate=None):
+    scope=scope_fixture(status)
+    scope.update(observed_months=9,max_observed_months=9,common_months=common,claims=[])
+    scope["studies"]["long_term"]["observed_months"]=9
+    scope["assessment"].update(observed_months=9,common_months=common,scenario_basis_months=9,
+                               scenario_months=18,candidate_basis_months=common,candidate_months=candidate)
+    scope["issues"]=[{"code":"long_term_schedule_review","label_ko":"항목별 시험일정·적용시점 확인",
+                       "label_en":"Review attribute test schedules and applicable time points","severity":"missing"}]
+    return scope
+
+
+def nine_month_data(*,initial_only=False):
+    data=fixture()
+    data["shelf_life"]["claims"]=[]
+    for series in data["stability"]["series"]:
+        if series["study_type"]=="long_term":
+            series["points"]=[p for p in series["points"] if p["time_months"]<=9]
+            if initial_only and series["test"]=="Total impurities":
+                series["points"]=[p for p in series["points"] if p["time_months"]==0]
+                series["points"].append({**deepcopy(series["points"][0]),"id":series["id"]+"-planned-12",
+                                         "time_months":12,"timepoint":"12 months","result":"","value":None})
+    return data
 
 
 def linked_fixture(*,entity="product"):
@@ -112,19 +136,71 @@ class StabilityShelfLifeUIChecks(unittest.TestCase):
             self.assertNotIn('class="stbl-extension"',html)
 
     def test_common_zero_and_latest_reported_time_are_not_conflated(self):
-        scope=scope_fixture();scope["common_months"]=0;scope["max_observed_months"]=9
+        scope=scope_fixture();scope.update(observed_months=9,common_months=0,max_observed_months=9,claims=[])
+        scope["studies"]["long_term"]["observed_months"]=9
         scope["assessment"].update(status="insufficient",scenario_months=None)
         html=timeline_html(scope)
-        self.assertIn("최대 실측 기재시점",html)
+        self.assertIn("장기 최대 기재시점",html)
         self.assertIn("<b>9 개월</b>",html)
-        self.assertIn("공통 확보 0 개월",html)
-        self.assertIn("--extent:0.0000%",html)
+        self.assertIn("일부 항목 후속시점·시험일정 확인",html)
+        self.assertNotIn("공통 확보 0 개월",html)
+        self.assertIn("--extent:100.0000%",html)
+        self.assertNotIn("1 개월",html)
 
     def test_unknown_common_coverage_has_no_invented_zero(self):
         scope=scope_fixture("insufficient");scope["common_months"]=None
         html=timeline_html(scope)
-        self.assertIn("공통 실측기간 미확인",html)
-        self.assertNotIn('class="stbl-solid"',html)
+        self.assertIn("일부 항목 후속시점·시험일정 확인",html)
+        self.assertIn("<b>12 개월</b>",html)
+        self.assertNotIn('data-lane="common"',html)
+        self.assertNotIn(">0 개월<",html)
+
+    def test_nine_month_reported_endpoint_and_eighteen_month_assumption_remain_visible(self):
+        scope=nine_month_scope()
+        before=deepcopy(scope)
+        html=timeline_html(scope)
+        self.assertIn("<b>9 개월</b>",html)
+        self.assertIn("<b>18 개월</b>",html)
+        self.assertIn("조건 충족 가정 상한",html)
+        self.assertIn("항목별 시험일정·적용시점 확인",html)
+        self.assertNotIn("공통 확보 0 개월",html)
+        scenario=html.split('data-lane="scenario"',1)[1].split('</div></div>',1)[0]
+        self.assertIn("--start:50.0000%;--extent:50.0000%",scenario)
+        self.assertIn('data-status="scenario_only"',html)
+        self.assertNotIn('data-lane="candidate"',html)
+        self.assertEqual(scope,before)
+
+    def test_lower_reviewed_candidate_is_separate_from_larger_hypothetical_ceiling(self):
+        html=timeline_html(nine_month_scope(common=6,status="conditional_candidate",candidate=12))
+        self.assertIn('data-kind="scenario"><small>조건 충족 가정 상한</small><b>18 개월</b>',html)
+        self.assertIn('data-kind="candidate"><small>검토 조건부 상한</small><b>12 개월</b>',html)
+        candidate=html.split('data-lane="candidate"',1)[1].split('</div></div>',1)[0]
+        scenario=html.split('data-lane="scenario"',1)[1].split('</div></div>',1)[0]
+        self.assertIn("--start:33.3333%;--extent:33.3333%",candidate)
+        self.assertIn("--start:50.0000%;--extent:50.0000%",scenario)
+        self.assertIn('data-lane="common"',html)
+        self.assertIn("공통 관찰기간 기준 · 승인 아님",html)
+
+    def test_nine_month_english_labels_do_not_imply_shared_nine_month_coverage(self):
+        html=timeline_html(nine_month_scope(),"en")
+        self.assertIn("Latest reported long-term point",html)
+        self.assertIn("Review follow-up times and test schedules",html)
+        self.assertIn("Hypothetical rule ceiling",html)
+        self.assertNotIn("Shared coverage 9 mo",html)
+
+    def test_invalid_scenario_basis_never_draws_an_extension(self):
+        for basis in (float("nan"),float("inf"),-1,True,"9",19):
+            scope=nine_month_scope();scope["assessment"]["scenario_basis_months"]=basis
+            html=timeline_html(scope)
+            self.assertNotIn('data-lane="scenario"',html)
+            self.assertIn("<b>9 개월</b>",html)
+
+    def test_finite_large_claim_does_not_overflow_graph_geometry(self):
+        scope=scope_fixture();scope["claims"][0]["months"]=1e308
+        html=timeline_html(scope)
+        self.assertNotIn("--point:inf",html)
+        self.assertNotIn("--extent:inf",html)
+        self.assertIn("--point:100.0000%",html)
 
     def test_empty_view_contains_no_demonstration_duration(self):
         html=empty_html()
@@ -158,7 +234,9 @@ class StabilityShelfLifeUIChecks(unittest.TestCase):
 
     def test_bad_numeric_values_do_not_draw_bands(self):
         for value in (float("nan"),float("inf"),-1,True,"12"):
-            scope=scope_fixture();scope["common_months"]=value;scope["assessment"]["scenario_months"]=value
+            scope=scope_fixture();scope.update(common_months=value,observed_months=value,max_observed_months=value,claims=[])
+            scope["studies"]["long_term"]["observed_months"]=value
+            scope["assessment"].update(scenario_months=value,scenario_basis_months=value)
             html=timeline_html(scope)
             self.assertNotIn('class="stbl-extension"',html)
             self.assertNotIn('class="stbl-solid"',html)
@@ -201,6 +279,53 @@ class StabilityShelfLifeUIChecks(unittest.TestCase):
         self.assertEqual(scope["assessment"]["status"],"conditional_candidate",scope["issues"])
         self.assertEqual(scope["assessment"]["candidate_months"],24)
         self.assertTrue(any("허가기간 미확정" in x.proto.body for x in app.get("html")))
+
+    def test_complete_nine_month_review_yields_eighteen_month_candidate(self):
+        app=complete(page(nine_month_data()))
+        scope=app.session_state["qa_result"]["assessment"]["scopes"][0]
+        self.assertEqual(scope["assessment"]["candidate_months"],18,scope["issues"])
+        self.assertEqual(scope["assessment"]["scenario_basis_months"],9)
+        self.assertTrue(any("<b>18 개월</b>" in x.proto.body for x in app.get("html")))
+        self.assertTrue(any("허가기간 미확정" in x.proto.body for x in app.get("html")))
+
+    def test_initial_only_scheduled_attribute_does_not_hide_nine_to_eighteen_scenario(self):
+        data=nine_month_data(initial_only=True);before=deepcopy(data)
+        app=complete(page(data))
+        scope=app.session_state["qa_result"]["assessment"]["scopes"][0]
+        self.assertEqual(scope["common_months"],0)
+        self.assertEqual(scope["assessment"]["status"],"scenario_only",scope["issues"])
+        self.assertEqual(scope["assessment"]["scenario_basis_months"],9)
+        self.assertEqual(scope["assessment"]["scenario_months"],18)
+        self.assertIsNone(scope["assessment"]["candidate_months"])
+        html="".join(x.proto.body for x in app.get("html"))
+        self.assertIn("<b>9 개월</b>",html)
+        self.assertIn("<b>18 개월</b>",html)
+        self.assertIn("항목별 시험일정·적용시점 확인",html)
+        self.assertNotIn("공통 확보 0 개월",html)
+        self.assertEqual(data,before)
+
+    def test_nine_month_default_still_requires_explicit_product_and_storage(self):
+        app=page(nine_month_data(initial_only=True))
+        scope=app.session_state["qa_result"]["assessment"]["scopes"][0]
+        self.assertIsNone(scope["assessment"]["scenario_months"])
+        self.assertIsNone(scope["assessment"]["candidate_months"])
+
+    def test_nine_month_scenario_cannot_bypass_ocr_failure_or_frozen_source(self):
+        for mode in ("ocr","outside","frozen"):
+            data=nine_month_data()
+            if mode=="frozen":
+                for series in data["stability"]["series"]:
+                    if series["study_type"]=="long_term":series["condition"]="Long-term −20°C"
+            else:
+                point=data["stability"]["series"][0]["points"][0]
+                if mode=="ocr":point["source_ref"]["ocr"]=True
+                else:point.update(value=90,result="90%",comparison="outside")
+            app=complete(page(data))
+            scope=app.session_state["qa_result"]["assessment"]["scopes"][0]
+            self.assertEqual(scope["assessment"]["status"],"held")
+            self.assertIsNone(scope["assessment"]["scenario_months"])
+            self.assertIsNone(scope["assessment"]["candidate_months"])
+            self.assertFalse(any('data-lane="scenario"' in x.proto.body for x in app.get("html")))
 
     def test_source_and_rationale_are_required_even_with_every_checkbox(self):
         app=page()
@@ -295,7 +420,7 @@ class StabilityShelfLifeUIChecks(unittest.TestCase):
 
     def test_unassigned_ocr_labels_latest_reported_duration_and_first_gap(self):
         scope=scope_fixture("held")
-        scope.update(max_observed_months=24,common_months=None)
+        scope.update(observed_months=None,max_observed_months=24,common_months=None)
         scope["studies"]={"unassigned":{"status":"unverified","series_ids":[str(n) for n in range(70)]}}
         scope["issues"]=[{"code":str(n),"label_ko":"일반 확인"+str(n),"label_en":"General check "+str(n),"severity":"missing"} for n in range(8)]
         for lang,marker,gap in (("ko","OCR 원문 대조 전","OCR 수치·표 연결 확인"),("en","OCR source verification pending","Verify OCR values and table links")):

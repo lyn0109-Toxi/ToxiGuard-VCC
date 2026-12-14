@@ -11,7 +11,7 @@ import json
 import math
 import re
 
-SCHEMA_VERSION = "stability-shelf-life-2026-12-14.1"
+SCHEMA_VERSION = "stability-shelf-life-2026-12-14.2-nine-month-review"
 MAX_RECORDS = 4000
 STUDIES = ("long_term", "accelerated", "intermediate", "stress", "unassigned")
 REFERENCES = [
@@ -144,6 +144,41 @@ def _criterion(point, series):
                 _number(point.get("upper", series.get("upper"))) is not None)
 
 
+def _qualitative_pass(point, series):
+    """Recognise a literal, source-bound qualitative criterion/result pair.
+
+    A conformance word is not a numeric comparison. Quantitative limits, units,
+    censored values, plans and free narrative remain outside this narrow path.
+    """
+    criterion = _text(point.get("criterion") or series.get("criterion"))
+    result = _text(point.get("result", point.get("raw")))
+    if not criterion or not result or _point_value(point) is not None:
+        return False
+    if any(_number(point.get(key, series.get(key))) is not None for key in ("lower", "upper")):
+        return False
+    if _text(point.get("unit") or series.get("unit")):
+        return False
+    if re.search(r"\d|[%<>≤≥±]|\b(?:NMT|NLT|not\s+(?:more|less)\s+than|at\s+(?:least|most))\b", criterion, re.I):
+        return False
+    if _MISSING.fullmatch(criterion) or _MISSING.fullmatch(result) or _FUTURE.search(criterion + " " + result):
+        return False
+    if _NEGATIVE.search(result) or re.search(r"\bnot\b|않|아니", result, re.I):
+        return False
+    normalize = lambda value: re.sub(r"[\s.;:]+", "", value).casefold()
+    allowed = {"conforms", "conform", "complies", "comply", "pass", "passed",
+               "meetstherequirements", "meetsrequirements", "적합", "기준에적합", "규격에적합"}
+    normal_result = normalize(result)
+    normal_criterion = normalize(criterion)
+    descriptive_test = bool(re.search(r"appearance|description|colou?r|clarity|identity|identification|foreign\s+matter|sterility|성상|색상|육안|확인시험|무균|이물", _text(series.get("test") or point.get("test")), re.I))
+    descriptive_criterion = descriptive_test and not re.search(r"\b(?:was|were|showed|observed|reported|results?|stable)\b|시험\s*결과|관찰되|확인되|안정하", criterion, re.I)
+    # Descriptive criteria are retained as literal evidence. A brief positive
+    # conformance response or exact repeated description may establish a
+    # qualitative comparison, never an approval or a substitute for testing.
+    return bool(len(criterion) <= 300 and len(result) <= 300 and
+                (normal_criterion in allowed or descriptive_criterion) and
+                (normal_result in allowed or descriptive_criterion and normal_criterion == normal_result))
+
+
 def _outside(point, series):
     if point.get("comparison") == "outside":
         return True
@@ -158,6 +193,8 @@ def _compared(point, series):
     """Require an actual comparison rather than a non-empty criterion label."""
     value = _point_value(point)
     if point.get("comparison") == "outside":
+        return True
+    if _qualitative_pass(point, series):
         return True
     if point.get("comparison") == "within":
         # Numeric comparisons cannot survive an invalid/non-finite numeric
@@ -186,7 +223,8 @@ def _series_facts(series):
             "actual_count": len(actual), "ocr": _ocr(series) or any(_ocr(p) for p in actual),
             "outside": negative, "assay_change": assay_change,
             "criteria_complete": bool(actual) and all(_criterion(p, series) and _compared(p, series) for p in actual),
-            "unit_complete": bool(_text(series.get("unit"))) and all(not p.get("unit") or p.get("unit") == series.get("unit") for p in actual),
+            "unit_complete": bool(actual) and (all(_qualitative_pass(p, series) for p in actual) or
+                bool(_text(series.get("unit"))) and all(not p.get("unit") or p.get("unit") == series.get("unit") for p in actual)),
             "basis_consistent": len({_text(p.get("basis") or series.get("basis")) for p in actual}) <= 1 and all(not p.get("basis") or not series.get("basis") or p.get("basis") == series.get("basis") for p in actual),
             "provenance_complete": bool(actual) and all(isinstance(p.get("source_ref"), dict) and bool(p.get("source_ref")) and bool(p.get("document_id") or series.get("document_id")) for p in actual),
             "unique_times": len(actual) == len(times),
@@ -260,7 +298,9 @@ def _assess(scope, review):
     gate("review_evidence", "검토 근거 위치와 판단 사유", "Review source location and rationale", bool(review["reviewer_source"] and review["reviewer_note"]), source="review")
     gate("complete_extraction", "추출범위·자료 한도 확인", "Complete extraction within resource limits", not scope.get("extraction_limited"), bool(scope.get("extraction_limited")))
     gate("linked_scope", "추가 문서의 대상·함량·포장 일치", "Linked documents agree on entity, strength and pack", not scope.get("link_conflicts"), bool(scope.get("link_conflicts")), "review")
-    gate("long_term_results", "장기 실측 결과와 공통 관찰기간", "Long-term results and common observation period", bool(long_series) and common is not None and common > 0, ids=long_term["series_ids"])
+    gate("long_term_results", "장기 공통 관찰기간·시험일정 확인", "Confirm common long-term coverage and testing schedule", bool(long_series) and common is not None and common > 0, ids=long_term["series_ids"])
+    if observed is not None and observed > 0 and (common is None or common < observed):
+        issues.append(_issue("long_term_schedule_review", "항목별 시험일정·적용시점 확인", "Review attribute-specific test schedules and applicable time points", "review", long_term["series_ids"]))
     gate("accelerated_results", "가속 6개월 실측 결과", "Six months of accelerated results", bool(acc_series) and accelerated["common_months"] is not None and accelerated["common_months"] >= 6, ids=accelerated["series_ids"])
     all_series = long_series + acc_series
     all_facts = long_facts + acc_facts
@@ -336,33 +376,53 @@ def _assess(scope, review):
     if review["region"] == "mfds_other":
         gate("regional_path", "국내 허가유형별 기간 설정 근거 검토", "Review the MFDS application-specific period rule", False, True, "review")
 
-    # Numeric graph end points are available only after an explicit synthetic /
-    # storage selection. Pending prerequisites keep them scenario-only.
+    # The hypothetical envelope uses the latest linked long-term observation.
+    # A reviewed candidate uses the common period supported by every included
+    # attribute/batch. Initial-only or scheduled-but-blank attributes therefore
+    # retain a schedule gap without hiding the 9 -> 18 month rule scenario.
+    # Neither route assumes product type or storage when they are unreviewed.
     scenario = candidate = None
-    formula = ""
-    if selected and common is not None and common > 0 and review["region"] != "mfds_other":
-        reduced = review["storage"] == "refrigerated" or review["trend_support"] == "unanalysed_change"
-        scenario = min(1.5 * common, common + 6) if reduced else min(2 * common, common + 12)
-        formula = "min(1.5 × L, L + 6 months)" if reduced else "min(2 × L, L + 12 months)"
+    scenario_basis = observed if observed is not None and observed > 0 else None
+    candidate_basis = common if common is not None and common > 0 else None
+    reduced = review["storage"] == "refrigerated" or review["trend_support"] == "unanalysed_change"
+    scenario_formula = candidate_formula = ""
+
+    def ceiling(period):
+        value = min(1.5 * period, period + 6) if reduced else min(2 * period, period + 12)
         if review["region"] == "mfds_new_drug":
-            scenario = min(scenario, 24.0)
-            formula += "; MFDS new-drug initial proposal ≤24 months"
+            value = min(value, 24.0)
+        return value
+
+    if selected and scenario_basis is not None and review["region"] != "mfds_other":
+        scenario = ceiling(scenario_basis)
+        scenario_formula = "min(1.5 × L, L + 6 months)" if reduced else "min(2 × L, L + 12 months)"
+        if review["region"] == "mfds_new_drug":
+            scenario_formula += "; MFDS new-drug initial proposal ≤24 months"
+    if selected and candidate_basis is not None and review["region"] != "mfds_other":
+        candidate_formula = "min(1.5 × L, L + 6 months)" if reduced else "min(2 × L, L + 12 months)"
+        if review["region"] == "mfds_new_drug":
+            candidate_formula += "; MFDS new-drug initial proposal ≤24 months"
     blocked = any(c["status"] == "blocked" for c in conditions)
     all_met = bool(conditions) and all(c["status"] == "met" for c in conditions)
     if biological or frozen or review["region"] == "mfds_other":
         status = "not_applicable"
         scenario = None
+        scenario_basis = None
     elif blocked:
         status = "held"
         scenario = None
-    elif all_met and scenario is not None:
-        status, candidate = "conditional_candidate", scenario
+        scenario_basis = None
+    elif all_met and candidate_basis is not None:
+        status, candidate = "conditional_candidate", ceiling(candidate_basis)
     elif scenario is not None:
         status = "scenario_only"
     else:
         status = "insufficient"
     return {"status": status, "observed_months": observed, "common_months": common,
-            "scenario_months": scenario, "candidate_months": candidate, "formula": formula,
+            "scenario_months": scenario, "scenario_basis_months": scenario_basis if scenario is not None else None,
+            "candidate_months": candidate, "candidate_basis_months": candidate_basis if candidate is not None else None,
+            "scenario_formula": scenario_formula, "candidate_formula": candidate_formula if candidate is not None else "",
+            "formula": candidate_formula if candidate is not None else scenario_formula,
             "conditions": conditions, "reason_codes": [c["key"] for c in conditions if c["status"] != "met"],
             "period_kind": "retest_period" if scope["entity"] == "substance" else "shelf_life",
             "approval_status": "not_assessed", "scope": "conditional_guideline_ceiling; not_regression_prediction_or_approval"}, issues

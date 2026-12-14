@@ -17,7 +17,7 @@ from ctd_dissolution_evidence import reported_similarity_factors
 from ctd_metrics import extract_ctd_metrics
 from ctd_quality_insights import extract_quality_insights
 
-SCHEMA_VERSION = "ctd-outcomes-2026-12-14.1-stability"
+SCHEMA_VERSION = "ctd-outcomes-2026-12-14.2-nine-month"
 MAX_SECTIONS = 500
 MAX_ROWS = 2000
 MAX_RECORDS = 4000
@@ -659,7 +659,9 @@ def outcomes_memo(outcomes, lang="ko", *, stability_assessment=None):
             prediction = scope.get("assessment", {})
             lines.append(str(scope.get("label", "")))
             for key, label in (("observed_months", "연결된 실측기간" if ko else "Linked measured duration"),
+                               ("scenario_basis_months", "가정 상한 계산에 사용한 장기 최대시점" if ko else "Latest long-term observation used for the hypothetical ceiling"),
                                ("scenario_months", "조건 충족을 가정한 상한 · 미확정" if ko else "Hypothetical rule ceiling · unconfirmed"),
+                               ("candidate_basis_months", "제안 후보 평가의 공통 확보기간" if ko else "Common coverage used to assess the proposal candidate"),
                                ("candidate_months", "검토 조건을 반영한 제안 상한 · 승인 아님" if ko else "Reviewed conditional proposal ceiling · not approval")):
                 value = _finite(prediction.get(key))
                 if value is not None:
