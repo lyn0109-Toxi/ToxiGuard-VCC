@@ -355,7 +355,9 @@ def assert_public_reference_search() -> None:
         },
         "product": {
             "확인": ("unknown", "unknown", "method"),
-            "함량": ("unknown", "unknown", "method"),
+            # US tablet monograph definitions are now in the shared catalog;
+            # they add a criterion, without a detailed method or KR approval.
+            "함량": ("unknown", "criterion", "method"),
             "분해산물": ("unknown", "unknown", "method"),
             "제제균일성": ("unknown", "unknown", "method"),
             "용출": ("unknown", "unknown", "mentioned"),
