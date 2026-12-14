@@ -312,6 +312,63 @@ class PerformanceGraphics(unittest.TestCase):
         visual.performance_overview_html({"accuracy": data})
         self.assertEqual(data, before)
 
+    def test_overview_compatible_group_metrics_are_ranges_without_pooled_mean(self):
+        a = group((89,91), identity='low', metrics={'n':2,'mean':90,'recovery_mean':90,'rsd':1})
+        b = group((109,111), identity='high', metrics={'n':2,'mean':110,'recovery_mean':110,'rsd':5})
+        accuracy = visual.performance_overview_html({'accuracy':panel('accuracy',[a,b])})
+        precision = visual.performance_overview_html({'precision':panel('precision',[a,b])})
+        self.assertIn('90–110',accuracy)
+        self.assertIn('그룹 평균 회수율 범위',accuracy)
+        self.assertIn('1–5',precision)
+        self.assertIn('그룹 RSD 범위',precision)
+        self.assertNotIn('>100<',accuracy)
+
+    def test_overview_incompatible_scope_requests_group_choice(self):
+        a = group((1,),identity='API',unit='mg/mL')
+        b = group((.1,),identity='IMP',unit='µg/mL',analyte='Impurity')
+        html=visual.performance_overview_html({'accuracy':panel('accuracy',[a,b])})
+        self.assertIn('그룹 선택',html)
+        self.assertNotIn('100<em>',html)
+
+    def test_overview_limit_role_selection_never_combines_estimate_and_confirmed(self):
+        estimated=group((.1,),identity='estimate',role='estimated',unit='µg/mL',metrics={'n':1,'value':.1})
+        confirmed=group((.2,),identity='confirmed',role='confirmed',unit='µg/mL',metrics={'n':1,'value':.2})
+        html=visual.performance_overview_html({'lod':panel('lod',[estimated,confirmed])})
+        self.assertIn('>0.2<em>µg/mL</em>',html)
+        self.assertIn('원문 확인값',html)
+        self.assertNotIn('0.1–0.2',html)
+        self.assertEqual(sum(len(cls(ET.fromstring(svg),'path','vp-estimate')) for svg in images(html)),1)
+
+    def test_source_snapshots_can_be_hidden_in_every_empty_and_selected_branch(self):
+        values=[{'label':'Private snapshot','value':.4000000000000057,'role':'formula_cache_unverified','source':source('C104')}]
+        source_only=panel('loq',[],status='source_only',source_values=values)
+        html=visual.performance_chart_html(source_only,show_snapshots=False)
+        self.assertNotIn('Private snapshot',html)
+        self.assertNotIn('class="cache"',html)
+        self.assertIn('근거에서 확인',html)
+        g=group();g['source_values']=values
+        selected=visual.performance_chart_html(panel(groups=[g]),show_snapshots=False)
+        self.assertNotIn('Private snapshot',selected)
+        self.assertEqual(len(cls(chart(selected),'circle','vp-point')),3)
+        self.assertEqual(g['source_values'],values)
+
+    def test_not_applicable_overview_has_no_numeric_waiting_request(self):
+        html=visual.performance_overview_html({key:panel(key,[],status='not_applicable') for key in visual.KEYS})
+        self.assertIn('원문 적용 범위',html)
+        self.assertNotIn('숫자 데이터 대기',html)
+        self.assertNotIn('Numeric data pending',html)
+        for svg in images(html):
+            self.assertIn('원문 적용 범위상 해당 없음',svg)
+
+    def test_png_icons_are_decorative_and_observation_chart_has_compact_height(self):
+        html=visual.performance_chart_html(panel(),animate=False)
+        self.assertIn('aria-hidden="true"',html)
+        self.assertIn('vpng-icon--accuracy',html)
+        tree=chart(html)
+        self.assertEqual(tree.get('height'),'230')
+        self.assertIn('data-animate="false"',html)
+        self.assertIn('prefers-reduced-motion:reduce',html)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
