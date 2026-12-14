@@ -52,6 +52,15 @@ def render_lookup(query, catalog, lang="ko", go_to_page=None, *, prefix="referen
     animate = st.session_state.get("vcc_motion_preference", True)
     catalog = tuple(catalog)
     context = sha256((query + lang + "|".join(row.key for row in catalog)).encode()).hexdigest()
+    widget_keys = {}
+    def wire(suffix, options, subject=""):
+        # Streamlit's key-based frontend identity survives options changes.
+        # A new search/source must mount a new control, not reuse old labels
+        # or a prior selected index while the backend shows another record.
+        token = sha256((context + repr(options) + subject).encode()).hexdigest()[:14]
+        key = f"{prefix}_{suffix}_{token}"
+        widget_keys[suffix] = key
+        return key
     if st.session_state.get(prefix + "_context") != context:
         for suffix in ("identity", "api", "product", "source", "test"):
             st.session_state.pop(prefix + "_" + suffix, None)
@@ -64,11 +73,12 @@ def render_lookup(query, catalog, lang="ko", go_to_page=None, *, prefix="referen
             candidates = candidates[:50]
             candidate_ids = [record.key for record in candidates]
             candidate_labels = {r.key: f"{r.name.text(lang)} · {r.strength} · {r.dosage_form.text(lang)} · {r.jurisdiction}" for r in candidates}
-            if st.session_state.get(prefix + "_identity") not in candidate_ids:
-                st.session_state.pop(prefix + "_identity", None)
+            identity_widget = wire("identity", candidate_ids)
+            if st.session_state.get(identity_widget) not in candidate_ids:
+                st.session_state.pop(identity_widget, None)
             selected_product = st.selectbox("확인할 완제품" if ko else "Product to inspect", candidate_ids, index=None,
                                             format_func=candidate_labels.get,
-                                            key=prefix + "_identity", placeholder="선택 시 해당 품목으로 연결 범위 좁히기" if ko else "Choose to restrict the source links")
+                                            key=identity_widget, placeholder="선택 시 해당 품목으로 연결 범위 좁히기" if ko else "Choose to restrict the source links")
             st.caption("브랜드명만으로 함량·제형을 확정하지 않습니다. 약전 참고 기준과 해당 브랜드의 승인 규격은 구분합니다."
                        if ko else "A brand alone does not confirm strength or form. Compendial references remain separate from a brand's approved specification.")
         if selected_product:
@@ -82,7 +92,7 @@ def render_lookup(query, catalog, lang="ko", go_to_page=None, *, prefix="referen
         if lookup.get("profile", {}).get("references"):
             st.html(connection_html(query, names, lang, animate=animate, scopes={r.get("material_type") for r in lookup["profile"]["references"]}))
         references = lookup.get("profile", {}).get("references", [])
-        st.session_state[prefix] = {"query": query, "linked_reference_ids": [r["id"] for r in references], "selected_reference_ids": []}
+        st.session_state[prefix] = {"query": query, "linked_reference_ids": [r["id"] for r in references], "selected_reference_ids": [], "widget_keys": widget_keys}
         if not references:
             st.info("연결 가능한 시험 근거가 아직 없습니다. 제품의 성분·제형과 해당 각조 원문을 확인하거나 공식 자료를 추가해 주세요."
                     if ko else "No analytical source is connected yet. Check the ingredients, dosage form and monograph, or add an official reference.")
@@ -95,7 +105,7 @@ def render_lookup(query, catalog, lang="ko", go_to_page=None, *, prefix="referen
                 column.caption("연결된 원료 시험 근거 없음" if ko and kind == "api" else "연결된 완제 시험 근거 없음" if ko else "No linked source in this scope")
                 continue
             ids = [ref["id"] for ref in options]
-            widget = prefix + "_" + suffix
+            widget = wire(suffix, [(r["id"], r["name"], r["market"]) for r in options])
             if st.session_state.get(widget) not in ids:
                 st.session_state.pop(widget, None)
             rid = column.selectbox(title[0 if ko else 1], ids,
@@ -110,16 +120,18 @@ def render_lookup(query, catalog, lang="ko", go_to_page=None, *, prefix="referen
         with graphic:
             source_control, test_control = st.columns([1, 1.2])
             source_ids = [ref["id"] for ref in selected]
-            if st.session_state.get(prefix + "_source") not in source_ids:
-                st.session_state.pop(prefix + "_source", None)
-            rid = source_control.pills("기시법 설정 근거" if ko else "Method settings source", source_ids, default=source_ids[0], key=prefix + "_source",
+            source_widget = wire("source", source_ids)
+            if st.session_state.get(source_widget) not in source_ids:
+                st.session_state.pop(source_widget, None)
+            rid = source_control.pills("기시법 설정 근거" if ko else "Method settings source", source_ids, default=source_ids[0], key=source_widget,
                            format_func=lambda value: next(("원료 · " if ko else "API · ") + ref["market"] if ref["material_type"] == "api" else ("완제 · " if ko else "Product · ") + ref["market"] for ref in selected if ref["id"] == value)) or source_ids[0]
             reference = next(ref for ref in selected if ref["id"] == rid)
             keys = list(reference["tests"])
-            if st.session_state.get(prefix + "_test") not in keys:
-                st.session_state.pop(prefix + "_test", None)
+            test_widget = wire("test", keys, rid)
+            if st.session_state.get(test_widget) not in keys:
+                st.session_state.pop(test_widget, None)
             test = test_control.selectbox("설정할 시험" if ko else "Test settings", keys, index=keys.index("assay") if "assay" in keys else 0,
-                                format_func=lambda key: CATALOG[key][1 if ko else 0], key=prefix + "_test")
+                                format_func=lambda key: CATALOG[key][1 if ko else 0], key=test_widget)
             st.html(method_settings_html(reference, test, lang, animate=animate))
             records = {record.key: record for record in lookup.get("linked_references", [])}
             if go_to_page and rid in records:
