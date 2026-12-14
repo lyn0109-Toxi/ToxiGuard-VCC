@@ -95,7 +95,7 @@ class ValidationPerformanceUI(unittest.TestCase):
             choose(app, key)
         self.assertEqual(app.session_state["review"], original)
         self.assertEqual(app.session_state["validation_ext_tables"], {"sentinel": "preserved"})
-        self.assertFalse(app.button)
+        self.assertTrue(all(item.key.endswith("_replay") for item in app.button))
 
     def test_english_selection_and_evidence_render_without_korean_control_labels(self):
         app = page(self.review, "en")
@@ -182,6 +182,45 @@ class ValidationPerformanceUI(unittest.TestCase):
         control.set_value(groups[-1]["id"]).run()
         self.assert_clean(app)
         self.assertIn('data-group="' + groups[-1]["id"] + '"', html(app))
+
+    def test_replay_changes_animation_token_and_preserves_selected_data(self):
+        original = deepcopy(self.review)
+        app = choose(page(self.review), "precision")
+        control = next(item for item in app.selectbox if "_group_" in item.key)
+        group = self.review["sheets"][0]["panels"]["precision"]["groups"][-1]
+        control.set_value(group["id"]).run()
+        self.assertIn('data-replay="0"', html(app))
+        next(item for item in app.button if item.key.endswith("_replay")).click().run()
+        self.assert_clean(app)
+        self.assertEqual(picker(app).value, "precision")
+        self.assertEqual(next(item for item in app.selectbox if "_group_" in item.key).value, group["id"])
+        self.assertIn('data-replay="1"', html(app))
+        self.assertEqual(app.session_state["review"], original)
+        self.assertEqual(app.session_state["validation_ext_tables"], {"sentinel": "preserved"})
+
+    def test_motion_off_disables_replay_and_journey(self):
+        app = choose(page(self.review, motion=False), "robustness")
+        self.assertTrue(next(item for item in app.button if item.key.endswith("_replay")).disabled)
+        journey = next(item.proto.body for item in app.get("html") if 'class="vj"' in item.proto.body)
+        self.assertIn('data-animate="false"', journey)
+
+    def test_scoped_criteria_panel_keeps_an_outside_comparison_visible(self):
+        review = deepcopy(self.review)
+        group = review["sheets"][0]["panels"]["precision"]["groups"][0]
+        group["checks"] = [{"metric":"rsd", "value":10., "operator":"lte", "upper":2., "unit":"%", "label":"Public RSD", "status":"outside", "sources":group["points"][0]["sources"]}]
+        app = choose(page(review), "precision")
+        self.assertIn('data-check-status="outside"', html(app))
+        self.assertIn("Public RSD", html(app))
+        self.assertTrue(any("criterion_comparison" in set(frame.value.get("Role",[])) for frame in app.dataframe))
+
+    def test_workbook_coverage_retains_unrecognized_sheets(self):
+        from validation_excel_ui import workbook_coverage_rows
+        review = deepcopy(self.review)
+        review["source_sheets"] = [{"name":review["sheets"][0]["name"], "recognized":True}, {"name":"Unconnected public worksheet", "recognized":False}]
+        rows = workbook_coverage_rows(review, "en")
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[-1]["Worksheet"], "Unconnected public worksheet")
+        self.assertTrue(all(value == "—" for key,value in rows[-1].items() if key != "Worksheet"))
 
 
 if __name__ == "__main__":

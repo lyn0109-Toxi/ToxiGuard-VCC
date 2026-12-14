@@ -13,7 +13,7 @@ import math
 import re
 import unicodedata
 
-PERFORMANCE_BUILD = "validation-performance-2026-12-13.1"
+PERFORMANCE_BUILD = "validation-performance-2026-12-14.2"
 KINDS = ("accuracy", "precision", "robustness", "lod", "loq")
 MAX_SHEETS, MAX_BLOCKS, MAX_POINTS = 20, 200, 5000
 
@@ -34,6 +34,10 @@ def _finite(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
+def _percent_format(cell):
+    return "%" in re.sub(r'"[^\"]*"|\\.', "", str(cell.get("number_format", "")))
+
+
 def _number(cell, *, percent_literal=False):
     if cell.get("merged_range"):
         return None, "merged_measurement"
@@ -42,7 +46,7 @@ def _number(cell, *, percent_literal=False):
     value = cell.get("raw")
     if not _finite(value):
         return None, "nonfinite_or_nonnumeric_measurement"
-    if "%" in str(cell.get("number_format", "")) and not percent_literal:
+    if _percent_format(cell) and not percent_literal:
         return None, "percent_basis_not_selected"
     return float(value), None
 
@@ -95,6 +99,156 @@ def _stats(values):
     if len(values) == 1:
         result["value"] = values[0]
     return result
+
+
+def _criterion_fields(book, sheet):
+    """Only explicit, source-labelled limits; cached formulas never set limits."""
+    aliases = {
+        "회수율하한": "recovery_lower", "회수율하한%": "recovery_lower",
+        "회수율상한": "recovery_upper", "회수율상한%": "recovery_upper",
+        "최소r²": "r2_lower", "minimumr²": "r2_lower", "직선성r²하한": "r2_lower",
+        "반복정밀성최대rsd%": "repeat_rsd", "중간정밀성최대rsd%": "intermediate_rsd",
+        "정밀성rsd상한": "precision_rsd", "농도별독립조제수": "accuracy_n",
+        "그룹별최소독립조제수": "precision_n", "완건성상대차최대": "relative_delta",
+        "loq회수하한%": "loq_recovery_lower", "loq회수상한%": "loq_recovery_upper",
+        "loq최대rsd%": "loq_rsd", "loq최소조제수": "loq_n",
+    }
+    aliases = {_norm(label): key for label, key in aliases.items()}
+    fields = {}
+    for row in sheet.get("rows", []):
+        for ci, label_cell in enumerate(row[:-1]):
+            key = aliases.get(_norm(_text(label_cell)))
+            if not key:
+                continue
+            source_cell = row[ci+1]
+            number, reason = _number(source_cell, percent_literal=True)
+            if number is not None and _percent_format(source_cell):
+                number *= 100
+                if not _finite(number):
+                    number, reason = None, "nonfinite_source_criterion"
+            if number is not None and ((key == "r2_lower" and not 0 <= number <= 1) or
+                                       (key.endswith("_n") and (number < 1 or number != int(number))) or
+                                       (key in {"repeat_rsd", "intermediate_rsd", "precision_rsd", "loq_rsd", "relative_delta"} and number < 0)):
+                reason = "invalid_source_criterion"
+            field = {"value": number, "reason": reason, "label": _text(label_cell),
+                     "sources": [_source(book, sheet, label_cell), _source(book, sheet, source_cell)]}
+            if key in fields:
+                previous = fields[key]
+                field.update(value=None, reason="ambiguous_source_criterion", sources=previous["sources"]+field["sources"])
+            fields[key] = field
+    return fields
+
+
+def _comparison(owner, metric, value, operator, *, lower=None, upper=None, unit="", label="", sources=(), value_sources=(), reason=None, point_id=None):
+    """A numerical comparison, separate from review or validation approval."""
+    lower = lower if _finite(lower) else None
+    upper = upper if _finite(upper) else None
+    criteria = owner.setdefault("criteria", [])
+    criterion = {"metric": metric, "operator": operator, "lower": lower, "upper": upper,
+                 "unit": unit, "label": label, "sources": deepcopy(list(sources))}
+    if criterion not in criteria:
+        criteria.append(criterion)
+    valid_limit = ((operator == "gte" and _finite(lower)) or
+                   (operator == "lte" and _finite(upper)) or
+                   (operator == "between" and _finite(lower) and _finite(upper) and lower <= upper))
+    status = "held"
+    if not reason and _finite(value) and valid_limit:
+        within = value >= lower if operator == "gte" else value <= upper if operator == "lte" else lower <= value <= upper
+        status = "within" if within else "outside"
+    check = {**deepcopy(criterion), "value": value if _finite(value) else None, "status": status,
+             "sources": deepcopy([*sources, *value_sources]), "reason": reason or (None if status != "held" else "missing_value_or_source_criterion")}
+    if point_id is not None:
+        check["point_id"] = point_id
+    owner.setdefault("checks", []).append(check)
+
+
+def _field_check(owner, metric, value, field, operator, unit="", *, value_sources=(), point_id=None, reason=None):
+    if field is None:
+        return
+    limit = field["value"]
+    _comparison(owner, metric, value, operator, lower=limit if operator == "gte" else None,
+                upper=limit if operator == "lte" else None, unit=unit, label=field["label"],
+                sources=field["sources"], value_sources=value_sources, reason=field["reason"] or reason, point_id=point_id)
+
+
+def attach_source_checks(book, sheet, *, panels=None, series=None):
+    """Add independently calculated comparisons against this sheet's limits."""
+    fields = _criterion_fields(book, sheet)
+    for calibration in series or []:
+        sources = [source for point in calibration.get("points", []) for source in (point["x_source"], point["y_source"]) if point.get("usable")]
+        _field_check(calibration, "r2", calibration.get("regression", {}).get("r2"), fields.get("r2_lower"), "gte", value_sources=sources,
+                     reason="incomplete_calibration_observations" if any(not point.get("usable") for point in calibration.get("points", [])) else None)
+    for kind, panel in (panels or {}).items():
+        for group in panel["groups"]:
+            group.setdefault("criteria", []); group.setdefault("checks", [])
+            if kind == "accuracy":
+                low, high = fields.get("recovery_lower"), fields.get("recovery_upper")
+                if low or high:
+                    criteria_sources = [source for field in (low, high) if field for source in field["sources"]]
+                    reason = (low or {}).get("reason") or (high or {}).get("reason") or ("missing_source_criterion" if not low or not high else None)
+                    for point in group["points"]:
+                        if point.get("planned_unused"):
+                            continue
+                        _comparison(group, "recovery", point["value"] if point["usable"] else None, "between",
+                                    lower=low["value"] if low else None, upper=high["value"] if high else None, unit="%",
+                                    label="회수율 범위", sources=criteria_sources, value_sources=point["sources"],
+                                    reason=reason or (None if point["usable"] else "unusable_observation"), point_id=point["id"])
+                _field_check(group, "n", group["metrics"]["n"], fields.get("accuracy_n"), "gte", "조제")
+            elif kind == "precision":
+                field = fields.get("intermediate_rsd" if "중간" in group["label"] else "repeat_rsd") or fields.get("precision_rsd")
+                _field_check(group, "rsd", group["metrics"].get("rsd"), field, "lte", "%",
+                             value_sources=[source for point in group["points"] if point["usable"] for source in point["sources"]],
+                             reason="incomplete_precision_observations" if any(not point["usable"] and not point.get("planned_unused") for point in group["points"]) else None)
+                _field_check(group, "n", group["metrics"]["n"], fields.get("precision_n"), "gte", "조제")
+            elif kind == "loq" and any("recovery_pct" in point for point in group["points"]):
+                low, high = fields.get("loq_recovery_lower"), fields.get("loq_recovery_upper")
+                if low or high:
+                    for point in group["points"]:
+                        if point.get("planned_unused"):
+                            continue
+                        _comparison(group, "recovery", point.get("recovery_pct") if point["usable"] else None, "between",
+                                    lower=low["value"] if low else None, upper=high["value"] if high else None, unit="%", label="LOQ 회수율 범위",
+                                    sources=[source for field in (low, high) if field for source in field["sources"]], value_sources=point["sources"],
+                                    reason=(low or {}).get("reason") or (high or {}).get("reason") or (None if point["usable"] else "unusable_observation"), point_id=point["id"])
+                _field_check(group, "rsd", group["metrics"].get("rsd"), fields.get("loq_rsd"), "lte", "%",
+                             value_sources=[source for point in group["points"] if point["usable"] for source in point["sources"]],
+                             reason="incomplete_loq_observations" if any(not point["usable"] and not point.get("planned_unused") for point in group["points"]) else None)
+                _field_check(group, "n", group["metrics"]["n"], fields.get("loq_n"), "gte", "조제")
+
+
+def _match_source_snapshots(group, kind):
+    """Expose stale saved results without using them as calculated inputs."""
+    labels = {"accuracy": {"원문 회수율"}, "precision": {"원문 사용값"},
+              "robustness": {"원문 절대 차이"}, "lod": {"원문 추정값"},
+              "loq": {"원문 추정값", "원문 LOQ 회수율"}}
+    for snapshot in group["source_values"]:
+        if snapshot.get("role") != "formula_cache_unverified" or snapshot.get("label") not in labels.get(kind, set()):
+            continue
+        saved = snapshot.get("value")
+        if not _finite(saved):
+            continue
+        row = re.search(r"\d+$", snapshot["source"].get("coordinate", ""))
+        target = next((point for point in group["points"] if point["usable"] and row and
+                       any(re.search(r"\d+$", source.get("coordinate", "")) and re.search(r"\d+$", source["coordinate"])[0] == row[0] for source in point["sources"])), None)
+        expected = target.get("recovery_pct") if target and snapshot["label"] == "원문 LOQ 회수율" else target["value"] if target else group["metrics"].get("value") if snapshot["label"] == "원문 추정값" else None
+        if not _finite(expected):
+            continue
+        comparison = saved*100 if _percent_format(snapshot["source"]) and snapshot["label"] in {"원문 회수율", "원문 LOQ 회수율"} else saved
+        snapshot.update(independent_calculation_matches_snapshot=math.isclose(expected, comparison, rel_tol=1e-8, abs_tol=1e-8),
+                        independent_value=expected, comparison_value=comparison)
+
+
+def _mark_unused_slots(group, kind, fields):
+    """Keep optional empty form slots traceable without labelling them missing."""
+    if kind not in {"accuracy", "precision", "robustness", "loq"}:
+        return
+    # Required preparation counts have their own source-linked checks. An
+    # entirely empty form row is a slot, while any partial input stays held.
+    count = 4 if kind == "accuracy" else 3 if kind == "robustness" else 2
+    for point in group["points"]:
+        if not point["usable"] and all(_blank(source) for source in point["sources"][:count]):
+            point.update(planned_unused=True, role="unused_template_slot", hold_reasons=[])
+    group["holds"] = [hold for hold in group["holds"] if not any(point.get("planned_unused") and hold["sources"] == point["sources"] for point in group["points"])]
 
 
 class _Review:
@@ -250,10 +404,10 @@ def _finish_group(group, kind):
 
 
 def _accuracy(review, sheet, panels, rows, index, headers, meta):
-    added = _column(headers, {"첨가량", "addedamount", "added"})
-    baseline = _column(headers, {"기저량", "baselineamount", "baseline"})
-    measured = _column(headers, {"측정총량", "measuredtotal", "measuredamount"})
-    prep = _column(headers, {"독립조제id", "preparationid", "independentpreparationid"})
+    added = _column(headers, {"첨가량", "첨가", "addedamount", "added"})
+    baseline = _column(headers, {"기저량", "원검액", "baselineamount", "baseline"})
+    measured = _column(headers, {"측정총량", "첨가검액", "measuredtotal", "measuredamount"})
+    prep = _column(headers, {"독립조제id", "첨가수준조제", "preparationid", "independentpreparationid"})
     level = _column(headers, {"농도그룹", "level", "concentrationgroup"})
     recovery = _column(headers, {"회수율%", "회수율", "recovery%", "recovery"})
     if None in {added, baseline, measured, prep}:
@@ -263,7 +417,7 @@ def _accuracy(review, sheet, panels, rows, index, headers, meta):
     unit_ok = bool(units[0]) and len({_norm(unit) for unit in units}) == 1
     for row_index in _table_rows(rows, index, [prep, added, baseline, measured], [recovery] if recovery is not None else []):
         cells = [_at(rows, row_index, col) for col in (prep, added, baseline, measured)]
-        label = _text(_at(rows, row_index, level)) if level is not None else "정확성"
+        label = _text(_at(rows, row_index, level)) if level is not None else _text(cells[0]).split(" / ", 1)[0] if "첨가수준조제" in headers else "정확성"
         label = label or "농도 그룹 미기재"
         if label not in groups:
             groups[label] = review.group(sheet, panel, f'accuracy:{index+1}', label, "%", meta["analyte"] or sheet["name"])
@@ -295,6 +449,210 @@ def _accuracy(review, sheet, panels, rows, index, headers, meta):
     _hold_duplicates(list(groups.values()))
     for group in groups.values():
         _finish_group(group, "accuracy")
+    return True
+
+
+def _vertical_rows(rows, index, prep, measurements):
+    """An explicit ID column bounds a vertical table before its summary rows."""
+    candidates = []
+    for ri in range(index+1, len(rows)):
+        if _is_new_section(rows[ri]):
+            break
+        identifier = _text(_at(rows, ri, prep))
+        if any(token in _norm(identifier) for token in ("rsd", "실측", "종합", "평균", "판정", "기울기", "하한", "상한")):
+            break
+        candidates.append(ri)
+    # Empty interior observations cannot truncate the later preparations.
+    # Only entirely empty trailing form space before the next block is omitted.
+    while candidates and all(_blank(_at(rows, candidates[-1], ci)) for ci in [prep, *measurements]):
+        candidates.pop()
+    yield from candidates
+
+
+def _day_precision(review, sheet, panels, rows, index, headers, meta):
+    prep = _column(headers, {"독립조제", "independentpreparation"})
+    unit_col = _column(headers, {"단위", "unit"})
+    days = [(cols[0], _text(rows[index][cols[0]])) for label, cols in headers.items()
+            if re.fullmatch(r"일자\d+담당.+", label) and len(cols) == 1]
+    if prep is None or unit_col is None or len(days) < 2:
+        return False
+    panel = panels["precision"]
+    records = list(_vertical_rows(rows, index, prep, [ci for ci, _ in days]))
+    day_groups, pool_groups = {}, {}
+    for ri in records:
+        id_cell, unit_cell = _at(rows, ri, prep), _at(rows, ri, unit_col)
+        unit = _text(unit_cell)
+        for ci, condition in days:
+            key = (condition, unit)
+            if key not in day_groups:
+                day_groups[key] = review.group(sheet, panel, f'precision-days:{index+1}', "반복정밀성 "+condition, unit, meta["analyte"] or sheet["name"])
+            value_cell = _at(rows, ri, ci)
+            value, reason = _number(value_cell)
+            reasons = [reason] + (["missing_unit"] if not unit else [])
+            if meta["ambiguous"]:
+                reasons.append("ambiguous_unit_or_analyte_context")
+            if not _text(id_cell):
+                reasons.append("missing_preparation_id")
+            prep_id = condition+" / "+_text(id_cell)
+            review.point(sheet, day_groups[key], _text(id_cell), [id_cell, value_cell, unit_cell, rows[index][ci]], value,
+                         role="source_literal", reasons=reasons, preparation_id=prep_id, condition=condition)
+            if unit not in pool_groups:
+                pool_groups[unit] = review.group(sheet, panel, f'precision-days-pooled:{index+1}', "실험실 내 정밀성 통합", unit, meta["analyte"] or sheet["name"])
+                pool_groups[unit]["notes"].append("pooled_day_results_are_not_independent_new_preparations")
+            review.point(sheet, pool_groups[unit], prep_id, [id_cell, value_cell, unit_cell, rows[index][ci]], value,
+                         role="source_literal", reasons=reasons, preparation_id=prep_id, condition=condition)
+    for group in [*day_groups.values(), *pool_groups.values()]:
+        _hold_duplicates([group]); _finish_group(group, "precision")
+    created = [*day_groups.values(), *pool_groups.values()]
+    created_ids = {group["id"] for group in created}
+    panel["groups"] = [group for group in panel["groups"] if group["id"] not in created_ids]+created
+    return True
+
+
+def _relative_robustness(review, sheet, panels, rows, index, headers, meta):
+    condition = _column(headers, {"조건", "condition"})
+    result = _column(headers, {"정량값", "quantifiedresult"})
+    if condition is None or result is None or not any("기준대비절대편차" == label for label in headers):
+        return False
+    records = list(_vertical_rows(rows, index, condition, [result]))
+    baselines = [ri for ri in records if _norm(_text(_at(rows, ri, condition))) in {"기준조건", "baselinecondition"}]
+    if len(baselines) != 1:
+        return False
+    baseline_cell = _at(rows, baselines[0], result)
+    baseline, baseline_reason = _number(baseline_cell)
+    unit = _source_unit(rows[index][result], "")
+    group = review.group(sheet, panels["robustness"], f'robustness-relative:{index+1}', "기준 대비 상대 변화", "%", meta["analyte"] or sheet["name"])
+    group["notes"].append("relative_change_percent_not_absolute_concentration_difference")
+    field = _criterion_fields(review.book, sheet).get("relative_delta")
+    for ri in records:
+        if ri == baselines[0]:
+            continue
+        changed_cell = _at(rows, ri, result)
+        changed, reason = _number(changed_cell)
+        reasons = [baseline_reason, reason]
+        if meta["ambiguous"]:
+            reasons.append("ambiguous_unit_or_analyte_context")
+        if not unit:
+            reasons.append("missing_unit")
+        if baseline is not None and baseline <= 0:
+            reasons.append("positive_baseline_required")
+        delta = 100 * (changed / baseline - 1) if changed is not None and baseline is not None and baseline > 0 else None
+        if delta is not None and not _finite(delta):
+            reasons.append("nonfinite_calculation")
+        point = review.point(sheet, group, _text(_at(rows, ri, condition)), [_at(rows, ri, condition), baseline_cell, changed_cell, rows[index][result]],
+                             abs(delta) if _finite(delta) else None, reasons=reasons, baseline=baseline, modified=changed,
+                             delta=delta if _finite(delta) else None, absolute_delta=abs(delta) if _finite(delta) else None)
+        _field_check(group, "absolute_relative_delta", point["value"] if point["usable"] else None, field, "lte", "%", value_sources=point["sources"], point_id=point["id"])
+    _finish_group(group, "robustness")
+    return True
+
+
+def _labelled_value(book, sheet, aliases):
+    found = []
+    for row in sheet.get("rows", []):
+        for ci, label_cell in enumerate(row[:-1]):
+            label = _norm(_text(label_cell))
+            if label in aliases:
+                value_cell = row[ci+1]
+                value, reason = _number(value_cell, percent_literal=True)
+                found.append({"value": value, "reason": reason, "cell": value_cell, "label_cell": label_cell,
+                              "sources": [_source(book, sheet, label_cell), _source(book, sheet, value_cell)]})
+    if len(found) != 1:
+        return None
+    return found[0]
+
+
+def _signal_limits(review, sheet, panels, rows, index, headers, meta):
+    prep = _column(headers, {"독립조제", "independentpreparation"})
+    lod_sn = _column(headers, {"lod에서sn"})
+    loq_sn = _column(headers, {"loq에서sn"})
+    quantified = _column(headers, {"loq역산"})
+    if None in {prep, lod_sn, loq_sn, quantified}:
+        return False
+    unit = _source_unit(rows[index][quantified], "")
+    records = list(_vertical_rows(rows, index, prep, [lod_sn, loq_sn, quantified]))
+    fields = _criterion_fields(review.book, sheet)
+    targets = {kind: _labelled_value(review.book, sheet, {_norm(f"실측 {kind.upper()} 시험 농도 ({unit})")}) for kind in ("lod", "loq")}
+    for kind, sn_column in (("lod", lod_sn), ("loq", loq_sn)):
+        target = targets[kind]
+        group = review.group(sheet, panels[kind], f'{kind}-sn:{index+1}', "실측 시험 농도와 S/N", unit, meta["analyte"] or sheet["name"], role="confirmed")
+        signals, sources, reasons = [], [], []
+        if meta["ambiguous"]:
+            reasons.append("ambiguous_unit_or_analyte_context")
+        identifiers = []
+        for ri in records:
+            sn_cell, id_cell = _at(rows, ri, sn_column), _at(rows, ri, prep)
+            value, reason = _number(sn_cell)
+            identifiers.append(_text(id_cell))
+            sources += [_source(review.book, sheet, id_cell), _source(review.book, sheet, sn_cell)]
+            if reason:
+                reasons.append(reason)
+            elif value < 0:
+                reasons.append("negative_signal_to_noise")
+            else:
+                signals.append(value)
+            if not _text(id_cell):
+                reasons.append("missing_preparation_id")
+        if len(set(identifiers)) != len(identifiers):
+            reasons.append("duplicate_preparation_id")
+        if not records:
+            reasons.append("missing_signal_to_noise_records")
+        if not unit:
+            reasons.append("missing_unit")
+        if not target or target["reason"] or target["value"] is None or target["value"] <= 0:
+            reasons.append("missing_positive_test_concentration")
+        target_cells = [target["label_cell"], target["cell"]] if target else [rows[index][sn_column]]
+        point = review.point(sheet, group, kind.upper()+" 시험 농도", target_cells,
+                             target["value"] if target else None, role="confirmed", reasons=reasons)
+        point["sources"] += deepcopy(sources)
+        group["signal_to_noise"] = [{"value": _number(_at(rows, ri, sn_column))[0],
+                                     "source": _source(review.book, sheet, _at(rows, ri, sn_column)),
+                                     "preparation_id": _text(_at(rows, ri, prep))} for ri in records]
+        _finish_group(group, kind)
+        group["metrics"]["min_signal_to_noise"] = min(signals) if signals else None
+        group["notes"].append("source_test_concentration_and_signal_to_noise_not_validation_approval")
+        limits = []
+        for row in rows:
+            for cell in row:
+                text = _text(cell)
+                match = re.search(r"\b"+kind+r"\s*확인.*?S\s*/\s*N\s*(?:≥|>=)\s*(\d+(?:\.\d+)?)", text, re.IGNORECASE)
+                if match:
+                    limits.append((float(match[1]), cell))
+        if len(limits) == 1:
+            _comparison(group, "min_signal_to_noise", min(signals) if signals and not reasons else None, "gte",
+                        lower=limits[0][0], unit="S/N", label=kind.upper()+" S/N 하한",
+                        sources=[_source(review.book, sheet, limits[0][1])], value_sources=sources,
+                        reason=", ".join(dict.fromkeys(reasons)) or None)
+    loq_target = targets["loq"]
+    group = review.group(sheet, panels["loq"], f'loq-sn-preparations:{index+1}', "LOQ 확인 조제", unit, meta["analyte"] or sheet["name"], role="confirmed")
+    low, high = fields.get("recovery_lower"), fields.get("recovery_upper")
+    for ri in records:
+        id_cell, value_cell = _at(rows, ri, prep), _at(rows, ri, quantified)
+        value, reason = _number(value_cell)
+        reasons = [reason]
+        if meta["ambiguous"]:
+            reasons.append("ambiguous_unit_or_analyte_context")
+        if value is not None and value < 0:
+            reasons.append("negative_concentration")
+        if not _text(id_cell):
+            reasons.append("missing_preparation_id")
+        if not unit:
+            reasons.append("missing_unit")
+        recovery = 100*value/loq_target["value"] if loq_target and loq_target["value"] is not None and loq_target["value"] > 0 and value is not None else None
+        if recovery is not None and not _finite(recovery):
+            recovery = None
+            reasons.append("nonfinite_calculation")
+        point = review.point(sheet, group, _text(id_cell), [id_cell, value_cell, rows[index][quantified]], value,
+                             role="confirmed", reasons=reasons, preparation_id=_text(id_cell), recovery_pct=recovery)
+        if low and high:
+            _comparison(group, "recovery", recovery if point["usable"] else None, "between", lower=low["value"], upper=high["value"], unit="%", label="LOQ 회수율 범위",
+                        sources=[*low["sources"], *high["sources"]], value_sources=point["sources"]+(loq_target["sources"] if loq_target else []),
+                        reason=low["reason"] or high["reason"] or (None if loq_target and not loq_target["reason"] else "missing_loq_target"), point_id=point["id"])
+    _hold_duplicates([group]); _finish_group(group, "loq")
+    recoveries = [point["recovery_pct"] for point in group["points"] if point["usable"] and _finite(point.get("recovery_pct"))]
+    group["metrics"]["recovery_mean"] = _stats(recoveries)["mean"]
+    _field_check(group, "rsd", group["metrics"].get("rsd"), fields.get("precision_rsd"), "lte", "%",
+                 value_sources=[source for point in group["points"] if point["usable"] for source in point["sources"]])
     return True
 
 
@@ -377,12 +735,18 @@ def _robustness(review, sheet, panels, rows, index, headers, meta):
             reasons.append("nonfinite_calculation")
         if unit_cell:
             cells.append(unit_cell)
-        review.point(sheet, group, label or str(row_index+1), cells, absolute, reasons=reasons,
+        point = review.point(sheet, group, label or str(row_index+1), cells, absolute, reasons=reasons,
                      baseline=b, modified=m, delta=difference if _finite(difference) else None, absolute_delta=absolute)
         if delta is not None:
             review.snap(sheet, panel, _at(rows, row_index, delta), "원문 절대 차이", group)
             review.snap(sheet, panel, _at(rows, row_index, delta+1), "원문 허용 차이", group)
             review.snap(sheet, panel, _at(rows, row_index, delta+2), "원문 차이 확인", group)
+            limit_cell = _at(rows, row_index, delta+1)
+            upper, limit_reason = _number(limit_cell)
+            if not _blank(limit_cell):
+                _comparison(group, "absolute_delta", absolute if point["usable"] else None, "lte", upper=upper, unit=unit,
+                            label="허용 차이", sources=[_source(review.book, sheet, rows[index][delta+1]), _source(review.book, sheet, limit_cell)],
+                            value_sources=point["sources"], reason=limit_reason or ("negative_source_criterion" if upper is not None and upper < 0 else None), point_id=point["id"])
     for group in groups.values():
         _finish_group(group, "robustness")
         group["notes"].append("absolute_change_from_explicit_baseline")
@@ -509,6 +873,10 @@ def _limits(review, sheet, panels, rows, meta):
                     group["reporting_source"] = _source(review.book, sheet, reporting[2])
                     group["reference_label_source"] = _source(review.book, sheet, reporting[3])
                     review.snap(sheet, panel, reporting[2], reference_label, group)
+                    if kind == "loq" and group["role"] == "confirmed":
+                        _comparison(group, "loq", group["metrics"].get("value"), "lte", upper=threshold, unit=unit, label=reference_label,
+                                    sources=[_source(review.book, sheet, reporting[3]), _source(review.book, sheet, reporting[2])],
+                                    value_sources=[source for point in group["points"] if point["usable"] for source in point["sources"]])
                     if kind == "loq" and group["role"] == "confirmed" and group["metrics"].get("value") is not None and group["metrics"]["value"] > threshold:
                         group["signals"].append({"code": "confirmed_loq_above_quantitation_requirement" if reference_kind == "minimum_quantitation_concentration" else "confirmed_loq_above_reporting", "value": group["metrics"]["value"], "reference": threshold,
                                                  "unit": unit, "sources": [deepcopy(group["points"][0]["sources"][0]), _source(review.book, sheet, reporting[2])]})
@@ -588,6 +956,9 @@ def build_performance_review(workbook):
                 recognized = _accuracy(review, sheet, panels, rows, ri, headers, meta) or recognized
                 recognized = _precision(review, sheet, panels, rows, ri, headers, meta) or recognized
                 recognized = _robustness(review, sheet, panels, rows, ri, headers, meta) or recognized
+                recognized = _day_precision(review, sheet, panels, rows, ri, headers, meta) or recognized
+                recognized = _relative_robustness(review, sheet, panels, rows, ri, headers, meta) or recognized
+                recognized = _signal_limits(review, sheet, panels, rows, ri, headers, meta) or recognized
                 for ci, cell in enumerate(row[:-1]):
                     if _norm(_text(cell)) in {"완건성", "robustness"}:
                         for source in row[ci+1:ci+4]:
@@ -595,6 +966,12 @@ def build_performance_review(workbook):
             recognized = _limits(review, sheet, panels, rows, meta) or recognized
             if not recognized:
                 continue
+            fields = _criterion_fields(workbook, sheet)
+            for kind, panel in panels.items():
+                for group in panel["groups"]:
+                    _mark_unused_slots(group, kind, fields)
+                    _match_source_snapshots(group, kind)
+            attach_source_checks(workbook, sheet, panels=panels)
             for panel in panels.values():
                 if panel["status"] in {"not_applicable", "held"}:
                     continue

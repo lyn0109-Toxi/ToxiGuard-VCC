@@ -41,9 +41,18 @@ class ValidationPNGDesign(unittest.TestCase):
         output = workbook_header_html(review)
         self.assertIn('&lt;unsafe&gt;.xlsx', output)
         self.assertNotIn('<unsafe>', output)
-        self.assertIn('<b>2</b>', output)
+        self.assertIn('2 / 2', re.sub(r'<[^>]*>', '', output))
         self.assertEqual(review, before)
         self.assertNotIn('Pass', output)
+
+    def test_header_distinguishes_connected_and_received_worksheets(self):
+        review = {'sheets':[{'name':'A'}, {'name':'B'}],
+                  'source_sheets':[{'name':'Summary'}, {'name':'A'}, {'name':'B'}], 'series_count':4}
+        output = re.sub(r'<[^>]*>', '', workbook_header_html(review, 'en'))
+        self.assertIn('2 / 3', output)
+        self.assertIn('worksheets connected', output)
+        self.assertIn('4 regression sets', output)
+        self.assertNotIn('Approved', output)
 
     def test_empty_intro_has_no_example_results_or_acceptance_state(self):
         for language in ('ko', 'en'):

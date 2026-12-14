@@ -50,10 +50,12 @@ def design_style():
 def workbook_header_html(review, lang="ko", *, animate=True):
     filename = str(review.get("source", {}).get("filename", ""))
     sheets = len(review.get("sheets", []))
+    total = len(review.get("source_sheets", [])) or sheets
+    series = review.get("series_count", 0)
     return ('<section class="vcd" data-animate="'+str(bool(animate)).lower()+'"><header class="vcd-head">'
         '<div class="vcd-head-main">'+icon_html("linearity", 56)+'<div><span class="vcd-kicker">VALIDATION WORKSPACE</span>'
         '<h3>'+_t(lang,"시험 결과 한눈에","Validation at a glance")+'</h3><span class="vcd-file" title="'+escape(filename,quote=True)+'">'+escape(filename)+'</span></div></div>'
-        '<div class="vcd-count"><b>'+str(sheets)+'</b><small>'+_t(lang,"시험 시트","test worksheets")+'</small></div></header></section>')
+        '<div class="vcd-count"><b>'+str(sheets)+'<span style="font-size:.8rem;color:#6a8178;font-weight:400"> / '+str(total)+'</span></b><small>'+_t(lang,"시트 연결","worksheets connected")+'<br>'+str(series)+_t(lang," 회귀 세트"," regression sets")+'</small></div></header></section>')
 
 
 def upload_intro_html(lang="ko", *, animate=True):

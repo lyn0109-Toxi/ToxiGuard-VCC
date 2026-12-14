@@ -105,6 +105,21 @@ def _display_frame(records) -> pd.DataFrame:
     return frame
 
 
+def _render_review_journey(review, sheet, lang, prefix, animate, *, characteristic, series_id=None, group_id=None):
+    from validation_journey import journey_html
+    counter_key = prefix + "_replay_count"
+    count = st.session_state.get(counter_key, 0)
+    def replay():
+        st.session_state[counter_key] = st.session_state.get(counter_key, 0) + 1
+    flow, action = st.columns([5, 1], vertical_alignment="center")
+    with flow:
+        st.html(journey_html(review, lang, animate=animate, sheet_name=sheet["name"], characteristic=characteristic,
+                             series_id=series_id, group_id=group_id, replay_token=count))
+    action.button(_t(lang, "흐름 다시 보기", "Replay flow"), icon=":material/replay:",
+                  key=prefix + "_replay", on_click=replay, disabled=not animate, width="stretch")
+    return count
+
+
 def _render_regression_review(review: dict, sheet: dict, lang: str, prefix: str, animate: bool) -> None:
     from validation_excel_visuals import regression_metrics_html, regression_chart_html, source_status_html
     selected = sheet["name"]
@@ -117,8 +132,14 @@ def _render_regression_review(review: dict, sheet: dict, lang: str, prefix: str,
                       format_func=lambda value: next(s["name"] for s in sheet["series"] if s["id"] == value),
                       key=prefix + "_series_" + sha256(selected.encode()).hexdigest()[:10]) or default
     series = next(s for s in sheet["series"] if s["id"] == chosen)
+    replay = _render_review_journey(review, sheet, lang, prefix, animate, characteristic="linearity", series_id=chosen)
     st.html(regression_metrics_html(series, lang, animate=animate))
-    st.html(regression_chart_html(series, lang, animate=animate))
+    plot, criteria = st.columns([2.8, 1], gap="medium")
+    with plot:
+        st.html(regression_chart_html(series, lang, animate=animate, residuals=True))
+    with criteria:
+        from validation_comparison_visuals import comparison_html
+        st.html(comparison_html(series, lang, animate=animate, replay_token=replay))
     st.caption(_t(lang, "원문 X/Y의 OLS 회귀 · R² 단독 판정 안 함. 저장 수식값은 근거에서 확인합니다.",
                       "OLS from source X/Y. R² alone does not establish acceptance. Saved formula values are in the evidence."))
     if series["usable_points"] < series["expected_points"]:
@@ -139,7 +160,7 @@ def _render_regression_review(review: dict, sheet: dict, lang: str, prefix: str,
         st.json({"regression_method": series["regression"].get("method"), "metadata": sheet["metadata"]}, expanded=False)
 
 
-def _render_performance_review(panel: dict, lang: str, prefix: str, animate: bool, *, statements=()) -> None:
+def _render_performance_review(panel: dict, lang: str, prefix: str, animate: bool, *, statements=(), review=None, sheet=None) -> None:
     from validation_performance_visuals import performance_chart_html
     from validation_excel_visuals import source_status_html
     groups = panel.get("groups", [])
@@ -156,9 +177,17 @@ def _render_performance_review(panel: dict, lang: str, prefix: str, animate: boo
             format_func=group_label,
             key=prefix + "_group_" + sha256("|".join(ids).encode()).hexdigest()[:10])
     group = next((group for group in groups if group["id"] == group_id), {})
-    st.html(performance_chart_html(panel, lang, animate=animate, group_id=group_id, show_snapshots=False))
-    signals = [{**signal, "reference_label": signal.get("reference_label") or item.get("metrics", {}).get("reference_label")}
-               for item in groups for signal in item.get("signals", [])]
+    replay = _render_review_journey(review, sheet, lang, prefix, animate, characteristic=panel["kind"], group_id=group_id) if review is not None and sheet is not None else 0
+    plot, criteria = st.columns([2.8, 1], gap="medium")
+    with plot:
+        st.html(performance_chart_html(panel, lang, animate=animate, group_id=group_id, show_snapshots=False))
+    with criteria:
+        from validation_comparison_visuals import comparison_html
+        st.html(comparison_html(group or panel, lang, animate=animate, replay_token=replay))
+    signals = [{**signal, "reference_label": signal.get("reference_label") or item.get("metrics", {}).get("reference_label"),
+                "source_group": item.get("label", ""), "source_group_id": item.get("id", "")}
+               for item in groups if item.get("analyte", "") == group.get("analyte", "")
+               for signal in item.get("signals", [])]
     seen_signals = set()
     for signal in signals:
         if signal.get("code") in {"confirmed_loq_above_reporting", "confirmed_loq_above_required_concentration", "confirmed_loq_above_quantitation_requirement"}:
@@ -168,17 +197,19 @@ def _render_performance_review(panel: dict, lang: str, prefix: str, animate: boo
             if identity in seen_signals:
                 continue
             seen_signals.add(identity)
-            st.warning(_t(lang, f"원문 실험 확인 LOQ {value:g} {unit} > {reference_label} {reference:g} {unit}. 저농도 정량 근거를 확인하세요.",
-                               f"Source-reported confirmed LOQ {value:g} {unit} exceeds {reference_label}: {reference:g} {unit}. Review the low-level quantitation evidence."))
+            scope_note = (_t(lang, f"동일 분석대상 다른 그룹({signal['source_group']}): ", f"Other group for this analyte ({signal['source_group']}): ")
+                          if signal.get("source_group_id") != group_id else "")
+            st.warning(scope_note + _t(lang, f"원문 실험 확인 LOQ {value:g} {unit} > {reference_label} {reference:g} {unit}. 저농도 정량 근거를 확인하세요.",
+                                            f"Source-reported confirmed LOQ {value:g} {unit} exceeds {reference_label}: {reference:g} {unit}. Review the low-level quantitation evidence."))
     with st.expander(_t(lang, "원문 셀과 계산 근거", "Source cells and calculation evidence"), expanded=False):
         st.html(source_status_html(statements, lang))
         evidence = []
         seen = set()
-        def add(source, role):
-            identity = (source.get("sheet"), source.get("coordinate"), role)
+        def add(source, role, scope_label=None):
+            identity = (source.get("sheet"), source.get("coordinate"), role, scope_label)
             if identity not in seen:
                 seen.add(identity)
-                evidence.append({"Sheet": source.get("sheet"), "Cell": source.get("coordinate"),
+                evidence.append({"Group": scope_label or group.get("label", ""), "Sheet": source.get("sheet"), "Cell": source.get("coordinate"),
                     "Raw": source.get("raw"), "Type": source.get("kind"), "Role": role,
                     "Formula": source.get("formula"), "Cached snapshot": source.get("cached"),
                     "Number format": source.get("number_format"), "Source SHA256": source.get("source_sha256")})
@@ -193,12 +224,57 @@ def _render_performance_review(panel: dict, lang: str, prefix: str, animate: boo
                 add(source, hold.get("reason", "held"))
         for signal in signals:
             for source in signal.get("sources", []):
-                add(source, "source_comparison")
+                add(source, "source_comparison", signal.get("source_group"))
+        for check in group.get("checks", []):
+            for source in check.get("sources", []):
+                add(source, "criterion_comparison")
         if evidence:
             st.dataframe(_display_frame(evidence), hide_index=True, width="stretch")
         st.json({"characteristic": panel.get("kind"), "group": group.get("label"), "unit": group.get("unit"),
                  "metrics": group.get("metrics", {}), "notes": group.get("notes", panel.get("notes", [])),
-                 "holds": group.get("holds", [])}, expanded=False)
+                 "checks": group.get("checks", []), "holds": group.get("holds", [])}, expanded=False)
+
+
+def workbook_coverage_rows(review: dict, lang="ko") -> list[dict]:
+    """Describe connected analytical blocks, without claiming every cell was checked."""
+    from validation_performance_visuals import characteristic_label
+    sheets = {sheet["name"]: sheet for sheet in review.get("sheets", [])}
+    inventory = review.get("source_sheets") or [{"name": name} for name in sheets]
+    rows = []
+    for source in inventory:
+        name = source["name"]
+        sheet = sheets.get(name, {})
+        series = sheet.get("series", [])
+        row = {_t(lang,"시험 시트","Worksheet"): name,
+               _t(lang,"회귀","Regression"): str(sum(s.get("regression", {}).get("status") == "calculated" for s in series))+" / "+str(len(series)) if series else "—"}
+        for kind in ("accuracy", "precision", "robustness", "lod", "loq"):
+            panel = sheet.get("panels", {}).get(kind, {})
+            groups = panel.get("groups", [])
+            count = sum(bool(group.get("metrics", {}).get("n")) for group in groups)
+            status = panel.get("status", "waiting")
+            row[characteristic_label(kind, lang)] = (str(count)+_t(lang,"그룹"," groups") if count else _t(lang, {"source_only":"원문 기록","held":"확인 필요","not_applicable":"해당 없음"}.get(status,"—"), {"source_only":"Source record","held":"Review needed","not_applicable":"N/A"}.get(status,"—")))
+        rows.append(row)
+    return rows
+
+
+def _render_coverage(review, lang, prefix, names):
+    rows = workbook_coverage_rows(review, lang)
+    if len(rows) < 2:
+        return
+    matrix_key = prefix + "_coverage"
+    def select_sheet():
+        selection = st.session_state.get(matrix_key, {}).get("selection", {}).get("rows", [])
+        if selection and 0 <= selection[0] < len(rows):
+            name = list(rows[selection[0]].values())[0]
+            if name in names:
+                st.session_state[prefix + "_sheet"] = name
+    with st.expander(_t(lang,"전체 시트 연결 현황", "Workbook coverage"), expanded=False):
+        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch", height=min(360, 36+35*len(rows)),
+                     on_select=select_sheet, selection_mode="single-row", key=matrix_key)
+        st.caption(_t(lang,"행을 선택하면 시험 시트로 이동합니다. 숫자는 연결된 계산 세트·그룹 수이며, 전체 셀 검증이나 적합 승인을 뜻하지 않습니다.",
+                          "Select a row to open its worksheet. Counts identify connected calculation sets and groups; they do not certify every cell or approve validation."))
+        if review.get("unreviewed_sections"):
+            st.json({"unreviewed_sections": review["unreviewed_sections"]}, expanded=False)
 
 
 def render_workbook_review(review: dict, lang: str = "ko", *, profile_key: str = "assay", prefix: str = "vex_review") -> None:
@@ -221,10 +297,18 @@ def render_workbook_review(review: dict, lang: str = "ko", *, profile_key: str =
     if not sheets:
         return
     names = [sheet["name"] for sheet in sheets]
-    preferred = next((name for name in names if (profile_key == "assay" and "함량" in name) or (profile_key == "dissolution" and "용출" in name) or (profile_key == "related_substances" and "분해" in name)), names[0])
+    aliases = {"assay": ("함량","assay"), "dissolution": ("용출","dissolution"), "related_substances": ("분해","유연","related"), "elemental_impurities": ("금속","원소","element"), "nitrosamines": ("니트로","nitros")}
+    preferred = next((name for name in names if any(word in name.casefold() for word in aliases.get(profile_key, ()))), names[0])
+    _render_coverage(review, lang, prefix, names)
     sheet_control, characteristic_control = st.columns([1, 2.4], vertical_alignment="bottom")
     selected = sheet_control.selectbox(_t(lang, "시험 시트", "Test worksheet"), names, index=names.index(preferred), key=prefix + "_sheet")
     sheet = next(s for s in sheets if s["name"] == selected)
+    scope_info = next((entry for entry in review.get("source_sheets", []) if entry["name"] == selected), {})
+    unreviewed = scope_info.get("unreviewed_sections", [])
+    if unreviewed:
+        labels = ", ".join(str(entry.get("label", "")) for entry in unreviewed)
+        st.caption(_t(lang, "추가 확인 영역: "+labels+". 아래는 연결된 시험법 성능의 계산·기준 비교입니다.",
+                           "Additional source review: "+labels+". The graphics below cover the connected method-performance calculations and criteria."))
     panels = sheet.get("panels", {})
     characteristic = "linearity"
     sheet_key = prefix + "_" + sha256(selected.encode()).hexdigest()[:10]
@@ -238,7 +322,7 @@ def render_workbook_review(review: dict, lang: str = "ko", *, profile_key: str =
         _render_regression_review(review, sheet, lang, prefix, animate)
     else:
         panel = panels.get(characteristic, {"kind": characteristic, "status": "waiting", "groups": []})
-        _render_performance_review(panel, lang, sheet_key + "_" + characteristic, animate, statements=sheet.get("statements", []))
+        _render_performance_review(panel, lang, sheet_key + "_" + characteristic, animate, statements=sheet.get("statements", []), review=review, sheet=sheet)
     st.download_button(_t(lang, "밸리데이션·근거 데이터 받기", "Download validation and source data"),
                        json.dumps(review, ensure_ascii=False, indent=2), file_name="VCC_validation_workbook_review.json", mime="application/json", key=prefix + "_download", on_click="ignore")
 
