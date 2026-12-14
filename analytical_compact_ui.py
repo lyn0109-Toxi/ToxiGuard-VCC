@@ -132,7 +132,7 @@ def render(lang: str = "ko") -> None:
             product = state["product"]
             updated = setup.prepare_setup(state, product.get("name") or product.get("api_name", ""),
                                           material_type=product["material_type"], market=product.get("market", "KR"),
-                                          form=product.get("dosage_form", product.get("form", "")), lang=lang)
+                                          form=product.get("dosage_form", "") if product["material_type"] == "finished_product" else product.get("form", ""), lang=lang)
             st.session_state[STATE_KEY] = state = updated
     saved = state.get("compendial_setup", {})
     loaded = bool(saved)

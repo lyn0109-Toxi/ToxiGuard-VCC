@@ -73,12 +73,12 @@ SUPPLEMENTS = (
     ProductReference("us-telmisartan-tablets-usp", Localized("텔미사르탄 정 · USP–NF", "Telmisartan Tablets · USP–NF"),
                      (TELMISARTAN,), "", TABLET, "US", "product", ("Telmisartan Tablets", "텔미사르탄정"), "", USP_TABLETS,
                      (MethodReference(ASSAY, None, Localized("표시량 기준 90.0–110.0%", "90.0–110.0% of label claim"),
-                                      Localized("미국 정제 각조 공개 정의", "US tablet monograph public definition"), USP_TABLETS),)),
+                                      Localized("미국 정제 각조 공개 정의", "US tablet monograph public definition"), USP_TABLETS),), reference_type="compendial"),
     ProductReference("us-telmisartan-amlodipine-tablets-usp", Localized("텔미사르탄·암로디핀 정 · USP–NF", "Telmisartan and Amlodipine Tablets · USP–NF"),
                      (TELMISARTAN, AMLODIPINE), "", TABLET, "US", "product",
                      ("Telmisartan and Amlodipine Tablets", "텔미사르탄암로디핀정"), "", USP_COMBINATION,
                      (MethodReference(ASSAY, None, Localized("텔미사르탄·암로디핀 각각 표시량 기준 90.0–110.0%", "Each of telmisartan and amlodipine: 90.0–110.0% of label claim"),
-                                      Localized("미국 복합정 각조 공개 정의", "US combination-tablet monograph public definition"), USP_COMBINATION),)),
+                                      Localized("미국 복합정 각조 공개 정의", "US combination-tablet monograph public definition"), USP_COMBINATION),), reference_type="compendial"),
 )
 
 # Audited document facts. These do not establish applicability to a supplier,
@@ -180,10 +180,14 @@ def _related(context: dict, catalog: tuple[ProductReference, ...]) -> tuple[Prod
     # Read-only discovery may show all strengths for an exact brand alias. The
     # independent primary matcher still requires the strength before seeding.
     exact = [record for record in catalog if _name_matches(context, record, explicit=True)]
-    ingredient_names = {_norm(ingredient.en) for record in exact for ingredient in record.ingredients}
+    ingredient_sets = {frozenset(_norm(ingredient.en) for ingredient in record.ingredients) for record in exact if record.ingredients}
+    ingredient_names = set().union(*ingredient_sets) if ingredient_sets else set()
     if not ingredient_names:
         return ()
-    related = [record for record in catalog if any(_norm(ingredient.en) in ingredient_names for ingredient in record.ingredients)]
+    related = [record for record in catalog if record.ingredients and
+               (frozenset(_norm(ingredient.en) for ingredient in record.ingredients) in ingredient_sets
+                if record.kind == "product" else
+                len(record.ingredients) == 1 and _norm(record.ingredients[0].en) in ingredient_names)]
     selected = [record for record in related if record.methods or record in exact or record.jurisdiction == "KR"]
     if not any(record.kind == "product" for record in selected):
         selected += [record for record in related if record.kind == "product"][:1]

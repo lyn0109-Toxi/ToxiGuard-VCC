@@ -21,6 +21,18 @@ def api(market="KR", name="Telmisartan"):
 
 
 class MethodReferenceDefaultChecks(unittest.TestCase):
+    def test_related_finished_sources_keep_the_exact_active_set(self):
+        for query in ("Micardis", "텔미사르탄"):
+            references = defaults.resolve_catalog(query)["references"]
+            ids = {row["id"] for row in references}
+            self.assertIn("us-telmisartan-tablets-usp", ids)
+            self.assertNotIn("us-telmisartan-amlodipine-tablets-usp", ids)
+            self.assertNotIn("kr-twynsta-40-5", ids)
+        combination = defaults.resolve_catalog("트윈스타")["references"]
+        ids = {row["id"] for row in combination}
+        self.assertIn("us-telmisartan-amlodipine-tablets-usp", ids)
+        self.assertNotIn("us-telmisartan-tablets-usp", ids)
+
     def test_tylenol_brand_discovers_separate_api_and_tablet_sources_without_seeding(self):
         for query in ("타이레놀", "Tylenol"):
             with self.subTest(query=query):
