@@ -82,6 +82,9 @@ jobs:
       - run: python scripts/validate_validation_excel_import.py
       - run: python scripts/validate_validation_excel_ui.py
       - run: python scripts/validate_validation_excel_visuals.py
+      - run: python scripts/validate_validation_performance.py
+      - run: python scripts/validate_validation_performance_visuals.py
+      - run: python scripts/validate_validation_performance_ui.py
       - run: python scripts/validate_analytical_compendial_setup.py
       - run: python scripts/validate_analytical_setup_visuals.py
       - run: python scripts/validate_analytical_compact_ui.py
