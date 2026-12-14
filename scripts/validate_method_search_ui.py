@@ -174,6 +174,10 @@ class MethodSearchUI(unittest.TestCase):
         self.assertIn("90.0–110.0", actual["tests"]["assay"]["specification"])
         self.assertEqual(actual["tests"]["assay"]["procedure"], "")
         self.assertEqual(actual["tests"]["assay"]["applicability"], "pending")
+        self.assertEqual(actual["product"]["dosage_form"], "Tablet")
+        self.assertEqual(actual["tests"]["assay"]["reference_default_context"]["form"], "oral_solid")
+        self.assertFalse(actual["tests"]["assay"].get("reference_default_scope_changed"))
+        self.assertFalse(actual["tests"]["assay"].get("reference_default_profile_mismatch"))
         self.assertIsNone(actual["tests"]["assay"]["evidence_review"])
         self.assertIsNone(actual["tests"]["assay"]["experiment_review"])
         self.assertEqual(page.session_state["analytical_method_archives"][-1], before)
@@ -197,6 +201,42 @@ class MethodSearchUI(unittest.TestCase):
         self.assertEqual(page.pills(key="am_simple_test").value, "water")
         self.assertIn("1.5", actual["tests"]["water"]["specification"])
         self.assertEqual(actual["tests"]["water"]["applicability"], "pending")
+        self.assertEqual(actual["product"]["form"], "", "A drug-substance catalog label must not become a substance form")
+        for record in actual["tests"].values():
+            self.assertFalse(record.get("reference_default_scope_changed"))
+            self.assertFalse(record.get("reference_default_profile_mismatch"))
+        self.assertFalse(any("원래 대상·시장·제형과 현재 범위가 다릅니다" in notice.value for notice in page.warning))
+
+    def test_direct_reference_start_and_compact_autosetup_do_not_misfill_api_form(self):
+        page = start("텔미사르탄")
+        page.button(key="method_reference_start_" + TELMI).click()
+        run(page)
+        actual = page.session_state[STATE_KEY]
+        self.assertEqual(page.session_state["active_page"], "method")
+        self.assertEqual(actual["product"]["reference_key"], TELMI)
+        self.assertEqual(actual["product"]["dosage_form"], "Drug substance")
+        self.assertEqual(actual["product"]["form"], "")
+        self.assertEqual(actual["compendial_setup"]["status"], "source_ready")
+        for record in actual["tests"].values():
+            self.assertFalse(record.get("reference_default_scope_changed"))
+            self.assertFalse(record.get("reference_default_profile_mismatch"))
+        self.assertFalse(any("원래 대상·시장·제형과 현재 범위가 다릅니다" in notice.value for notice in page.warning))
+
+    def test_genuinely_changed_substance_form_still_warns_and_retains_the_original_values(self):
+        page = start("텔미사르탄")
+        page.button(key="method_reference_start_" + TELMI).click()
+        run(page)
+        changed = deepcopy(page.session_state[STATE_KEY])
+        literal = changed["tests"]["assay"]["specification"]
+        changed["product"]["form"] = "Synthetic different salt or hydrate"
+        page.session_state[STATE_KEY] = changed
+        page.toggle(key="am_advanced_mode").set_value(True)
+        run(page)
+        record = page.session_state[STATE_KEY]["tests"]["assay"]
+        self.assertEqual(record["specification"], literal)
+        self.assertTrue(record["reference_default_scope_changed"])
+        self.assertTrue(any(notice.value == record["reference_default_scope_warning"] for notice in page.warning))
+        self.assertEqual(record["applicability"], "pending")
 
     def test_invalid_restored_source_and_test_state_are_replaced_before_rendering(self):
         page = start("타이레놀")

@@ -35,7 +35,7 @@ def _open_lookup_reference(record, lang, go_to_page, test=None):
         product = workspace["product"]
         workspace = prepare_setup(workspace, product.get("name") or product.get("api_name", ""),
                                   material_type=product["material_type"], market=product.get("market", "KR"),
-                                  form=product.get("dosage_form", product.get("form", "")), lang=lang)
+                                  form=product.get("dosage_form", "") if product["material_type"] == "finished_product" else product.get("form", ""), lang=lang)
         st.session_state[STATE_KEY] = workspace
     if test in workspace.get("selected", []):
         workspace["active_method_test"] = test
