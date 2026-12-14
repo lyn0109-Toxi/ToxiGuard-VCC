@@ -592,6 +592,13 @@ editor and its existing workflows. User edits and deliberately cleared values
 survive setup reloads.
 
 Method search includes a drug-substance / finished-product criteria comparison.
+Ingredient and product searches now open the same compact comparison and source
+settings graphic. Product identity candidates lead to ingredient references;
+the default view prefers cited methods over identity-only brand records. General
+tablet references require an exact active-ingredient set and a compatible form.
+Single-ingredient and combination products remain separate, and a source preview
+does not establish a brand's approved specification. Source and test selections
+carry into the method workspace only after the reviewer opens that source.
 Starting a review from a selected reference keeps its material, jurisdiction,
 edition and reporting basis. Matched source values populate empty method fields
 as draft defaults. Existing entries and reviewer applicability decisions remain

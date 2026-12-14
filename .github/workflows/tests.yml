@@ -71,6 +71,9 @@ jobs:
       - run: python scripts/validate_review_studio_ui.py
       - run: python scripts/validate_method_reference_defaults.py
       - run: python scripts/validate_method_reference_ui.py
+      - run: python scripts/validate_method_search_model.py
+      - run: python scripts/validate_method_search_visuals.py
+      - run: python scripts/validate_method_search_ui.py
       - run: python scripts/validate_validation_excel_import.py
       - run: python scripts/validate_validation_excel_ui.py
       - run: python scripts/validate_validation_excel_visuals.py

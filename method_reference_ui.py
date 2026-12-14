@@ -28,6 +28,118 @@ def _basis_copy(text: str, lang: str) -> str:
     return text
 
 
+def _open_lookup_reference(record, lang, go_to_page, test=None):
+    workspace = start_reference(record, lang)
+    if not workspace.get("compendial_setup") and workspace.get("selected"):
+        from analytical_compendial_setup import prepare_setup
+        product = workspace["product"]
+        workspace = prepare_setup(workspace, product.get("name") or product.get("api_name", ""),
+                                  material_type=product["material_type"], market=product.get("market", "KR"),
+                                  form=product.get("dosage_form", product.get("form", "")), lang=lang)
+        st.session_state[STATE_KEY] = workspace
+    if test in workspace.get("selected", []):
+        workspace["active_method_test"] = test
+        workspace["active_calculation_test"] = test
+    go_to_page("method")
+
+
+def render_lookup(query, catalog, lang="ko", go_to_page=None, *, prefix="reference_review_lookup"):
+    """One comparison-first view. Looking up a source never edits a workspace."""
+    from analytical_workspace import CATALOG
+    from method_search_model import build_method_lookup
+    from method_search_visuals import connection_html, criteria_matrix_html, method_settings_html
+    ko = lang == "ko"
+    animate = st.session_state.get("vcc_motion_preference", True)
+    catalog = tuple(catalog)
+    context = sha256((query + lang + "|".join(row.key for row in catalog)).encode()).hexdigest()
+    if st.session_state.get(prefix + "_context") != context:
+        for suffix in ("identity", "api", "product", "source", "test"):
+            st.session_state.pop(prefix + "_" + suffix, None)
+        st.session_state[prefix + "_context"] = context
+    lookup = build_method_lookup(query, catalog, lang)
+    primary = st.container()
+    candidates = lookup.get("identity_candidates", [])
+    if candidates:
+        with st.expander("제품 후보 · 함량·제형 확인" if ko else "Product candidates, strength and form", expanded=False):
+            candidates = candidates[:50]
+            candidate_ids = [record.key for record in candidates]
+            candidate_labels = {r.key: f"{r.name.text(lang)} · {r.strength} · {r.dosage_form.text(lang)} · {r.jurisdiction}" for r in candidates}
+            if st.session_state.get(prefix + "_identity") not in candidate_ids:
+                st.session_state.pop(prefix + "_identity", None)
+            selected_product = st.selectbox("확인할 완제품" if ko else "Product to inspect", candidate_ids, index=None,
+                                            format_func=candidate_labels.get,
+                                            key=prefix + "_identity", placeholder="선택 시 해당 품목으로 연결 범위 좁히기" if ko else "Choose to restrict the source links")
+            st.caption("브랜드명만으로 함량·제형을 확정하지 않습니다. 약전 참고 기준과 해당 브랜드의 승인 규격은 구분합니다."
+                       if ko else "A brand alone does not confirm strength or form. Compendial references remain separate from a brand's approved specification.")
+        if selected_product:
+            lookup = build_method_lookup(query, catalog, lang, selected_product=selected_product)
+    if lookup.get("discovery_status") == "partial_candidates":
+        st.caption("제품 후보 일부를 표시합니다. 성분명·함량·제형을 추가해 검색 범위를 좁혀 주세요."
+                   if ko else "Only a bounded set of product candidates is shown. Add ingredient, strength or dosage form to narrow the search.")
+    with primary:
+        ingredients = lookup.get("relationship", {}).get("ingredients", [])
+        names = [item.get(lang, item.get("en", "")) if isinstance(item, dict) else str(item) for item in ingredients]
+        if lookup.get("profile", {}).get("references"):
+            st.html(connection_html(query, names, lang, animate=animate, scopes={r.get("material_type") for r in lookup["profile"]["references"]}))
+        references = lookup.get("profile", {}).get("references", [])
+        st.session_state[prefix] = {"query": query, "linked_reference_ids": [r["id"] for r in references], "selected_reference_ids": []}
+        if not references:
+            st.info("연결 가능한 시험 근거가 아직 없습니다. 제품의 성분·제형과 해당 각조 원문을 확인하거나 공식 자료를 추가해 주세요."
+                    if ko else "No analytical source is connected yet. Check the ingredients, dosage form and monograph, or add an official reference.")
+            return lookup
+        selected = []
+        for column, kind, suffix, title in zip(st.columns(2), ("api", "finished_product"), ("api", "product"),
+                                               (("원료 기준 출처", "Drug-substance source"), ("완제 기준 출처", "Finished-product source"))):
+            options = [ref for ref in references if ref.get("material_type") == kind and ref.get("tests")]
+            if not options:
+                column.caption("연결된 원료 시험 근거 없음" if ko and kind == "api" else "연결된 완제 시험 근거 없음" if ko else "No linked source in this scope")
+                continue
+            ids = [ref["id"] for ref in options]
+            widget = prefix + "_" + suffix
+            if st.session_state.get(widget) not in ids:
+                st.session_state.pop(widget, None)
+            rid = column.selectbox(title[0 if ko else 1], ids,
+                                   format_func=lambda value, refs=options: next(f"{r['name']} · {r['market']}" for r in refs if r['id'] == value), key=widget)
+            selected.append(next(ref for ref in options if ref["id"] == rid))
+        st.session_state[prefix]["selected_reference_ids"] = [ref["id"] for ref in selected]
+        if not selected:
+            return lookup
+        matrix, graphic = st.columns([1.15, 1], gap="medium")
+        with matrix:
+            st.html(criteria_matrix_html(selected, lang, animate=animate))
+        with graphic:
+            source_control, test_control = st.columns([1, 1.2])
+            source_ids = [ref["id"] for ref in selected]
+            if st.session_state.get(prefix + "_source") not in source_ids:
+                st.session_state.pop(prefix + "_source", None)
+            rid = source_control.pills("기시법 설정 근거" if ko else "Method settings source", source_ids, default=source_ids[0], key=prefix + "_source",
+                           format_func=lambda value: next(("원료 · " if ko else "API · ") + ref["market"] if ref["material_type"] == "api" else ("완제 · " if ko else "Product · ") + ref["market"] for ref in selected if ref["id"] == value)) or source_ids[0]
+            reference = next(ref for ref in selected if ref["id"] == rid)
+            keys = list(reference["tests"])
+            if st.session_state.get(prefix + "_test") not in keys:
+                st.session_state.pop(prefix + "_test", None)
+            test = test_control.selectbox("설정할 시험" if ko else "Test settings", keys, index=keys.index("assay") if "assay" in keys else 0,
+                                format_func=lambda key: CATALOG[key][1 if ko else 0], key=prefix + "_test")
+            st.html(method_settings_html(reference, test, lang, animate=animate))
+            records = {record.key: record for record in lookup.get("linked_references", [])}
+            if go_to_page and rid in records:
+                st.button("선택한 근거로 기시법 설정" if ko else "Open method settings with this source", key=prefix + "_open_" + rid,
+                          type="primary", icon=":material/science:", width="stretch", on_click=_open_lookup_reference, args=(records[rid], lang, go_to_page, test))
+        with st.expander("근거 원문 · 판본 · 상세 조건" if ko else "Original sources, editions and full settings", expanded=False):
+            for ref in selected:
+                st.markdown("**" + ref["name"] + "**")
+                for source in ref.get("provenance", []):
+                    st.link_button(source["source"], source["source_url"])
+                for key, method in ref.get("tests", {}).items():
+                    st.markdown("**" + CATALOG[key][1 if ko else 0] + "**")
+                    for field in ("specification", "procedure", "preparation", "sst", "version", "location"):
+                        if method.get("fields", {}).get(field):
+                            st.text(_basis_copy(method["fields"][field], lang))
+        st.caption("원료는 원료 기준, 완제는 표시량·제형별 기준으로 비교합니다. 공개 정의에 없는 상세 시험조건과 브랜드 승인규격은 원문 대조 대상입니다."
+                   if ko else "API and product criteria keep their own bases and dosage forms. Detailed procedures absent from public definitions and brand-approved specifications require their original sources.")
+        return lookup
+
+
 def render_comparison(subject, lang: str = "ko", *, profile: dict | None = None) -> dict:
     """Show drug-substance and finished-product criteria on their stated bases."""
     ko = lang == "ko"
@@ -49,7 +161,8 @@ def render_comparison(subject, lang: str = "ko", *, profile: dict | None = None)
                 continue
             ids = [ref["id"] for ref in options]
             primary = profile.get("id")
-            initial = ids.index(primary) if primary in ids else next((i for i, ref in enumerate(options) if any(test["fields"].get("specification") for test in ref["tests"].values())), 0)
+            primary_has_methods = any(ref['id'] == primary and ref.get('tests') for ref in options)
+            initial = ids.index(primary) if primary_has_methods else next((i for i, ref in enumerate(options) if any(test["fields"].get("specification") for test in ref["tests"].values())), 0)
             selected = column.selectbox(title[0 if ko else 1], ids, index=initial,
                                         format_func=lambda rid, opts=options: next(f"{ref['name']} · {ref['market']} {ref.get('strength', '')}" for ref in opts if ref["id"] == rid),
                                         key=f"mr_{identity}_{kind}")

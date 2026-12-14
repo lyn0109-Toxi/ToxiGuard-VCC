@@ -20,6 +20,7 @@ from fda_reference_catalog import (
     STARTER_CATALOG, MethodReference, ProductReference, ReferenceSource, related_compendial_references,
     related_ingredient_references, search_ingredients, search_references,
 )
+from method_reference_defaults import SUPPLEMENTS
 
 from mfds_reference import MfdsLookupError, search_mfds_products
 from reference_source_import import (
@@ -45,8 +46,12 @@ FDA_DISSOLUTION_URL = "https://www.accessdata.fda.gov/scripts/cder/dissolution/"
 
 STYLE = """
 <style>
+.block-container {padding-top:3rem!important}
+.vcc-workspace-header {padding:6px 14px!important;margin-bottom:4px!important}
+.vcc-workspace-companion .vcc-nora__stage {width:42px!important}
+.vcc-workspace-companion .vcc-nora__caption {display:none}
 .st-key-reference_heading h1 {
-  font-size: clamp(1.65rem, 3.4vw, 2.35rem); line-height: 1.15; padding-bottom: 0;
+  font-size: clamp(1.4rem, 2.3vw, 1.7rem); line-height: 1.15; padding:0;margin:0;
 }
 :is(.st-key-reference_search_controls, .st-key-reference_review_search_controls) [data-testid="stHorizontalBlock"] {
   display: grid; grid-template-columns: minmax(0, 4fr) minmax(110px, 1fr); align-items: end; gap: 8px;
@@ -555,49 +560,52 @@ def _render_country_overview(
     if not query:
         return
     catalog = _catalog_for_query(query, catalog, lang, widget_prefix="reference")
-    matches = search_references(query, catalog)
-    if not matches:
-        render_dmf_results(query, (), lang)
-        st.info("현재 공개 자료 모음에 일치하는 자료가 없습니다. 성분 영문명이나 제품명으로도 검색해 보세요."
-                if ko else "No matches in the current public reference collection. Try the ingredient in English or search by product name.")
-        return
-    related = related_ingredient_references(query, matches, catalog)
-    compendial = related_compendial_references(matches, catalog)
-    _render_product_method_bridge(matches, compendial, lang, go_to_page, prefix="reference")
-    regions = defaultdict(list)
-    # Preserve at least one listing for every represented country or region
-    # when a large imported US catalog matches the same query.
-    for record in sorted(matches, key=lambda record: not record.methods):
-        if len(regions[record.jurisdiction]) < RESULT_LIMIT:
-            regions[record.jurisdiction].append(record)
-    visible_matches = [record for country_records in regions.values() for record in country_records]
-    _render_criteria_summary(visible_matches, lang)
-    if related:
-        _render_criteria_summary(list(related), lang, related=True)
-    aliases = {
-        item.en for record in (*matches, *related) for item in record.ingredients
-        if query.casefold() in {item.ko.casefold(), item.en.casefold(), record.name.ko.casefold(), record.name.en.casefold()}
-        or record in related
-    }
-    render_dmf_results(query, aliases, lang)
-    _render_test_matrix(visible_matches, lang)
-    if related:
-        _render_test_matrix(list(related), lang, related=True)
-    if sum(len(records) for records in regions.values()) < len(matches):
-        st.caption("국가·지역별 상위 30건을 표시합니다. 성분명과 함께 함량이나 제형을 입력해 범위를 좁힐 수 있습니다."
-                   if ko else "Showing up to 30 entries per country or region. Add strength or dosage form to narrow the results.")
-    with st.container(key="reference_overview"):
-        _render_region_list(regions, lang, go_to_page)
-    if related:
-        with st.container(key="reference_related_ingredients"):
-            st.divider()
-            st.header("관련 원료 근거" if ko else "Related drug substance references")
-            st.caption("아래 시험방법과 기준의 적용 범위는 원료입니다. 완제의 출하·유효기간 규격은 해당 품목 원문에서 확인하세요."
-                       if ko else "These references apply to the drug substance. Confirm finished product release and shelf-life criteria in the product's approved source.")
-            raw_regions = defaultdict(list)
-            for record in related:
-                raw_regions[record.jurisdiction].append(record)
-            _render_region_list(raw_regions, lang, go_to_page)
+    from method_reference_ui import render_lookup
+    render_lookup(query, catalog, lang, go_to_page, prefix="reference_lookup")
+    with st.expander("국가별 자료 · 상세 근거" if ko else "Country references and full evidence", expanded=False):
+        matches = search_references(query, catalog)
+        if not matches:
+            render_dmf_results(query, (), lang)
+            st.info("현재 공개 자료 모음에 일치하는 자료가 없습니다. 성분 영문명이나 제품명으로도 검색해 보세요."
+                    if ko else "No matches in the current public reference collection. Try the ingredient in English or search by product name.")
+            return
+        related = related_ingredient_references(query, matches, catalog)
+        compendial = related_compendial_references(matches, catalog)
+        _render_product_method_bridge(matches, compendial, lang, go_to_page, prefix="reference")
+        regions = defaultdict(list)
+        # Preserve at least one listing for every represented country or region
+        # when a large imported US catalog matches the same query.
+        for record in sorted(matches, key=lambda record: not record.methods):
+            if len(regions[record.jurisdiction]) < RESULT_LIMIT:
+                regions[record.jurisdiction].append(record)
+        visible_matches = [record for country_records in regions.values() for record in country_records]
+        _render_criteria_summary(visible_matches, lang)
+        if related:
+            _render_criteria_summary(list(related), lang, related=True)
+        aliases = {
+            item.en for record in (*matches, *related) for item in record.ingredients
+            if query.casefold() in {item.ko.casefold(), item.en.casefold(), record.name.ko.casefold(), record.name.en.casefold()}
+            or record in related
+        }
+        render_dmf_results(query, aliases, lang)
+        _render_test_matrix(visible_matches, lang)
+        if related:
+            _render_test_matrix(list(related), lang, related=True)
+        if sum(len(records) for records in regions.values()) < len(matches):
+            st.caption("국가·지역별 상위 30건을 표시합니다. 성분명과 함께 함량이나 제형을 입력해 범위를 좁힐 수 있습니다."
+                       if ko else "Showing up to 30 entries per country or region. Add strength or dosage form to narrow the results.")
+        with st.container(key="reference_overview"):
+            _render_region_list(regions, lang, go_to_page)
+        if related:
+            with st.container(key="reference_related_ingredients"):
+                st.divider()
+                st.header("관련 원료 근거" if ko else "Related drug substance references")
+                st.caption("아래 시험방법과 기준의 적용 범위는 원료입니다. 완제의 출하·유효기간 규격은 해당 품목 원문에서 확인하세요."
+                           if ko else "These references apply to the drug substance. Confirm finished product release and shelf-life criteria in the product's approved source.")
+                raw_regions = defaultdict(list)
+                for record in related:
+                    raw_regions[record.jurisdiction].append(record)
+                _render_region_list(raw_regions, lang, go_to_page)
 
 
 def _remember_comparison() -> None:
@@ -612,16 +620,18 @@ def _render_review_results(catalog: tuple[ProductReference, ...], lang: str, go_
         return
 
     catalog = _catalog_for_query(query, catalog, lang, widget_prefix="reference_review")
+    from method_reference_ui import render_lookup
+    lookup = render_lookup(query, catalog, lang, go_to_page, prefix="reference_review_lookup")
     matches = search_references(query, catalog)
     related = related_ingredient_references(query, matches, catalog)
     compendial = related_compendial_references(matches, catalog)
     shown = matches[:RESULT_LIMIT]
     choices = st.session_state.get("reference_choices", [])
-    shown_by_key = {record.key: record for record in (*shown, *related, *compendial)}
+    shown_by_key = {record.key: record for record in (*shown, *related, *compendial, *lookup.get("linked_references", []))}
     related_keys = {record.key for record in related}
     if st.session_state.get("reference_last_review_query") != query:
         if not st.session_state.get("reference_kept_selection", False):
-            choices = [record.key for record in shown[:2]]
+            choices = [record.key for record in shown_by_key.values() if record.methods][:2] or [record.key for record in shown[:2]]
         st.session_state.reference_last_review_query = query
     if set(choices).difference(shown_by_key):
         for record in catalog:
@@ -633,7 +643,7 @@ def _render_review_results(catalog: tuple[ProductReference, ...], lang: str, go_
                     shown_by_key.setdefault(record.key, record)
     choices = [key for key in choices if key in shown_by_key]
     if not choices and st.session_state.get("reference_import_changed"):
-        choices = [record.key for record in shown[:2]]
+        choices = [record.key for record in shown_by_key.values() if record.methods][:2] or [record.key for record in shown[:2]]
     st.session_state.reference_choices = choices
     st.session_state.reference_import_changed = False
 
@@ -648,31 +658,32 @@ def _render_review_results(catalog: tuple[ProductReference, ...], lang: str, go_
 
     if not shown_by_key:
         return
-    _render_product_method_bridge(matches, compendial, lang, go_to_page, prefix="reference_review")
-    from method_reference_ui import render_comparison as render_material_comparison
-    render_material_comparison(query, lang)
-    def option_label(key: str) -> str:
-        record = shown_by_key[key]
-        context = (("완제 일반 각조 · " if ko else "General tablet monograph · ") if record.reference_type == "compendial" else
-                   ("원료 참고 · " if ko else "Drug substance reference · ") if key in related_keys else "")
-        return f"{context}{_title(record, lang)} · {_scope(record, lang)}"
-
-    st.session_state.reference_comparison = choices
-    selected = st.multiselect(
-        "비교할 자료 (최대 2개)" if ko else "References to compare (up to 2)",
-        options=list(shown_by_key),
-        format_func=option_label,
-        key="reference_comparison",
-        max_selections=2,
-        on_change=_remember_comparison,
-        help="선택을 바꾸면 다른 검색어로 찾아도 비교에 남길 수 있습니다."
-        if ko else "Choose references manually to keep them selected while searching again.",
-    )
-    if selected:
-        chosen = [shown_by_key[key] for key in selected]
-        from method_reference_ui import render_start_buttons
-        render_start_buttons(chosen, lang, go_to_page)
-        _render_comparison(chosen, lang)
+    with st.expander("개별 자료 · 상세 비교" if ko else "Individual references and detailed comparison", expanded=False):
+        _render_product_method_bridge(matches, compendial, lang, go_to_page, prefix="reference_review")
+        from method_reference_ui import render_comparison as render_material_comparison
+        render_material_comparison(query, lang)
+        def option_label(key: str) -> str:
+            record = shown_by_key[key]
+            context = (("완제 일반 각조 · " if ko else "General tablet monograph · ") if record.reference_type == "compendial" else
+                       ("원료 참고 · " if ko else "Drug substance reference · ") if key in related_keys else "")
+            return f"{context}{_title(record, lang)} · {_scope(record, lang)}"
+    
+        st.session_state.reference_comparison = choices
+        selected = st.multiselect(
+            "비교할 자료 (최대 2개)" if ko else "References to compare (up to 2)",
+            options=list(shown_by_key),
+            format_func=option_label,
+            key="reference_comparison",
+            max_selections=2,
+            on_change=_remember_comparison,
+            help="선택을 바꾸면 다른 검색어로 찾아도 비교에 남길 수 있습니다."
+            if ko else "Choose references manually to keep them selected while searching again.",
+        )
+        if selected:
+            chosen = [shown_by_key[key] for key in selected]
+            from method_reference_ui import render_start_buttons
+            render_start_buttons(chosen, lang, go_to_page)
+            _render_comparison(chosen, lang)
 
 
 @st.cache_data(ttl=24 * 3600, max_entries=2, show_spinner=False)
@@ -681,7 +692,7 @@ def _download_catalog(region: str) -> tuple[ProductReference, ...]:
 
 
 def _reference_catalog() -> tuple[ProductReference, ...]:
-    records = {record.key: record for record in STARTER_CATALOG}
+    records = {record.key: record for record in (*STARTER_CATALOG, *SUPPLEMENTS)}
     for batch in st.session_state.get("reference_official_catalogs", {}).values():
         records.update((record.key, record) for record in batch)
     for record in st.session_state.get("reference_imported", ()):
