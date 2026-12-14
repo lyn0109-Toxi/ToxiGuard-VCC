@@ -460,6 +460,7 @@ def _shelf_life(data, stability, lang, animate):
 
 def render(outcomes, lang='ko', prefix='ctd_outcomes', *, animate=True):
     """Compact overview followed by one selected domain; source excerpts stay hidden."""
+    from stability_shelf_life_ui import render as render_projection, get_reviewed_assessment
     st.html(outcomes_summary_html(outcomes, lang, animate=animate))
     options = ['quality', 'equivalence', 'stability', 'shelf_life']
     labels = {'quality': ('품질', 'Quality'), 'equivalence': ('의약품동등성', 'Equivalence'),
@@ -472,14 +473,19 @@ def render(outcomes, lang='ko', prefix='ctd_outcomes', *, animate=True):
     selected = st.radio(_t(lang, '결과 상세', 'Outcome details'), options,
                         format_func=lambda key: labels[key][lang != 'ko'], horizontal=True, key=prefix + '_domain')
     detail_prefix = prefix + '_' + signature
+    projection = get_reviewed_assessment(outcomes, prefix=prefix + '_projection')
     if selected == 'quality':
         _quality(outcomes.get('quality', {}), lang, detail_prefix, animate)
     elif selected == 'equivalence':
         _equivalence(outcomes.get('equivalence', {}), lang, detail_prefix)
     elif selected == 'stability':
-        _stability(outcomes.get('stability', {}), lang, detail_prefix)
+        projection = render_projection(outcomes, lang, prefix=prefix + '_projection', animate=animate)
+        with st.expander(_t(lang, '시점별 결과·문서 결론', 'Time-point results and document conclusions'), expanded=False):
+            _stability(outcomes.get('stability', {}), lang, detail_prefix)
     else:
-        _shelf_life(outcomes.get('shelf_life', {}), outcomes.get('stability', {}), lang, animate)
+        projection = render_projection(outcomes, lang, prefix=prefix + '_projection', animate=animate)
+        with st.expander(_t(lang, '문서에 명시된 기간·보관조건', 'Source-stated periods and storage wording'), expanded=False):
+            _shelf_life(outcomes.get('shelf_life', {}), outcomes.get('stability', {}), lang, animate)
     if outcomes.get('limited'):
         st.caption(_t(lang, '일부 자료를 읽지 못해 요약 범위가 제한됩니다. 미식별은 자료가 존재하지 않는다는 뜻이 아닙니다.', 'Some input could not be read. Unidentified data may exist outside the analysed content.'))
     with st.expander(_t(lang, '결과를 읽는 기준', 'How to read these outcomes'), expanded=False):
@@ -490,3 +496,4 @@ def render(outcomes, lang='ko', prefix='ctd_outcomes', *, animate=True):
             'Observation duration and source-proposed shelf life are distinct. [ICH Q1E · stability data evaluation](https://www.fda.gov/regulatory-information/search-fda-guidance-documents/q1e-evaluation-stability-data)\n\n'
             'BE confidence intervals and comparative dissolution require their own evidence. [ICH M13A · bioequivalence](https://www.fda.gov/media/165049/download) · '
             '[FDA · dissolution guidance](https://www.fda.gov/regulatory-information/search-fda-guidance-documents/dissolution-testing-immediate-release-solid-oral-dosage-forms)'))
+    return projection

@@ -653,3 +653,39 @@ declare the start/end rows and map explicit column letters. The optional cell
 coordinate identifier is provenance, not a sample or analytical run ID.
 Selected merged cells remain blocked rather than guessed. Blank rows inside an
 explicit range remain blank; formula snapshots stay informational.
+
+### CTD stability coverage and conditional shelf-life review
+
+In **Document summary → Stability results / Shelf life**, source-linked
+long-term, accelerated and stress evidence is presented on a compact timeline.
+Solid measured coverage, a dashed conditional rule ceiling and document-stated
+periods remain separate. Latest reported observation and the common coverage
+across the selected batches and attributes are labelled independently.
+
+The default view does not assign a shelf life. Review product/storage class,
+matching product/strength/formulation/pack scope, source locations and the
+stability prerequisites in the closed review section. Unassigned study roles
+can be mapped with their source evidence. Additional documents require an
+explicit same-product link; contradictory scopes stay blocked. Original source
+locations and missing evidence remain available in a closed details panel.
+
+The standard room-temperature synthetic-product envelope follows ICH Q1E:
+`min(2 × L, L + 12 months)`, subject to the applicable data-evaluation branch.
+The reduced branch and refrigerated scope use `min(1.5 × L, L + 6 months)`.
+The MFDS new-drug initial route additionally requires 12-month long-term,
+6-month accelerated and stress results, with a 24-month ceiling. Biological,
+frozen, other MFDS application categories and significant-change cases need
+separate review. A conditional candidate is a reviewed guideline ceiling, not
+a regression prediction or a verified regulatory approval. OCR, observed
+failures, incomplete criteria and missing scope evidence cannot be cleared by
+checkboxes alone. Continued long-term confirmation is required.
+
+References: [FDA Q1E](https://www.fda.gov/media/71722/download),
+[ICH Q1 final, 17 November 2026](https://database.ich.org/sites/default/files/ICH_Q1_Step4_FinalGuideline_2026_1711.pdf),
+[MFDS stability standard](https://www.law.go.kr/admRulLsInfoP.do?admRulSeq=2100000189416).
+ICH Step 4 and regional implementation are recorded separately. This is VCC's
+source-linked implementation summary; ICH does not endorse this software.
+
+The current review and its source rationale are included in CTD memo/JSON
+exports. Document replacement invalidates prior confirmations. Timeline motion
+finishes once and respects the app motion preference and reduced-motion setting.

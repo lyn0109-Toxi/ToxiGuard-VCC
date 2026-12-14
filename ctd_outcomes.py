@@ -17,7 +17,7 @@ from ctd_dissolution_evidence import reported_similarity_factors
 from ctd_metrics import extract_ctd_metrics
 from ctd_quality_insights import extract_quality_insights
 
-SCHEMA_VERSION = "ctd-outcomes-2026-12-12.1"
+SCHEMA_VERSION = "ctd-outcomes-2026-12-14.1-stability"
 MAX_SECTIONS = 500
 MAX_ROWS = 2000
 MAX_RECORDS = 4000
@@ -28,7 +28,7 @@ _SHELF = re.compile(
     rf"(?:\s*(?:is|of|was|shall\s+be|has\s+been|set\s+at|established\s+as|proposed\s+as|proposed\s+to\s+be|:|=|은|는|을|를|으로|제조일로부터))*\s*{_DURATION}", re.I)
 _SHELF_REVERSED = re.compile(
     rf"(?P<number>{_NUM})\s*[- ]?\s*(?P<unit>months?|years?|개월|개\s*월|년)\s*(?:의\s*|[- ]\s*)?(?P<label>shelf[ -]?life|re[ -]?test\s+period|유효\s*기간|사용\s*기간|재시험\s*기간)", re.I)
-_STABILITY = re.compile(r"stability|안정성|장기\s*보존|가속\s*시험|가혹\s*시험|forced degradation", re.I)
+_STABILITY = re.compile(r"stability|안정성|장기\s*보존|가속\s*시험|가혹\s*시험|forced\s+degradation|강제\s*분해|stress\s+(?:test(?:ing|s)?|stud(?:y|ies)|conditions?)", re.I)
 _BE = re.compile(r"bioequivalen|bioequivalency|생물학적\s*동등|생동", re.I)
 _DISS = re.compile(r"dissolution|용출|similarity\s+factor|\bf\s*\(?\s*2\s*\)?", re.I)
 _ENDPOINT = re.compile(r"\b(?:C\s*max|AUC(?:\s*0?\s*[-–_]?\s*(?:t|inf(?:inity)?|∞|last|24|72))?)\b", re.I)
@@ -126,6 +126,7 @@ def _source(section, record):
     for key in ("document_id", "document_name", "section_id", "section_code", "location"):
         fallback = section.get("id", "") if key == "section_id" else section.get("code", "") if key == "section_code" else section.get(key, "")
         row[key] = row.get(key) or fallback
+    row.setdefault("section_title", section.get("title", ""))
     if not isinstance(row.get("source_ref"), dict):
         row["source_ref"] = deepcopy(section.get("source_ref", {}))
     row["entity"] = _entity(section, row)
@@ -273,6 +274,12 @@ def _stability(metrics, sections):
         row["condition"] = condition["raw"]
         row["study_type"] = condition["study_type"]
         row["comparison"] = "unassessed" if _ocr(row) else row.get("comparison", "unassessed")
+        # These fields are copied only when present on the actual source record.
+        # A sidebar product profile is not evidence that two stability tables
+        # concern the same strength, formulation or container closure system.
+        scope_fields = ("product_name", "strength", "packaging", "formulation", "scope_id")
+        explicit_scope = {key: _text(row.get(key)) for key in scope_fields
+                          if isinstance(row.get(key), (str, int, float)) and not isinstance(row.get(key), bool)}
         if condition["raw"] and (condition["temperatures"] or condition["study_type"] != "unassigned"):
             conditions.append(_source(section, {**deepcopy(context), **condition, "statement": condition["raw"], "id": _id(row["document_id"], context)}))
         observations.append(row)
@@ -280,13 +287,15 @@ def _stability(metrics, sections):
         # Table, page and section identity deliberately remain in every group.
         key = (row["document_id"], row["entity"], row["section_id"], ref.get("format"), ref.get("part"), ref.get("page"), ref.get("table"),
                ref.get("sheet"), row.get("batch", ""), row.get("test", ""), row.get("analyte", ""),
-               row.get("basis", ""), row["condition"])
+               row.get("basis", ""), row["condition"], tuple(explicit_scope.get(key, "") for key in scope_fields))
         if key not in series:
             series[key] = {"id": _id(key), "label": " · ".join(_text(row.get(k)) for k in ("batch", "test") if row.get(k)),
                            "document_id": row["document_id"], "document_name": row["document_name"], "section_id": row["section_id"],
+                           "section_code": row.get("section_code", ""), "section_title": row.get("section_title", ""),
                            "entity": row["entity"], "batch": row.get("batch", ""), "test": row.get("test", ""),
                            "analyte": row.get("analyte", ""), "unit": row.get("unit", ""), "basis": row.get("basis", ""),
-                           "condition": row["condition"], "study_type": row["study_type"], "points": [], "observed_months": None}
+                           "condition": row["condition"], "study_type": row["study_type"], **explicit_scope,
+                           "points": [], "observed_months": None}
         series[key]["points"].append(row)
     partitioned = []
     for group in series.values():
@@ -305,7 +314,7 @@ def _stability(metrics, sections):
         group["observed_months"] = max(times) if times else None
         group["verification_required"] = any(p["verification_required"] for p in group["points"])
     times = [s["observed_months"] for s in series.values() if s["observed_months"] is not None]
-    return {"observations": observations, "series": list(series.values()), "conditions": conditions,
+    return {"observations": observations, "series": list(series.values()), "conditions": conditions, "records": [],
             "statements": [], "observed_months": max(times) if times else None,
             "duration_scope": "maximum_reported_timepoint_with_result; not_shelf_life_or_full_study_duration"}
 
@@ -513,6 +522,9 @@ def build_ctd_outcomes(report, metrics=None, intelligence=None, document_data=No
                 shelf["storage_conditions"].append(_source(section, {**row, "statement": text[:1500], **_condition(text)}))
             if stability_scope or _STABILITY.search(text):
                 condition = _condition(text)
+                stability["records"].append(_source(section, {**row, **condition,
+                    "section_title": _text(section.get("title")), "record_kind": "stability_source_row",
+                    "statement": text[:3000]}))
                 if condition["temperatures"] or condition["study_type"] != "unassigned":
                     stability["conditions"].append(_source(section, {**row, **condition, "statement": text[:1500]}))
                 # General excipient narrative is not a product stability result.
@@ -546,7 +558,7 @@ def build_ctd_outcomes(report, metrics=None, intelligence=None, document_data=No
         row["comparison"] = "unassessed"
         equivalence["dissolution_points"].append(row)
     projection_limited = any(len(rows) > MAX_RECORDS for rows in (
-        equivalence["bioequivalence"], equivalence["statements"], equivalence["unresolved"], stability["conditions"], stability["statements"],
+        equivalence["bioequivalence"], equivalence["statements"], equivalence["unresolved"], stability["conditions"], stability["statements"], stability["records"],
         shelf["claims"], shelf["storage_conditions"], factors, semantic.get("dissolution_points", []),
         [*quality.get("controls", []), *semantic.get("quality_controls", [])]))
     equivalence["bioequivalence"] = _dedupe(equivalence["bioequivalence"])
@@ -558,6 +570,7 @@ def build_ctd_outcomes(report, metrics=None, intelligence=None, document_data=No
                               "blank_dissolution_slots": sum(not _text(p.get("raw")) for p in equivalence["dissolution_points"])}
     stability["conditions"] = _dedupe(stability["conditions"])
     stability["statements"] = _dedupe(stability["statements"])
+    stability["records"] = _dedupe(stability["records"])
     shelf["claims"] = _dedupe(shelf["claims"])
     shelf["storage_conditions"] = _dedupe(shelf["storage_conditions"])
     grouped_claims = {}
@@ -606,13 +619,16 @@ def build_ctd_outcomes(report, metrics=None, intelligence=None, document_data=No
         limitations.append("추출·표시 범위가 제한되어 있습니다. 미확인은 자료 부재를 뜻하지 않습니다.")
     if any(_ocr(r) for r in [*quality_bundle["records"], *stability["observations"], *shelf["claims"], *equivalence["bioequivalence"], *equivalence["similarity_factors"]]):
         limitations.append("OCR 후보 수치·기간은 원문 대조 전까지 미확인 상태를 유지합니다.")
-    return {"schema_version": SCHEMA_VERSION, "identity": deepcopy(quality.get("identity", {})),
+    result = {"schema_version": SCHEMA_VERSION, "identity": deepcopy(quality.get("identity", {})),
             "quality": quality_bundle, "stability": stability, "equivalence": equivalence, "shelf_life": shelf,
             "gaps": gaps, "limited": limited, "limitations": list(dict.fromkeys(limitations)),
             "review_status": "source_extraction_and_same_row_numeric_comparison_only; no_regulatory_decision"}
+    from stability_shelf_life import build_stability_assessment
+    result["stability_assessment"] = build_stability_assessment(result)
+    return result
 
 
-def outcomes_memo(outcomes, lang="ko"):
+def outcomes_memo(outcomes, lang="ko", *, stability_assessment=None):
     """A short exportable reading of the visual data, with the same scope."""
     ko = lang == "ko"
     quality = outcomes.get("quality", {}).get("summary", {})
@@ -636,6 +652,27 @@ def outcomes_memo(outcomes, lang="ko"):
     for claim in shelf.get("claims", []):
         source = " · ".join(_text(claim.get(key)) for key in ("document_name", "location") if claim.get(key))
         lines.append(f"{claim.get('claim_kind', '')} [{claim.get('claim_status', '')}]: {claim.get('value_raw', '')} · {source}")
+    assessment = stability_assessment or outcomes.get("stability_assessment", {})
+    if assessment:
+        lines.extend(["", "안정성 사용기간 검토 · 조건부 외삽" if ko else "Stability shelf-life review · conditional extrapolation"])
+        for scope in assessment.get("scopes", []):
+            prediction = scope.get("assessment", {})
+            lines.append(str(scope.get("label", "")))
+            for key, label in (("observed_months", "연결된 실측기간" if ko else "Linked measured duration"),
+                               ("scenario_months", "조건 충족을 가정한 상한 · 미확정" if ko else "Hypothetical rule ceiling · unconfirmed"),
+                               ("candidate_months", "검토 조건을 반영한 제안 상한 · 승인 아님" if ko else "Reviewed conditional proposal ceiling · not approval")):
+                value = _finite(prediction.get(key))
+                if value is not None:
+                    lines.append(f"{label}: {value:g} " + ("개월" if ko else "months"))
+            lines.append(("확인 상태: " if ko else "Review state: ") + str(prediction.get("status", "insufficient")))
+            for issue in scope.get("issues", []):
+                lines.append("- " + _text(issue.get("label_ko" if ko else "label_en", issue.get("code", ""))))
+            review = scope.get("review", {})
+            for key in ("reviewer_source", "reviewer_note"):
+                if review.get(key):
+                    lines.append(f"{key}: {_text(review[key])}")
+        lines.append("외삽 상한은 허가 유효기간과 구분하며, 원문 대조와 장기시험의 지속 확인이 필요합니다." if ko else
+                     "Extrapolation ceilings remain separate from approved shelf life and require source review and continued long-term testing.")
     lines.extend(["", "관찰기간·문서의 제안기간·재시험기간은 서로 다릅니다. 동등성·출하·허가·사용기간의 최종 판정은 포함하지 않습니다." if ko else
                   "Observation duration, proposed shelf life and retest period remain distinct. No final BE, release, approval or shelf-life decision is made."])
     for gap in outcomes.get("gaps", []):
