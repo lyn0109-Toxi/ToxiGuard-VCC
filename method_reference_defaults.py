@@ -20,11 +20,14 @@ from fda_reference_catalog import (
     AMLODIPINE, ASSAY, Localized, MethodReference, ProductReference, ReferenceSource,
     STARTER_CATALOG, TABLET, TELMISARTAN,
 )
+from dp_method_sources import ADDITIONAL_DP_REFERENCES, ADDITIONAL_DP_AUDITS
+from who_dp_source import WHO_DP_REFERENCES, WHO_DP_AUDITS
 
 MARKER_KEY = "reference_default_markers"
 TEST_KEYS = {"identification": "identity", "assay": "assay", "relatedsubstances": "related_substances",
              "degradationproducts": "related_substances", "lossondrying": "water", "dissolution": "dissolution",
-             "dosageunituniformity": "uniformity", "appearance": "appearance"}
+             "dosageunituniformity": "uniformity", "appearance": "appearance", "disintegration": "disintegration",
+             "microbiologicalquality": "microbiology"}
 
 
 def _t(lang: str, ko: str, en: str) -> str:
@@ -80,6 +83,7 @@ SUPPLEMENTS = (
                      (MethodReference(ASSAY, None, Localized("텔미사르탄·암로디핀 각각 표시량 기준 90.0–110.0%", "Each of telmisartan and amlodipine: 90.0–110.0% of label claim"),
                                       Localized("미국 복합정 각조 공개 정의", "US combination-tablet monograph public definition"), USP_COMBINATION),), reference_type="compendial"),
 )
+SUPPLEMENTS = (*SUPPLEMENTS, *ADDITIONAL_DP_REFERENCES, *WHO_DP_REFERENCES)
 
 # Audited document facts. These do not establish applicability to a supplier,
 # batch, laboratory or an approved product. Historical dissolution test variants
@@ -102,6 +106,8 @@ AUDITS = {
     "us-telmisartan-amlodipine-tablets-usp": {"basis": {"assay": "label_claim_per_active"}, "criteria": {"assay": [
         {"analyte": analyte, "lower": 90.0, "upper": 110.0, "unit": "%", "basis": "label_claim_per_active"} for analyte in ("telmisartan", "amlodipine")]}},
 }
+AUDITS.update(ADDITIONAL_DP_AUDITS)
+AUDITS.update(WHO_DP_AUDITS)
 
 
 def _context(subject: Any) -> dict:
@@ -147,7 +153,8 @@ def _source(source: ReferenceSource, record: ProductReference, lang: str) -> dic
     return {"source": source.title.text(lang), "source_url": source.url, "version": audit.get("edition", source.version),
             "edition": audit.get("edition", source.version), "location": source.locator.text(lang) if source.locator else "",
             "identifier": source.identifier, "status": "source_verified" if record.methods and record in (*STARTER_CATALOG, *SUPPLEMENTS) else "identity_only",
-            "applicability": "pending", "preview_only": preview,
+            "applicability": "pending", "preview_only": preview, "historical": bool(audit.get("historical")),
+            "source_note": audit.get("source_note" if lang == "ko" else "source_note_en", audit.get("source_note", "")),
             "applicability_note": _t(lang, "해당 공급원·배치·시험실의 승인 규격과 적용성을 별도로 확인합니다. 공개 미리보기는 현행 완전 각조 확인을 대신하지 않습니다." if preview else "해당 공급원·배치·시험실의 승인 규격, 시행 시점 및 적용성을 별도로 확인합니다.",
                                      "Confirm the approved specification and applicability for the supplier, batch and laboratory. A public preview does not establish the current complete monograph." if preview else "Confirm the approved specification, effective date and applicability for the supplier, batch and laboratory.")}
 
@@ -169,7 +176,9 @@ def _reference(record: ProductReference, lang: str) -> dict:
                   "specification": method.criterion.text(lang) if method.criterion else "", "procedure": method.method.text(lang) if method.method else ""}
         if key in audit.get("sst", {}):
             fields["sst"] = audit["sst"][key][0 if lang == "ko" else 1]
-        tests[key] = {"fields": fields, "criteria": criteria, "unit": "%" if criteria else "", "basis": audit.get("basis", {}).get(key, "unknown"),
+        units = {entry.get("unit") for entry in criteria if entry.get("unit")}
+        unit = audit.get("unit", {}).get(key) or (next(iter(units)) if len(units) == 1 else "")
+        tests[key] = {"fields": fields, "criteria": criteria, "unit": unit, "basis": audit.get("basis", {}).get(key, "unknown"),
                       "status": "source_verified", "applicability": "pending", "provenance": [source]}
     return {"id": record.key, "name": record.name.text(lang), "material_type": "api" if record.kind == "api" else "finished_product",
             "market": record.jurisdiction, "form": record.dosage_form.text(lang), "strength": record.strength, "tests": tests,

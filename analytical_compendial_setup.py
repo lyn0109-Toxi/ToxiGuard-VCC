@@ -249,13 +249,33 @@ def initialize_identified_case(workspace: dict, profile: dict, lang: str = "ko")
                            "body": "\n".join(value for field, value in method["fields"].items() if field in {"specification", "procedure"} and value),
                            "value_kind": "source_derived", **source}]
     previous = result.get(SETUP_KEY, {})
+    from dp_method_settings import conditions, parameter_rows
+    dp_metrics = {}
+    if product.get("material_type") == "finished_product":
+        for key in keys:
+            variants = conditions(profile.get("id", ""), key)
+            target = result["tests"][key]
+            if len(variants) > 1 and not target.get("documentary_variant_key"):
+                target["source_variant_pending"] = True
+                target.setdefault("documentary_source_overview", deepcopy(profile["tests"][key]["fields"]))
+                for field in ("specification", "procedure", "preparation", "sst"):
+                    marker = target.get("reference_default_markers", {}).get(field, {})
+                    if marker.get("action") == "seeded" and target.get(field) == profile["tests"][key]["fields"].get(field):
+                        target[field] = ""
+                cards[key] = []
+            elif target.get("documentary_variant") or len(variants) == 1:
+                variant = target.get("documentary_variant") or variants[0]
+                dp_metrics[key] = parameter_rows(variant, lang)
+                cards[key] = [{"title": variant.get("title_ko", variant.get("title", "")), "body": variant.get("body", ""),
+                    "value_kind": "source_derived", **{field: variant.get(field, "") for field in ("source", "source_url", "version", "location")}, "applicability": "pending",
+                    "supporting_sources": deepcopy(variant.get("supporting_sources", []))}]
     if keys and (not previous or previous.get("profile_id") != profile.get("id")):
         result["active_method_test"] = "assay" if "assay" in keys else keys[0]
     result[SETUP_KEY] = {"profile_id": profile.get("id", "unresolved"), "name": product.get("name", ""),
                          "material_type": product["material_type"], "market": product.get("market", ""),
                          "status": "source_ready" if keys else "source_pending", "test_keys": keys,
                          "condition_cards": cards, "provenance": deepcopy(profile.get("provenance", [])),
-                         "metrics": _kp_metrics(lang) if profile.get("id") == KP_ID and profile.get("seed_allowed") else {},
+                         "metrics": _kp_metrics(lang) if profile.get("id") == KP_ID and profile.get("seed_allowed") else dp_metrics,
                          "applicability": "pending", "scope_issues": deepcopy(profile.get("scope_issues", [])),
                          "notes": [_t(lang, "약전의 문서 설정을 준비했습니다. 실제 배치 실행·시험실 적용성·표준품 CoA·QC 사용 승인은 별도입니다.",
                                       "Documentary setup only. Actual batch execution, laboratory applicability, RS CoA and QC approval remain separate.")]}

@@ -599,6 +599,14 @@ tablet references require an exact active-ingredient set and a compatible form.
 Single-ingredient and combination products remain separate, and a source preview
 does not establish a brand's approved specification. Source and test selections
 carry into the method workspace only after the reviewer opens that source.
+The product test menu covers all compatible retained sources, so an assay-only
+public definition no longer conceals identification, related substances,+dissolution, uniformity, appearance or disintegration evidence. Missing tablet
+tests appear separately as Q6A planning candidates with blank criteria.
+Additional WHO references retain their cited editions; the public 2017 USP
+Telmisartan bulletin and dated FDA combination methods are labelled reference
+sources. Conditional procedures and dissolution Tests 1/2/3 require an explicit
+choice. Their media, analytes, sampling times, criteria and exact chapter
+locators stay separate. No unselected variant is prefilled as an active recipe.
 Starting a review from a selected reference keeps its material, jurisdiction,
 edition and reporting basis. Matched source values populate empty method fields
 as draft defaults. Existing entries and reviewer applicability decisions remain

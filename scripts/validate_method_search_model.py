@@ -23,6 +23,13 @@ TABLETS = "us-acetaminophen-tablets-usp"
 BRAND = "kr-tylenol-500-202106092"
 SINGLE = "us-telmisartan-tablets-usp"
 COMBINATION = "us-telmisartan-amlodipine-tablets-usp"
+WHO_MONOGRAPH = "who-paracetamol-tablets-phint12"
+WHO_GENERAL = "who-paracetamol-tablets-general-phint13"
+USP_TELMISARTAN_2017 = "usp-telmisartan-tablets-2017-reference"
+FDA_COMBINATION = "fda-amlodipine-besylate-telmisartan-dissolution-2010-reference"
+ACETAMINOPHEN_REFERENCES = [API, TABLETS, WHO_MONOGRAPH, WHO_GENERAL]
+TELMISARTAN_REFERENCES = ["kr-telmisartan-api", "us-telmisartan-api-usp", SINGLE, USP_TELMISARTAN_2017]
+COMBINATION_REFERENCES = ["kr-telmisartan-api", "us-telmisartan-api-usp", COMBINATION, FDA_COMBINATION]
 
 
 def ids(result):
@@ -43,7 +50,7 @@ class MethodSearchModelChecks(unittest.TestCase):
         for query in ("타이레놀", "Tylenol", "타이레놀정 500mg", "타이레놀정500밀리그람", "타이레놀정 500밀리그램"):
             with self.subTest(query=query):
                 result = build_method_lookup(query, STARTER_CATALOG)
-                self.assertEqual(ids(result), [API, TABLETS])
+                self.assertEqual(ids(result), ACETAMINOPHEN_REFERENCES)
                 self.assertTrue(result["identity_candidates"])
                 self.assertFalse(result["profile"]["seed_allowed"])
                 self.assertEqual(result["profile"]["tests"], {})
@@ -63,8 +70,10 @@ class MethodSearchModelChecks(unittest.TestCase):
     def test_single_api_and_single_brand_do_not_borrow_combination_criteria(self):
         for query in ("텔미사르탄", "Telmisartan", "Micardis", "Micardis 40mg"):
             result = build_method_lookup(query, STARTER_CATALOG)
+            self.assertEqual(ids(result), TELMISARTAN_REFERENCES)
             self.assertIn(SINGLE, ids(result))
             self.assertNotIn(COMBINATION, ids(result))
+            self.assertNotIn(FDA_COMBINATION, ids(result))
             self.assertNotIn("eu-twynsta", ids(result))
             for reference in finished(result):
                 self.assertNotIn("amlodipine", str(reference["tests"]).casefold())
@@ -72,8 +81,11 @@ class MethodSearchModelChecks(unittest.TestCase):
     def test_combination_brand_keeps_exact_active_set(self):
         for query in ("트윈스타", "트윈스타 40/5", "Twynsta"):
             result = build_method_lookup(query, STARTER_CATALOG)
+            expected = COMBINATION_REFERENCES if query == "트윈스타 40/5" else [*COMBINATION_REFERENCES, "eu-twynsta"]
+            self.assertEqual(ids(result), expected)
             self.assertIn(COMBINATION, ids(result))
             self.assertNotIn(SINGLE, ids(result))
+            self.assertNotIn(USP_TELMISARTAN_2017, ids(result))
             criterion = next(ref for ref in finished(result) if ref["id"] == COMBINATION)["tests"]["assay"]
             self.assertEqual({row["analyte"] for row in criterion["criteria"]}, {"telmisartan", "amlodipine"})
 
@@ -111,7 +123,7 @@ class MethodSearchModelChecks(unittest.TestCase):
         imported = product()
         result = build_method_lookup("Synthetic product", (*STARTER_CATALOG, imported))
         self.assertEqual(result["identity_candidates"], [imported])
-        self.assertEqual(ids(result), [API, TABLETS])
+        self.assertEqual(ids(result), ACETAMINOPHEN_REFERENCES)
         self.assertFalse(result["profile"]["seed_allowed"])
         self.assertEqual(result["relationship"]["products"][0]["key"], imported.key)
 
@@ -132,7 +144,7 @@ class MethodSearchModelChecks(unittest.TestCase):
                                    Localized("0.01–99999%", "0.01–99999%"), Localized("합성 근거", "Synthetic scope"), CATALOG[BRAND].identity_source)
         imported = product(methods=(invented,))
         result = build_method_lookup("Synthetic product", (*STARTER_CATALOG, imported))
-        self.assertEqual(ids(result), [API, TABLETS])
+        self.assertEqual(ids(result), ACETAMINOPHEN_REFERENCES)
         self.assertNotIn("99999", str(result["profile"]))
 
     def test_missing_or_changed_source_cannot_borrow_static_catalog_trust(self):
@@ -185,7 +197,7 @@ class MethodSearchModelChecks(unittest.TestCase):
         self.assertEqual(result["matched_product_count"], 1000, "This is the raw matched-product count, not a claimed identified total")
         self.assertEqual(result["inspected_count"], inspected.call_count)
         self.assertEqual(result["discovery_status"], "partial_candidates")
-        self.assertEqual(ids(result), [API, TABLETS])
+        self.assertEqual(ids(result), ACETAMINOPHEN_REFERENCES)
         self.assertFalse(result["profile"]["seed_allowed"])
         self.assertTrue(all(record.methods == () for record in result["identity_candidates"]))
         outside = build_method_lookup("Synthetic product", (*STARTER_CATALOG, *imported), selected_product=imported[-1].key)
@@ -199,7 +211,21 @@ class MethodSearchModelChecks(unittest.TestCase):
         self.assertEqual(inspected.call_count, MAX_PRODUCT_INSPECTIONS)
         self.assertEqual(result["identity_candidates"], [])
         self.assertEqual(result["discovery_status"], "partial_candidates")
-        self.assertEqual(ids(result), [API, TABLETS])
+        self.assertEqual(ids(result), ACETAMINOPHEN_REFERENCES)
+
+    def test_new_finished_product_evidence_keeps_source_specific_test_coverage(self):
+        acetaminophen = {ref["id"]: ref for ref in finished(build_method_lookup("Tylenol", STARTER_CATALOG))}
+        self.assertEqual(set(acetaminophen), {TABLETS, WHO_MONOGRAPH, WHO_GENERAL})
+        self.assertEqual(set(acetaminophen[TABLETS]["tests"]), {"assay"})
+        self.assertEqual(set(acetaminophen[WHO_MONOGRAPH]["tests"]), {"identity", "related_substances", "assay"})
+        self.assertEqual(set(acetaminophen[WHO_GENERAL]["tests"]), {"appearance", "uniformity", "disintegration"})
+        self.assertNotIn("dissolution", acetaminophen[WHO_MONOGRAPH]["tests"])
+        telmisartan = {ref["id"]: ref for ref in finished(build_method_lookup("Telmisartan", STARTER_CATALOG))}
+        self.assertEqual(set(telmisartan), {SINGLE, USP_TELMISARTAN_2017})
+        self.assertEqual(set(telmisartan[USP_TELMISARTAN_2017]["tests"]), {"identity", "assay", "dissolution", "uniformity", "related_substances"})
+        combination = {ref["id"]: ref for ref in finished(build_method_lookup("Twynsta", STARTER_CATALOG))}
+        self.assertEqual(set(combination[FDA_COMBINATION]["tests"]), {"dissolution"})
+        self.assertEqual(combination[FDA_COMBINATION]["tests"]["dissolution"]["criteria"], [])
 
     def test_method_bearing_product_identity_is_inspected_before_many_plain_identities(self):
         imported = tuple(product(key=f"synthetic-{index}", name=f"Synthetic unrelated brand {index}", ingredients=(TELMISARTAN,)) for index in range(1000))
