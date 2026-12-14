@@ -94,6 +94,39 @@ class StabilityCTDLinks(unittest.TestCase):
         self.assertNotIn("검토 조건을 반영한 제안 상한 · 승인 아님: 24", memo)
         self.assertEqual(data, before)
 
+    def test_nine_month_hypothesis_exports_its_basis_without_qualifying_missing_tests(self):
+        from scripts.validate_stability_shelf_life import fixture
+        from stability_shelf_life import build_stability_assessment
+        data = fixture(9)
+        point = deepcopy(data["stability"]["series"][0]["points"][0])
+        future = deepcopy(point)
+        future.update(id="future-12", time_months=12, timepoint="12 months", result="", value=None)
+        data["stability"]["series"][0]["points"] = [point, future]
+        scope_id = build_stability_assessment(data)["scopes"][0]["id"]
+        current = build_stability_assessment(data, {"scope_id": scope_id, "product_type": "synthetic", "storage": "room"})
+        prediction = current["scopes"][0]["assessment"]
+        self.assertEqual(prediction["scenario_basis_months"], 9)
+        self.assertEqual(prediction["scenario_months"], 18)
+        self.assertIsNone(prediction["candidate_months"])
+        memo = outcomes_memo(data, stability_assessment=current)
+        self.assertIn("가정 상한 계산에 사용한 장기 최대시점: 9", memo)
+        self.assertIn("조건 충족을 가정한 상한 · 미확정: 18", memo)
+        self.assertNotIn("검토 조건을 반영한 제안 상한 · 승인 아님: 18", memo)
+
+    def test_source_proposal_does_not_become_nine_month_extrapolation_approval(self):
+        from scripts.validate_stability_shelf_life import fixture
+        from stability_shelf_life import build_stability_assessment
+        data = fixture(9)
+        reference = deepcopy(data["stability"]["series"][0])
+        data["shelf_life"]["claims"] = [{k: reference[k] for k in ("document_id", "entity", "product_name", "strength", "packaging", "formulation")} | {
+            "id": "proposal18", "claim_kind": "shelf_life", "claim_status": "proposed", "months": 18,
+            "value_raw": "Proposed shelf life:18 months", "regulatory_verification": "not_performed"}]
+        assessment = build_stability_assessment(data)
+        prediction = assessment["scopes"][0]["assessment"]
+        self.assertIsNone(prediction["candidate_months"])
+        self.assertEqual(assessment["scopes"][0]["claims"][0]["claim_status"], "proposed")
+        self.assertEqual(prediction["approval_status"], "not_assessed")
+
     def test_ctd_downloads_refresh_after_review_and_discard_stale_source_review(self):
         from streamlit.testing.v1 import AppTest
         from ctd_review_ui import import_documents, STATE_KEY

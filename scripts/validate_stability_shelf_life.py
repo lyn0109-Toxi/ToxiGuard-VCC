@@ -46,7 +46,123 @@ def assess(data, **review_updates):
     return next(s for s in result["scopes"] if s["id"] == selected["id"])
 
 
+def add_qualitative_attribute(data, criterion="Conforms", result="Conforms"):
+    additional = []
+    for original in data["stability"]["series"]:
+        series = deepcopy(original)
+        series.update(id=series["id"] + "-appearance", test="Appearance", unit="", basis="")
+        for point in series["points"]:
+            point.update(id=point["id"] + "-appearance", test="Appearance", result=result, value=None,
+                         criterion=criterion, lower=None, upper=None, unit="", basis="", comparison="unassessed")
+        additional.append(series)
+    data["stability"]["series"].extend(additional)
+    return data
+
+
 class StabilityShelfLifeChecks(unittest.TestCase):
+    def test_nine_month_long_term_six_month_accelerated_supports_eighteen(self):
+        result = assess(fixture(9))["assessment"]
+        self.assertEqual(result["status"], "conditional_candidate")
+        self.assertEqual(result["scenario_basis_months"], 9)
+        self.assertEqual(result["scenario_months"], 18)
+        self.assertEqual(result["candidate_basis_months"], 9)
+        self.assertEqual(result["candidate_months"], 18)
+        self.assertEqual(result["approval_status"], "not_assessed")
+
+    def test_initial_only_and_scheduled_blank_keep_nine_to_eighteen_scenario(self):
+        data = fixture(9)
+        first = data["stability"]["series"][0]
+        planned = deepcopy(first["points"][-1])
+        planned.update(id="planned-twelve", time_months=12, timepoint="12 months", result="", value=None)
+        first["points"] = [first["points"][0], planned]
+        scope = assess(data)
+        result = scope["assessment"]
+        self.assertEqual(scope["observed_months"], 9)
+        self.assertEqual(scope["common_months"], 0)
+        self.assertEqual(result["status"], "scenario_only")
+        self.assertEqual(result["scenario_basis_months"], 9)
+        self.assertEqual(result["scenario_months"], 18)
+        self.assertIsNone(result["candidate_months"])
+        self.assertIsNone(result["candidate_basis_months"])
+        self.assertIn("long_term_schedule_review", [issue["code"] for issue in scope["issues"]])
+
+    def test_common_six_candidate_twelve_does_not_absorb_nine_eighteen_scenario(self):
+        data = fixture(9)
+        data["stability"]["series"][0]["points"] = data["stability"]["series"][0]["points"][:3]
+        result = assess(data)["assessment"]
+        self.assertEqual(result["status"], "conditional_candidate")
+        self.assertEqual(result["scenario_basis_months"], 9)
+        self.assertEqual(result["scenario_months"], 18)
+        self.assertEqual(result["candidate_basis_months"], 6)
+        self.assertEqual(result["candidate_months"], 12)
+
+    def test_missing_criteria_and_units_hold_candidate_without_hiding_scenario(self):
+        data = fixture(9)
+        for series in data["stability"]["series"]:
+            series["unit"] = ""
+            for point in series["points"]:
+                point.update(unit="", criterion="", lower=None, upper=None, comparison="unassessed")
+        result = assess(data)["assessment"]
+        self.assertEqual(result["status"], "scenario_only")
+        self.assertEqual(result["scenario_months"], 18)
+        self.assertIsNone(result["candidate_months"])
+
+    def test_nine_month_scenario_never_assumes_product_or_storage(self):
+        for updates in ({"product_type": "unknown"}, {"storage": "unknown"}):
+            result = assess(fixture(9), **updates)["assessment"]
+            self.assertIsNone(result["scenario_months"])
+            self.assertIsNone(result["candidate_months"])
+
+    def test_qualitative_source_criterion_can_pass_without_numeric_unit(self):
+        for criterion, result in (("Conforms", "Conforms"), ("적합", "적합"),
+                                  ("White to off-white powder", "Conforms"),
+                                  ("White powder", "White powder")):
+            data = add_qualitative_attribute(fixture(9), criterion, result)
+            calculated = assess(data)["assessment"]
+            self.assertEqual(calculated["status"], "conditional_candidate", calculated["reason_codes"])
+            self.assertEqual(calculated["candidate_months"], 18)
+
+    def test_qualitative_response_does_not_replace_missing_or_numeric_criterion(self):
+        for criterion, result in (("", "Conforms"), ("NMT 2%", "Conforms"),
+                                  ("100", "100"), ("The product was stable", "The product was stable")):
+            data = add_qualitative_attribute(fixture(9), criterion, result)
+            calculated = assess(data)["assessment"]
+            self.assertIsNone(calculated["candidate_months"])
+            self.assertEqual(calculated["scenario_months"], 18)
+
+    def test_qualitative_failure_suppresses_nine_month_hypothesis(self):
+        for raw in ("Failed", "부적합", "does not conform"):
+            data = add_qualitative_attribute(fixture(9))
+            data["stability"]["series"][-1]["points"][-1]["result"] = raw
+            calculated = assess(data)["assessment"]
+            self.assertEqual(calculated["status"], "held")
+            self.assertIsNone(calculated["scenario_months"])
+            self.assertIsNone(calculated["scenario_basis_months"])
+
+    def test_ocr_and_oos_still_suppress_a_partial_coverage_scenario(self):
+        for changes in ({"source_ref": {"page": 3, "ocr": True}},
+                        {"value": 94, "result": "94%", "comparison": "outside"}):
+            data = fixture(9)
+            data["stability"]["series"][0]["points"] = [data["stability"]["series"][0]["points"][0]]
+            data["stability"]["series"][0]["points"][0].update(changes)
+            calculated = assess(data)["assessment"]
+            self.assertEqual(calculated["status"], "held")
+            self.assertIsNone(calculated["scenario_months"])
+            self.assertIsNone(calculated["candidate_months"])
+
+    def test_nine_month_mfds_new_drug_is_scenario_only_pending_submission_data(self):
+        data = fixture(9)
+        data["stability"]["records"] = [{"document_id": "synthetic-ctd", "entity": "product", "product_name": "Synthetic product", "strength": "10 mg", "packaging": "HDPE bottle", "formulation": "tablet", "study_type": "stress", "statement": "Oxidation stress showed 8% degradation.", "source_ref": {"page": 8}}]
+        calculated = assess(data, region="mfds_new_drug")["assessment"]
+        self.assertEqual(calculated["scenario_months"], 18)
+        self.assertIsNone(calculated["candidate_months"])
+        self.assertIn("mfds_long_term", calculated["reason_codes"])
+
+    def test_refrigerated_nine_month_hypothesis_uses_restricted_envelope(self):
+        calculated = assess(fixture(9, storage="refrigerated"), storage="refrigerated")["assessment"]
+        self.assertEqual(calculated["scenario_months"], 13.5)
+        self.assertEqual(calculated["candidate_months"], 13.5)
+
     def test_empty_data_has_no_example_or_approved_value(self):
         result = build_stability_assessment({})
         self.assertEqual(result["scopes"], [])

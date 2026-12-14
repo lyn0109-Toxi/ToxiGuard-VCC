@@ -658,9 +658,19 @@ explicit range remain blank; formula snapshots stay informational.
 
 In **Document summary → Stability results / Shelf life**, source-linked
 long-term, accelerated and stress evidence is presented on a compact timeline.
-Solid measured coverage, a dashed conditional rule ceiling and document-stated
+Solid reported observations, a dashed conditional rule ceiling and document-stated
 periods remain separate. Latest reported observation and the common coverage
 across the selected batches and attributes are labelled independently.
+
+The hypothetical rule ceiling uses the latest linked long-term observation:
+for example, 9 months of long-term data can illustrate an 18-month ceiling
+after explicit synthetic-product and storage selection. Missing future test
+points or an initial-only attribute do not turn that latest observation into
+zero. Candidate qualification separately uses the applicable common coverage
+and all evidence gates. An illustrative 18-month ceiling does not establish
+an 18-month candidate when tests, schedules or criteria remain unverified.
+Explicit qualitative criteria/results are assessed as qualitative evidence;
+they do not require invented numeric units.
 
 The default view does not assign a shelf life. Review product/storage class,
 matching product/strength/formulation/pack scope, source locations and the
