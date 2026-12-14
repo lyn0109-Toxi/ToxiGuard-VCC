@@ -180,6 +180,11 @@ def render(lang: str = "ko") -> None:
                             key="am_simple_test", format_func=lambda key: test_label(key, state, lang), on_change=_pick_test)
         selected = selected or initial
         record = state["tests"][selected]
+        if record.get("planning_only"):
+            st.info(_t(lang,"근거 대기 검토 항목입니다. 시험 기준·조건을 원문과 함께 입력하세요.","This review item awaits source evidence. Enter criteria and conditions with their source."))
+        if record.get("source_variant_pending"):
+            from dp_method_settings import render_workspace_variant_selector
+            render_workspace_variant_selector(state, selected, lang)
         st.html(visuals.method_snapshot(test_label(selected, state, lang), criterion=record.get("specification", ""),
                                        procedure=record.get("procedure", ""), source=record.get("source", "").split("\n")[0], location=record.get("location", ""), lang=lang))
         if record.get("reference_default_scope_changed") or record.get("reference_default_profile_mismatch"):
@@ -211,9 +216,17 @@ def render(lang: str = "ko") -> None:
                 with reference:
                     _preparation(selected, "reference", lang)
         with st.expander(_t(lang, "원문 출처와 검토 기록", "Source and review record")):
-            for reference in saved.get("provenance", []):
+            method_sources = [item for item in record.get("input_sources", [])
+                              if item.get("field") in {"source", "specification", "procedure"} and item.get("source_url")]
+            seen_sources = set()
+            for reference in method_sources or saved.get("provenance", []):
+                identity = tuple(reference.get(field, "") for field in ("source_url", "version", "location"))
+                if identity in seen_sources:
+                    continue
+                seen_sources.add(identity)
                 if reference.get("source_url"):
                     st.link_button(reference.get("source", _t(lang, "약전 원문", "Compendial source")), reference["source_url"])
+                    st.caption(reference.get("version", "") + " · " + reference.get("location", ""))
             for field in ("source", "version", "location", "scope", "excerpt", "verification_plan"):
                 _edit(selected, field, lang, area=field not in {"version", "location"})
             _review(selected, "evidence", lang)

@@ -171,8 +171,8 @@ def _title(record: ProductReference, lang: str) -> str:
 
 
 def _region(jurisdiction: str, lang: str) -> str:
-    jurisdictions = {"KR": ("대한민국", "Korea"), "US": ("미국", "United States"), "EU": ("유럽연합", "European Union")}
-    return jurisdictions[jurisdiction][0 if lang == "ko" else 1]
+    jurisdictions = {"KR": ("대한민국", "Korea"), "US": ("미국", "United States"), "EU": ("유럽연합", "European Union"), "WHO": ("WHO 국제약전", "WHO International Pharmacopoeia")}
+    return jurisdictions.get(jurisdiction, (jurisdiction, jurisdiction))[0 if lang == "ko" else 1]
 
 
 def _kind_label(kind: str, lang: str) -> str:
@@ -246,7 +246,7 @@ def _render_criteria_summary(
         if not regions:
             continue
         countries = []
-        for jurisdiction in JURISDICTIONS:
+        for jurisdiction in (*JURISDICTIONS, *(code for code in regions if code not in JURISDICTIONS)):
             country_records = regions.get(jurisdiction)
             if not country_records:
                 continue
@@ -480,7 +480,7 @@ def _render_region_list(
     regions: dict[str, list[ProductReference]], lang: str, go_to_page: Callable[[str], None],
 ) -> None:
     ko = lang == "ko"
-    for jurisdiction in sorted(regions, key=JURISDICTIONS.index):
+    for jurisdiction in sorted(regions, key=lambda code: (JURISDICTIONS.index(code) if code in JURISDICTIONS else len(JURISDICTIONS), code)):
         st.subheader(_region(jurisdiction, lang))
         covered = []
         remaining = []
@@ -543,7 +543,8 @@ def _render_product_method_bridge(matches, compendial, lang, go_to_page, *, pref
         for method in record.methods:
             criterion = method.criterion.text(lang) if method.criterion else ("기준 미확인" if ko else "Criterion unconfirmed")
             st.html('<div class="ref-method"><strong>' + escape(record.name.text(lang)) + '</strong><p>' + escape(criterion) + '</p><p>'
-                    + ("완제 일반 각조의 공개 정의 · 상세 시험방법은 공개 미리보기에서 미확인" if ko else "General tablet monograph public definition · detailed procedure unavailable in the preview")
+                    + (("완제 시험방법·조건 근거" if ko else "Finished-product procedure / condition reference") if method.method else
+                       ("완제 일반 각조의 공개 정의 · 상세 시험방법은 공개 미리보기에서 미확인" if ko else "General tablet monograph public definition · detailed procedure unavailable in the preview"))
                     + '</p>' + _source_html(method.source, lang) + '</div>')
         if go_to_page is not None:
             st.button("이 약전 기준으로 새 검토" if ko else "Start a separate monograph review", key=prefix + "_start_" + record.key,

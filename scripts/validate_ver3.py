@@ -354,13 +354,15 @@ def assert_public_reference_search() -> None:
             "건조감량": ("both", "unknown", "unknown"),
         },
         "product": {
-            "확인": ("unknown", "unknown", "method"),
-            # US tablet monograph definitions are now in the shared catalog;
-            # they add a criterion, without a detailed method or KR approval.
-            "함량": ("unknown", "criterion", "method"),
+            # The cited 2017 tablet reference now supplies US method text.
+            # Definition previews and FDA procedural references retain their
+            # own coverage badges; these do not establish KR brand approval.
+            "확인": ("unknown", "both", "method"),
+            "함량": ("unknown", "both criterion", "method"),
             "분해산물": ("unknown", "unknown", "method"),
-            "제제균일성": ("unknown", "unknown", "method"),
-            "용출": ("unknown", "unknown", "mentioned"),
+            "제제균일성": ("unknown", "both", "method"),
+            "용출": ("unknown", "both method", "mentioned"),
+            "유기불순물": ("unknown", "both", "unknown"),
         },
     }
     assert korean_api.index("<dt>허용기준</dt>") < korean_api.index("<dt>시험방법 요약</dt>")
@@ -431,7 +433,7 @@ def assert_public_reference_search() -> None:
     assert all(widget.key != "reference_country_test" for widget in page.selectbox)
     assert "Acceptance criteria by country or region" in collect_visible_text(page)
     english_matrix = next(element.proto.body for element in page.get("html") if '<section class="ref-test-matrix"' in element.proto.body)
-    assert reference_matrix_rows(english_matrix)["product"]["Dissolution"] == ("unknown", "unknown", "mentioned")
+    assert reference_matrix_rows(english_matrix)["product"]["Dissolution"] == ("unknown", "both method", "mentioned")
     assert "Assay" in reference_matrix_rows(english_matrix)["api"]
     page.button(key="reference_home").click().run(timeout=30)
     assert_no_exception(page)

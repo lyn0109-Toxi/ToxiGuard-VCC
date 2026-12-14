@@ -74,6 +74,11 @@ jobs:
       - run: python scripts/validate_method_search_model.py
       - run: python scripts/validate_method_search_visuals.py
       - run: python scripts/validate_method_search_ui.py
+      - run: python scripts/validate_dp_method_coverage.py
+      - run: python scripts/validate_dp_method_sources.py
+      - run: python scripts/validate_who_dp_source.py
+      - run: python scripts/validate_dp_method_variant.py
+      - run: python scripts/validate_dp_method_settings_ui.py
       - run: python scripts/validate_validation_excel_import.py
       - run: python scripts/validate_validation_excel_ui.py
       - run: python scripts/validate_validation_excel_visuals.py

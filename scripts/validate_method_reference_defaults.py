@@ -12,6 +12,7 @@ from analytical_intake import build_plan
 from analytical_workspace import new_workspace, select_tests
 from fda_reference_catalog import Localized, STARTER_CATALOG, related_compendial_references, search_references
 import method_reference_defaults as defaults
+from who_dp_source import WHO_DP_REFERENCES, MONOGRAPH_ID, GENERAL_ID
 
 CATALOG = {record.key: record for record in STARTER_CATALOG}
 
@@ -21,6 +22,24 @@ def api(market="KR", name="Telmisartan"):
 
 
 class MethodReferenceDefaultChecks(unittest.TestCase):
+    def test_who_impurity_units_and_conditional_general_tests_remain_source_scoped(self):
+        records = {record.key: record for record in WHO_DP_REFERENCES}
+        profile = defaults.profile_from_reference(records[MONOGRAPH_ID], "en")
+        impurity = profile["tests"]["related_substances"]
+        self.assertEqual(impurity["unit"], "mg/g (4-aminophenol only)")
+        self.assertEqual(impurity["criteria"], [{"analyte": "4-aminophenol", "upper": 0.05, "unit": "mg/g", "basis": "4-aminophenol in the specified paracetamol residue"}])
+        self.assertEqual(impurity["basis"], "impurity_specific_and_TLC_reference_comparison")
+        self.assertIn("Twelfth", impurity["fields"]["version"])
+        self.assertEqual((profile["tests"]["assay"]["criteria"][0]["lower"], profile["tests"]["assay"]["criteria"][0]["upper"]), (95.0, 105.0))
+        self.assertNotIn("dissolution", profile["tests"])
+        general = defaults.profile_from_reference(records[GENERAL_ID], "en")
+        self.assertEqual(set(general["tests"]), {"appearance", "uniformity", "disintegration"})
+        for method in general["tests"].values():
+            self.assertEqual(method["criteria"], [])
+            self.assertEqual(method["unit"], "")
+            self.assertEqual(method["applicability"], "pending")
+            self.assertIn("Thirteenth", method["fields"]["version"])
+
     def test_related_finished_sources_keep_the_exact_active_set(self):
         for query in ("Micardis", "텔미사르탄"):
             references = defaults.resolve_catalog(query)["references"]
