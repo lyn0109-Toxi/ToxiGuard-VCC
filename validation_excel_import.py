@@ -527,7 +527,7 @@ def apply_to_tables(tables: dict, packet: dict, profile_key: str, context: dict)
     return changed
 
 
-REVIEW_BUILD = "validation-workbook-review-2026-12-13.3"
+REVIEW_BUILD = "validation-workbook-review-2026-12-13.4"
 MAX_REVIEW_SERIES = 200
 MAX_REVIEW_POINT_SLOTS = 10000
 _X_LABELS = {"보정후실제농도", "실제농도", "보정농도", "correctedconcentration", "actualconcentration"}
@@ -711,7 +711,7 @@ def build_validation_review(workbook: dict) -> dict:
         if series:
             sheets.append({"name": sheet["name"], "series": series, "statements": statements, "metadata": metadata,
                            "usable_points": sum(s["usable_points"] for s in series), "expected_points": sum(s["expected_points"] for s in series)})
-    return {"build": REVIEW_BUILD, "source": {"filename": workbook.get("filename", ""), "sha256": workbook.get("sha256", "")}, "sheets": sheets,
+    result = {"build": REVIEW_BUILD, "source": {"filename": workbook.get("filename", ""), "sha256": workbook.get("sha256", "")}, "sheets": sheets,
             "sheet_count": len(sheets), "series_count": sum(len(s["series"]) for s in sheets),
             "usable_points": sum(s["usable_points"] for s in sheets), "expected_points": sum(s["expected_points"] for s in sheets),
             "formula_count": sum(c.get("kind") == "formula" for s in workbook.get("sheets", []) for row in s.get("rows", []) for c in row),
@@ -720,3 +720,17 @@ def build_validation_review(workbook: dict) -> dict:
             "review_limits": {"max_series": MAX_REVIEW_SERIES, "max_point_slots": MAX_REVIEW_POINT_SLOTS},
             "formula_policy": "Workbook formulas are not executed. Regression is independently calculated from paired literal cells. Cached workbook statements remain unverified source snapshots.",
             "review_status": "source_preview_only; no_validation_acceptance_or_table_application"}
+    if not limit_exceeded:
+        from validation_performance import build_performance_review
+        performance = build_performance_review(workbook)
+        by_name = {sheet["name"]: sheet for sheet in sheets}
+        for detail in performance.get("sheets", []):
+            name = detail["name"]
+            if name not in by_name:
+                added = {"name": name, "series": [], "statements": [], "metadata": [], "usable_points": 0, "expected_points": 0}
+                sheets.append(added)
+                by_name[name] = added
+            by_name[name]["panels"] = detail["panels"]
+        result["performance"] = {key: value for key, value in performance.items() if key not in {"sheets", "source"}}
+        result["sheet_count"] = len(sheets)
+    return result

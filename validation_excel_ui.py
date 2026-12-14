@@ -105,29 +105,13 @@ def _display_frame(records) -> pd.DataFrame:
     return frame
 
 
-def render_workbook_review(review: dict, lang: str = "ko", *, profile_key: str = "assay", prefix: str = "vex_review") -> None:
-    """Read one imported workbook through a sheet picker and source-linked fit."""
-    from validation_excel_visuals import overview_html, regression_metrics_html, regression_chart_html, source_status_html
-    animate = st.session_state.get("vcc_motion_preference", True)
-    st.html(overview_html(review, lang, animate=animate))
-    if review.get("coverage_status") == "resource_limit_exceeded":
-        limits = review.get("review_limits", {})
-        sets = limits.get("max_series", 200)
-        points = limits.get("max_point_slots", 10000)
-        st.warning(_t(lang, f"자동 회귀 한도({sets:,}세트 / {points:,}점)를 초과해 분석을 보류했습니다. 부분 결과는 표시하지 않습니다. 파일을 나눠 다시 가져오세요.",
-                            f"Automatic regression exceeded its limit ({sets:,} sets / {points:,} point slots). Analysis is held and partial results are not shown. Split the file and import again."))
-    elif review.get("detection_holds"):
-        st.info(_t(lang, f"X/Y 연결이 모호한 {len(review['detection_holds'])}개 구간은 자동 회귀에서 제외했습니다. 원문 셀을 확인하세요.",
-                          f"{len(review['detection_holds'])} ambiguous X/Y blocks were excluded from automatic regression. Check their source cells."))
-    sheets = review.get("sheets", [])
-    if not sheets:
-        return
-    names = [sheet["name"] for sheet in sheets]
-    preferred = next((name for name in names if (profile_key == "assay" and "함량" in name) or (profile_key == "dissolution" and "용출" in name) or (profile_key == "related_substances" and "분해" in name)), names[0])
-    selected = st.selectbox(_t(lang, "시험 시트", "Test worksheet"), names, index=names.index(preferred), key=prefix + "_sheet")
-    sheet = next(s for s in sheets if s["name"] == selected)
-    st.html(source_status_html(sheet["statements"], lang))
+def _render_regression_review(review: dict, sheet: dict, lang: str, prefix: str, animate: bool) -> None:
+    from validation_excel_visuals import regression_metrics_html, regression_chart_html
+    selected = sheet["name"]
     options = [s["id"] for s in sheet["series"]]
+    if not options:
+        st.info(_t(lang, "이 시트에는 연결 가능한 회귀 X/Y 자료가 없습니다.", "No labelled regression X/Y data are connected in this worksheet."))
+        return
     default = next((s["id"] for s in sheet["series"] if s["usable_points"]), options[0])
     chosen = st.pills(_t(lang, "회귀 세트", "Calibration series"), options, default=default,
                       format_func=lambda value: next(s["name"] for s in sheet["series"] if s["id"] == value),
@@ -152,7 +136,106 @@ def render_workbook_review(review: dict, lang: str = "ko", *, profile_key: str =
                                         for m in series["source_metrics"]]), hide_index=True, width="stretch")
         st.caption(f"{review['source']['filename']} · {selected} · SHA256 {review['source']['sha256']}")
         st.json({"regression_method": series["regression"].get("method"), "metadata": sheet["metadata"]}, expanded=False)
-    st.download_button(_t(lang, "회귀·근거 데이터 받기", "Download regression and source data"),
+
+
+def _render_performance_review(panel: dict, lang: str, prefix: str, animate: bool) -> None:
+    from validation_performance_visuals import performance_chart_html
+    groups = panel.get("groups", [])
+    ids = [group["id"] for group in groups]
+    group_id = ids[0] if ids else None
+    if len(ids) > 1:
+        def group_label(value):
+            item = next(group for group in groups if group["id"] == value)
+            unit = item.get("unit") or _t(lang, "단위 확인", "Unit pending")
+            row = str(item.get("section", "")).rsplit(":", 1)[-1]
+            location = _t(lang, f"원문 {row}행", f"Source row {row}") if row.isdigit() else str(item.get("section", ""))
+            return " · ".join(str(part) for part in (item["label"], unit, location) if part)
+        group_id = st.selectbox(_t(lang, "데이터 그룹", "Data group"), ids,
+            format_func=group_label,
+            key=prefix + "_group_" + sha256("|".join(ids).encode()).hexdigest()[:10])
+    group = next((group for group in groups if group["id"] == group_id), {})
+    st.html(performance_chart_html(panel, lang, animate=animate, group_id=group_id))
+    signals = [{**signal, "reference_label": signal.get("reference_label") or item.get("metrics", {}).get("reference_label")}
+               for item in groups for signal in item.get("signals", [])]
+    seen_signals = set()
+    for signal in signals:
+        if signal.get("code") in {"confirmed_loq_above_reporting", "confirmed_loq_above_required_concentration", "confirmed_loq_above_quantitation_requirement"}:
+            value, reference, unit = signal["value"], signal["reference"], signal.get("unit", "")
+            reference_label = signal.get("reference_label") or _t(lang, "보고수준", "Reporting level")
+            identity = (signal["code"], value, reference, unit, reference_label)
+            if identity in seen_signals:
+                continue
+            seen_signals.add(identity)
+            st.warning(_t(lang, f"원문 실험 확인 LOQ {value:g} {unit} > {reference_label} {reference:g} {unit}. 저농도 정량 근거를 확인하세요.",
+                               f"Source-reported confirmed LOQ {value:g} {unit} exceeds {reference_label}: {reference:g} {unit}. Review the low-level quantitation evidence."))
+    with st.expander(_t(lang, "원문 셀과 계산 근거", "Source cells and calculation evidence"), expanded=False):
+        evidence = []
+        seen = set()
+        def add(source, role):
+            identity = (source.get("sheet"), source.get("coordinate"), role)
+            if identity not in seen:
+                seen.add(identity)
+                evidence.append({"Sheet": source.get("sheet"), "Cell": source.get("coordinate"),
+                    "Raw": source.get("raw"), "Type": source.get("kind"), "Role": role,
+                    "Formula": source.get("formula"), "Cached snapshot": source.get("cached"),
+                    "Number format": source.get("number_format"), "Source SHA256": source.get("source_sha256")})
+        for point in group.get("points", []):
+            for source in point.get("sources", []):
+                add(source, "calculation_input" if point.get("usable") else "held_input")
+        for snapshot in group.get("source_values", []) if group else panel.get("source_values", []):
+            if snapshot.get("source"):
+                add(snapshot["source"], snapshot.get("role", "source_literal"))
+        for hold in group.get("holds", []) if group else panel.get("holds", []):
+            for source in hold.get("sources", []):
+                add(source, hold.get("reason", "held"))
+        for signal in signals:
+            for source in signal.get("sources", []):
+                add(source, "source_comparison")
+        if evidence:
+            st.dataframe(_display_frame(evidence), hide_index=True, width="stretch")
+        st.json({"characteristic": panel.get("kind"), "group": group.get("label"), "unit": group.get("unit"),
+                 "metrics": group.get("metrics", {}), "notes": group.get("notes", panel.get("notes", [])),
+                 "holds": group.get("holds", [])}, expanded=False)
+
+
+def render_workbook_review(review: dict, lang: str = "ko", *, profile_key: str = "assay", prefix: str = "vex_review") -> None:
+    """Choose one worksheet and validation characteristic with exact source evidence."""
+    from validation_excel_visuals import overview_html, source_status_html
+    animate = st.session_state.get("vcc_motion_preference", True)
+    st.html(overview_html(review, lang, animate=animate))
+    if review.get("coverage_status") == "resource_limit_exceeded":
+        limits = review.get("review_limits", {})
+        sets, points = limits.get("max_series", 200), limits.get("max_point_slots", 10000)
+        st.warning(_t(lang, f"자동 회귀 한도({sets:,}세트 / {points:,}점)를 초과해 분석을 보류했습니다. 부분 결과는 표시하지 않습니다. 파일을 나눠 다시 가져오세요.",
+                            f"Automatic regression exceeded its limit ({sets:,} sets / {points:,} point slots). Analysis is held and partial results are not shown. Split the file and import again."))
+    elif review.get("detection_holds"):
+        st.info(_t(lang, f"X/Y 연결이 모호한 {len(review['detection_holds'])}개 구간은 자동 회귀에서 제외했습니다. 원문 셀을 확인하세요.",
+                          f"{len(review['detection_holds'])} ambiguous X/Y blocks were excluded from automatic regression. Check their source cells."))
+    if review.get("performance", {}).get("status") == "resource_limit_exceeded":
+        st.warning(_t(lang, "밸리데이션 자료가 자동 검토 한도를 초과했습니다. 파일을 나눠 다시 가져오세요.", "Validation data exceed the automatic review limit. Split the file and import again."))
+    sheets = review.get("sheets", [])
+    if not sheets:
+        return
+    names = [sheet["name"] for sheet in sheets]
+    preferred = next((name for name in names if (profile_key == "assay" and "함량" in name) or (profile_key == "dissolution" and "용출" in name) or (profile_key == "related_substances" and "분해" in name)), names[0])
+    selected = st.selectbox(_t(lang, "시험 시트", "Test worksheet"), names, index=names.index(preferred), key=prefix + "_sheet")
+    sheet = next(s for s in sheets if s["name"] == selected)
+    st.html(source_status_html(sheet.get("statements", []), lang))
+    panels = sheet.get("panels", {})
+    characteristic = "linearity"
+    sheet_key = prefix + "_" + sha256(selected.encode()).hexdigest()[:10]
+    if panels:
+        from validation_performance_visuals import performance_overview_html, characteristic_label
+        st.html(performance_overview_html(panels, lang, animate=animate))
+        choices = (["linearity"] if sheet.get("series") else []) + ["accuracy", "precision", "robustness", "lod", "loq"]
+        characteristic = st.pills(_t(lang, "밸리데이션 항목", "Validation characteristic"), choices, default=choices[0],
+            format_func=lambda key: _t(lang, "회귀", "Regression") if key == "linearity" else characteristic_label(key, lang), key=sheet_key + "_characteristic") or choices[0]
+    if characteristic == "linearity":
+        _render_regression_review(review, sheet, lang, prefix, animate)
+    else:
+        panel = panels.get(characteristic, {"kind": characteristic, "status": "waiting", "groups": []})
+        _render_performance_review(panel, lang, sheet_key + "_" + characteristic, animate)
+    st.download_button(_t(lang, "밸리데이션·근거 데이터 받기", "Download validation and source data"),
                        json.dumps(review, ensure_ascii=False, indent=2), file_name="VCC_validation_workbook_review.json", mime="application/json", key=prefix + "_download", on_click="ignore")
 
 
@@ -162,7 +245,7 @@ def render(lang: str, profile_key: str, context: dict) -> dict | None:
     scope = excel.context_fingerprint(profile_key, context)
     prefix = "vex_" + scope[:16]
     with st.container(key=prefix + "_workspace"):
-        st.caption(_t(lang, "실험기록 Excel을 넣으면 시험별 핵심 결과와 회귀 그래프를 먼저 보여줍니다.", "Import an experiment workbook to view test results and source-linked regression first."))
+        st.caption(_t(lang, "실험기록 Excel에서 회귀·정확성·정밀성·완건성·LOD·LOQ를 그래프로 확인합니다.", "Import an experiment workbook to view regression, accuracy, precision, robustness, LOD and LOQ graphics."))
         st.caption(_t(lang, "파일 10 MB · 최대 20시트 / 시트당 2,000행·64열 / 전체 60,000셀", "10 MB · 20 sheets · 2,000 rows/64 columns per sheet · 60,000 cells total"))
         active = st.session_state.get(IMPORTS_KEY, {}).get(profile_key)
         if active:
