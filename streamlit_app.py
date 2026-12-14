@@ -14,7 +14,7 @@ CLOUD_ENTRYPOINT_BUILD = BUILD
 # Keep CTD releases visible to the Cloud entrypoint file watcher.
 CLOUD_CTD_OUTCOMES_BUILD = "compact-review-validation-2026-12-12.1"
 CLOUD_METHOD_LOOKUP_BUILD = "finished-product-test-settings-2026-12-13.3"
-CLOUD_VALIDATION_GRAPHICS_BUILD = "validation-workbook-journey-2026-12-14.1"
+CLOUD_VALIDATION_GRAPHICS_BUILD = "validation-coa-summary-2026-12-14.1"
 CLOUD_VALIDATION_PNG_DESIGN_BUILD = "validation-png-design-2026-12-13.1"
 CLOUD_STABILITY_PROJECTION_BUILD = "ctd-stability-projection-2026-12-14.2-nine-month"
 

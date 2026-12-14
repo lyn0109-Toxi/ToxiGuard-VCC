@@ -88,6 +88,9 @@ jobs:
       - run: python scripts/validate_validation_png_design.py
       - run: python scripts/validate_validation_journey.py
       - run: python scripts/validate_validation_comparison_visuals.py
+      - run: python scripts/validate_validation_coa_samples.py
+      - run: python scripts/validate_validation_coa_trace.py
+      - run: python scripts/validate_validation_coa.py
       - run: python scripts/validate_analytical_compendial_setup.py
       - run: python scripts/validate_analytical_setup_visuals.py
       - run: python scripts/validate_analytical_compact_ui.py
