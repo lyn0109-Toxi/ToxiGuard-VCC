@@ -72,7 +72,7 @@ def _identity(quality, key):
     return list(dict.fromkeys(_plain(item.get("value"), 120) for item in quality.get("identity", {}).get(key, []) if item.get("value")))[:4]
 
 
-def build_document_overview(report, metrics, intelligence, lang="ko", *, document_data=None):
+def build_document_overview(report, metrics, intelligence, lang="ko", *, document_data=None, clinical_documents=None):
     quality = intelligence.get("quality", {})
     composition = quality.get("composition", [])
     sections = [s for s in report.get("sections", []) if s.get("kind") != "toc"
@@ -262,8 +262,55 @@ def build_document_overview(report, metrics, intelligence, lang="ko", *, documen
                            "identified_subgroups":subgroups, "summary":summary, "facts":facts, "records":records[:500],
                            "evidence_level":evidence_level,
                            "sources":unique_sources[:200], "status":"identified" if matched or records or facts else "not_identified"})
-    return {"title":title,"intro":intro,"categories":categories,"method":"source_linked_category_summary","review_status":"unconfirmed"}
+    from document_summary_model import build_summary_details
+    detail_bundle=build_summary_details(report,metrics,intelligence,lang,document_data=document_data,clinical_documents=clinical_documents)
+    for category in categories:
+        dense=detail_bundle['categories'][category['key']]
+        category.update(dense)
+        if category['key']=='stability':
+            # Do not retain the earlier isolated duration atoms alongside the
+            # scoped facts (e.g. an API retest period shown as DP stability).
+            category['records']=deepcopy(dense['details'])
+        if dense['details']:
+            scopes={'substance':_t(lang,'원료','Substance'),'product':_t(lang,'완제','Product'),'unassigned':_t(lang,'범위 미확인','Entity unconfirmed')}
+            category['concrete_summary']='; '.join(scopes[f['entity']]+' · '+f['text'] for f in dense['highlights'][:4])
+            if category['key'] in {'quality','nonclinical','safety','other'}:
+                category['summary']=category['concrete_summary']
+            elif category['key']=='stability':
+                category['summary']=_t(lang,'안정성 관련 자료 · ','Stability content · ')+category['concrete_summary']
+                category['summary']+=_t(lang,'. 기재 조건·기간과 배치별 관측·예측은 구분합니다.','. Stated settings/periods stay separate from batch observations or predictions.')
+                if any(f['verification_required'] for f in dense['highlights']):
+                    category['summary']+=_t(lang,' 스캔 인식값은 원문 대조가 필요합니다.',' OCR values require source verification.')
+            elif category['key']=='product' and not composition:
+                category['summary']=category['concrete_summary']+_t(lang,'. 성분의 역할·정량 조성·대상품 적용성은 별도 확인합니다.','. Confirm ingredient roles, quantitative composition and product applicability separately.')
+            # Keep compatibility navigation useful: previously quality, safety,
+            # toxicology and manufacturing had an empty record list despite
+            # already extracted structured facts.
+            known={(r.get('document_id'),r.get('section_id'),r.get('location'),r.get('text')) for r in category['records']}
+            for fact in dense['details']:
+                token=(fact['document_id'],fact['section_id'],fact['location'],fact['text'])
+                if token not in known and len(category['records'])<500:category['records'].append(deepcopy(fact));known.add(token)
+            for fact in dense['highlights']:
+                if not any(s.get('section_id')==fact['section_id'] and s.get('location')==fact['location'] and s.get('document_id')==fact['document_id'] for s in category['sources']):
+                    category['sources'].append({key:deepcopy(fact[key]) for key in ('document_id','document_name','section_id','section_code','location','source_ref')})
+            category['status']='identified'
+        else:category['concrete_summary']=''
+    if not product:
+        names=list(dict.fromkeys(f['display_value'] for f in detail_bundle['categories']['product']['details'] if f['kind']=='product_name'))
+        if names:title=' / '.join(names[:3])
+    return {"title":title,"intro":intro,"categories":categories,"method":"source_linked_category_summary","review_status":"unconfirmed",
+            "summary_build":detail_bundle['build'],"section_summaries":detail_bundle['section_summaries'],"coverage":{'fact_count':detail_bundle['fact_count'],'available_fact_count':detail_bundle['available_fact_count'],'omitted_fact_count':detail_bundle['omitted_fact_count'],'limited':detail_bundle['limited'],'basis':'read_scope_not_submission_completeness'}}
 
 
 def overview_memo(overview):
-    return "\n".join([overview["title"],overview["intro"],""] + [item["title"]+"\n"+item["summary"]+"\n" for item in overview["categories"]])
+    lines=[overview['title'],overview['intro'],'']
+    for item in overview['categories']:
+        lines += [item['title'],item['summary']]
+        for fact in item.get('details',[]):
+            source=' · '.join(str(fact.get(k,'')) for k in ('document_name','section_code','location') if fact.get(k))
+            value=fact['value'] if not fact.get('value_omitted') else fact['display_value']
+            lines.append('- '+fact['label']+' · '+value+' ['+fact['entity']+' · '+fact['statement_state']+' · '+source+']')
+        for missing in item.get('missing_fields',[]):
+            lines.append('- '+missing['label']+' · '+missing['scope_note'])
+        lines.append('')
+    return '\n'.join(lines)

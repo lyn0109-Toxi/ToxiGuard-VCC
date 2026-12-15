@@ -100,6 +100,21 @@ def assert_sources_closed(test, page):
 
 
 class CTDReadingUI(unittest.TestCase):
+    def test_summary_version_change_rebuilds_summary_and_download_from_current_sources(self):
+        records=import_documents([{'name':'summary-version.txt','content':FIRST}])
+        page=start();page.session_state[STATE_KEY]=deepcopy(records);clean(page)
+        stale=deepcopy(page.session_state['_ctd_analysis_cache']);old=stale['signature']
+        stale['overviews']['ko']['categories'][0]['summary']='STALE_SUMMARY_FROM_PRIOR_ENGINE'
+        stale['exports']['ko']['memo']='STALE_SUMMARY_FROM_PRIOR_ENGINE'
+        page.session_state['_ctd_analysis_cache']=stale
+        with patch('ctd_review_ui.SUMMARY_BUILD','synthetic-summary-release'):
+            clean(page)
+            fresh=page.session_state['_ctd_analysis_cache']
+            self.assertNotEqual(fresh['signature'],old)
+            self.assertNotIn('STALE_SUMMARY_FROM_PRIOR_ENGINE',fresh['exports']['ko']['memo'])
+            self.assertNotEqual(fresh['overviews']['ko']['categories'][0]['summary'],'STALE_SUMMARY_FROM_PRIOR_ENGINE')
+            self.assertEqual(page.session_state[STATE_KEY],records)
+
     def test_outcome_version_change_rebuilds_cached_values_and_exports(self):
         records = import_documents([{"name": "versioned.txt", "content": FIRST}])
         page = start(); page.session_state[STATE_KEY] = deepcopy(records); clean(page)

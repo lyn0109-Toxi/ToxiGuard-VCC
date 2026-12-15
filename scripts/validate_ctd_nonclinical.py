@@ -35,6 +35,53 @@ def extract(text, **kwargs):
 
 
 class NonclinicalChecks(unittest.TestCase):
+    def test_combined_native_headers_preserve_species_and_dose_scope_without_derived_noael(self):
+        text="Study ID\tSpecies/Sex/Number/Group\tDose/Route\tDuration\tNOAEL\tMajor findings\nSYN-A\tSD-rat 6M+6F\t0, 2/1, 6/3 mg/kg/day p.o.\t4 weeks\t2/1 mg/kg/day\tNo new toxicity observed\nSYN-B\tDog 3M+3F\t1 mg/kg/day IV\t2 weeks\tNot established\tFindings pending"
+        rows=extract(text)["studies"]
+        self.assertEqual(len(rows),2)
+        self.assertEqual(rows[0]["study_id"],"SYN-A")
+        self.assertEqual(rows[0]["species"],"SD-rat 6M+6F")
+        self.assertEqual(rows[0]["noael"],"2/1 mg/kg/day")
+        self.assertEqual(rows[1]["noael"],"Not established")
+        self.assertEqual(rows[1]["species"],"Dog 3M+3F")
+
+    def test_wrapped_pdf_columns_are_exposed_for_review_without_shifting_values(self):
+        item=sourced(["Study ID\tSpecies/Sex/\tDose/Route\tDuration\tNOAEL\tMajor findings\nNumber/Group\tmg/kg\t(mg/kg/day)\n0\t4 weeks\n2/1\twith recovery\nSYN-X\tSD-rat\tNo new\nGLP\t6M+6F\ttoxicity\n6/3\tafter 2 weeks\nIn the study, observations were recorded in all groups."])
+        result=extract_nonclinical_insights([item])
+        self.assertEqual(result["studies"],[])
+        self.assertEqual(len(result["unstructured_tables"]),1)
+        pending=result["unstructured_tables"][0]
+        self.assertEqual(pending["expected_columns"],6)
+        self.assertEqual(pending["status"],"column_mapping_required")
+        self.assertTrue(pending["verification_required"])
+        self.assertTrue(any("2/1" in r["text"] for r in pending["rows"]))
+        self.assertFalse(any("In the study" in r["text"] for r in pending["rows"]))
+        self.assertEqual(pending["source_ref"]["page"],1)
+        self.assertNotIn("noael",pending)
+
+    def test_wrapped_table_does_not_cross_page_or_accept_incomplete_source(self):
+        header="Study ID\tSpecies/Sex/\tDose/Route\tDuration\tNOAEL\tMajor findings"
+        item=sourced([header+"\nSYN-X\tRat\n2/1\tNo lesions", "999\tDog\tfalse row"])
+        item["line_sources"][2]["complete"]=False
+        result=extract_nonclinical_insights([item])
+        self.assertEqual(len(result["unstructured_tables"]),1)
+        pending=result["unstructured_tables"][0]
+        self.assertTrue(pending["limited"])
+        self.assertFalse(any("2/1" in r["text"] or "999" in r["text"] for r in pending["rows"]))
+
+    def test_wrapped_toxicology_header_does_not_turn_quality_or_toc_into_nonclinical(self):
+        text="Study ID\tSpecies/Sex/\tDose/Route\tDuration\tNOAEL\tMajor findings\nSYN-X\tRat\n2/1\t4 weeks"
+        for item in (section(text,code="3.2.P.5",title="Specification"),section(text,kind="toc")):
+            self.assertEqual(extract_nonclinical_insights([item])["unstructured_tables"],[])
+
+    def test_duration_anchored_toxicity_study_keeps_conditions_without_threshold_guess(self):
+        rows=extract("13-week toxicity study in normotensive rats\nRoute: Oral\nDose: 0, 2/1 and 6/3 mg/kg/day\nFindings: Changes were reversible.")["studies"]
+        self.assertEqual(len(rows),1)
+        self.assertIn("13-week",rows[0]["study_type"])
+        self.assertEqual(rows[0]["duration"],"13-week")
+        self.assertEqual(rows[0]["noael"],"")
+        self.assertIn("reversible",rows[0]["findings"][0])
+
     def test_legacy_korean_vertical_tables_keep_sex_specific_noael_and_comparator(self):
         chunks = ["랫드 반복 정맥 내 투여 독성시험",
                   "시험명\t합성물질 랫드 반복 정맥 내 투여 독성시험 (시험번호 : SYN-A01)",

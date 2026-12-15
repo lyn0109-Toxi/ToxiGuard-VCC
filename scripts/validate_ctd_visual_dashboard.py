@@ -96,7 +96,7 @@ class VisualDashboardChecks(unittest.TestCase):
         self.assertIn('animation:none!important',STYLE)
         self.assertNotIn('infinite',STYLE)
 
-    def test_overview_keeps_full_summaries_in_closed_details(self):
+    def test_overview_shows_selected_summary_and_keeps_sources_closed(self):
         o=overview()
         page=AppTest.from_string('''
 import streamlit as st
@@ -106,7 +106,7 @@ _overview({'documents':[],'sections':[]},[],'ko',st.session_state['overview'])
         page.session_state['overview']=o;page.run()
         self.assertFalse(page.exception,[x.message for x in page.exception])
         self.assertTrue(any('ctdv-grid' in x.proto.body for x in page.get('html')))
-        self.assertTrue(any('FULL_GENERATED_SUMMARY' in x.value for x in page.markdown))
+        self.assertTrue(any('FULL_GENERATED_SUMMARY' in x.proto.body for x in page.get('html')))
         self.assertTrue(all(not x.proto.expanded for x in page.expander))
         self.assertTrue(any(x.label=='핵심 요약 받기' for x in page.get('download_button')))
 

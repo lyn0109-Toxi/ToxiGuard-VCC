@@ -4,6 +4,7 @@ from __future__ import annotations
 from html import escape
 import pandas as pd
 import streamlit as st
+from document_summary_ui import render_study_plan
 
 _STATES = {
     "planned_as_stated": ("계획·예정", "Planned"),
@@ -60,6 +61,7 @@ def render(bundle: dict, lang="ko", *, animate=True):
     if doc.get("limited"):
         st.warning(bi("추출·요약 범위에 제한이 있습니다. 원본과 전체 문서 데이터에서 나머지 내용을 확인하세요.",
                       "Extraction or summary limits apply. Check remaining content in the original and full document data."))
+    render_study_plan(doc,lang,prefix='ctd_clinical_plan_'+str(doc.get('document_id',''))[:12])
     maximum = max((len(t["facts"]) for t in doc["topics"]), default=1) or 1
     statuses = {"body_located": bi("본문 확인", "Body located"), "heading_only": bi("제목만 확인", "Heading only"),
                 "not_identified_in_import": bi("현재 파일에서 미식별", "Not identified in this import")}
@@ -67,9 +69,10 @@ def render(bundle: dict, lang="ko", *, animate=True):
     for topic in doc["topics"]:
         count = len(topic["facts"])
         cards.append('<div class="clinical-card" data-topic="' + escape(topic["key"]) + '"><b>' + escape(topic[label]) + '</b><small>' + escape(statuses[topic["status"]]) + ' · ' + str(count) + bi('개 데이터 필드', ' data fields') + '</small><div class="clinical-track" aria-hidden="true"><i style="--amount:' + str(round(100 * count / maximum, 3)) + '%"></i></div></div>')
-    st.html('<section class="vcc-clinical"><div class="clinical-grid">' + ''.join(cards) + '</div></section>')
-    st.caption(bi("막대는 추출 데이터의 분포입니다. 계획·문헌·개발약 결과는 같은 결과로 합치지 않습니다. 안전성·제출 완결성 판정은 검토 전입니다.",
-                  "Bars show the distribution of extracted data. Plans, literature and development-drug results remain separate source statements; safety and submission completeness are unassessed."))
+    with st.expander(bi('주제별 추출 현황','Extraction by topic'),expanded=False):
+        st.html('<section class="vcc-clinical"><div class="clinical-grid">' + ''.join(cards) + '</div></section>')
+        st.caption(bi("막대는 추출 데이터의 분포입니다. 계획·문헌·개발약 결과는 같은 결과로 합치지 않습니다. 안전성·제출 완결성 판정은 검토 전입니다.",
+                      "Bars show the distribution of extracted data. Plans, literature and development-drug results remain separate source statements; safety and submission completeness are unassessed."))
     chosen = st.selectbox(bi("자세히 볼 정보", "Information to inspect"), [t["key"] for t in doc["topics"]],
                           format_func=lambda key: next(t[label] for t in doc["topics"] if t["key"] == key), key="ctd_clinical_topic")
     topic = next(t for t in doc["topics"] if t["key"] == chosen)

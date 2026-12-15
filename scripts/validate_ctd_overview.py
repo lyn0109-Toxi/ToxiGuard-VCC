@@ -132,7 +132,7 @@ class OverviewChecks(unittest.TestCase):
         linked=next(x for x in page.selectbox if x.key.startswith('ctd_overview_source_product_'))
         self.assertIn('Sheet Formula, row 5',linked.options[0])
         page.selectbox(key='ctd_overview_category').set_value('stability').run()
-        self.assertFalse(page.exception);self.assertIn('25 ± 2℃',' '.join(x.value for x in page.markdown))
+        self.assertFalse(page.exception);self.assertIn('25 ± 2℃',' '.join(x.proto.body for x in page.get('html')))
         self.assertTrue(any(x.label=='핵심 요약 받기' for x in page.get('download_button')))
 
 

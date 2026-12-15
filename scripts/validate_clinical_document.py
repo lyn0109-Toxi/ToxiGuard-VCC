@@ -164,6 +164,131 @@ class ClinicalReading(unittest.TestCase):
         self.assertEqual(section["code"], "")
 
 
+class ClinicalStudyPlan(unittest.TestCase):
+    def report(self, lines, *, family="protocol", heading="Study design", doc_id="plan-a", **extra):
+        section = {"id": doc_id+"-section", "document_id": doc_id, "document_name": doc_id+".txt",
+                   "title": heading, "kind": "content", "evidence_status": "body_located", "location": "Page 1",
+                   "source_ref": {"format": "pdf", "page": 1},
+                   "line_sources": [{"text": value, "complete": True, "location": f"Page 1 line {i}",
+                                     "source_ref": {"format": "pdf", "page": 1, "line": i}} for i,value in enumerate(lines,1)], **extra}
+        return {"documents": [{"id":doc_id,"name":doc_id+".txt","profile":{"family":family}}], "sections":[section]}
+
+    def plan(self, report):
+        document=build_clinical_documents(report)["documents"][0]
+        return {field["key"]:field for field in document["study_plan"]["fields"]},document["study_plan"]
+
+    def test_protocol_synopsis_retains_specific_fields_sources_and_planned_state(self):
+        report=self.report(["Protocol number: SYN-P1", "Phase: 1", "Indication: Fictional condition", "Design: Randomized double-blind parallel-group",
+                            "Number of subjects: 72 planned", "Treatment arms: Test / placebo, 2:1", "Dose: 12 mg", "Route: Oral",
+                            "Dosing schedule: Once daily for 14 days", "Primary endpoint: Change from baseline at day 14",
+                            "Safety monitoring: Adverse events, vital signs and ECG", "Stopping rules: ALT >5 times ULN",
+                            "Statistical analysis: ANCOVA with two-sided alpha 0.05"])
+        fields,plan=self.plan(report)
+        self.assertEqual(fields["study_id"]["facts"][0]["value"],"SYN-P1")
+        self.assertEqual(fields["phase"]["facts"][0]["value"],"1")
+        self.assertEqual(fields["sample_size"]["facts"][0]["value"],"72 planned")
+        self.assertEqual(fields["dose"]["facts"][0]["source_ref"]["line"],7)
+        self.assertTrue(all(f["state"]=="planned_as_stated" for field in fields.values() for f in field["facts"]))
+        self.assertIn("ANCOVA",fields["statistics"]["summary_en"])
+        self.assertEqual(plan["scope"],"planned_document_content")
+        self.assertIn("exclusion",plan["missing_fields"])
+        self.assertNotIn("review_pass",plan)
+
+    def test_korean_heading_short_answers_and_criteria_remain_source_scoped(self):
+        fields,plan=self.plan(self.report(["임상 단계","1상","목표 대상자 수","0명", "선정 기준","18–65세 성인", "제외 기준","중증 간장애 환자 제외", "안전성 평가","혈액검사 및 심전도"],heading="임상시험 설계"))
+        self.assertEqual(fields["phase"]["facts"][0]["value"],"1상")
+        self.assertEqual(fields["sample_size"]["facts"][0]["value"],"0명")
+        self.assertIn("제외",fields["exclusion"]["facts"][0]["value"])
+        self.assertEqual(fields["inclusion"]["facts"][0]["context_refs"][0]["text"],"선정 기준")
+
+    def test_quality_cta_filename_does_not_create_clinical_plan(self):
+        fields,plan=self.plan(self.report(["Phase: 2", "Number of subjects: 100", "Dose: 50 mg"],family="quality_document",heading="Development plan"))
+        self.assertEqual(plan["fact_count"],0)
+        self.assertTrue(all(not field["facts"] for field in fields.values()))
+
+    def test_ib_human_results_and_prior_background_do_not_supply_plan(self):
+        for family,heading in [("ib","Human experience"),("protocol","Prior studies"),("protocol","Study results")]:
+            with self.subTest(family=family,heading=heading):
+                _,plan=self.plan(self.report(["Dose: 80 mg", "Number of subjects: 100", "Primary endpoint: Improvement observed"],family=family,heading=heading))
+                self.assertEqual(plan["fact_count"],0)
+
+    def test_ib_explicit_development_and_amendment_remain_supporting_plans(self):
+        for family in ("ib","amendment"):
+            fields,plan=self.plan(self.report(["Dose: 15 mg", "Primary endpoint: Reported response will be assessed at week 2"],family=family,heading="Development plan"))
+            self.assertEqual(fields["primary_endpoint"]["facts"][0]["state"],"planned_as_stated")
+            self.assertEqual(plan["supporting_document"],family=="amendment")
+
+    def test_protocol_result_wording_is_still_planned_and_background_keeps_context(self):
+        report=self.report(["Primary endpoint: Reported response will be assessed at day 14", "The observed adverse events will be recorded prospectively."],heading="Study design")
+        result=build_clinical_documents(report)
+        self.assertTrue(facts(result))
+        self.assertTrue(all(f["state"]=="planned_as_stated" for f in facts(result)))
+
+    def test_ib_development_sentence_has_separate_explicit_phase_population_and_objective(self):
+        fields,plan=self.plan(self.report(["건강한 폐경기 여성을 대상으로 1상 임상시험을 실시하여 안전성 및 약동학/약력학적 평가를 실시하고자 한다."],family="ib",heading="Development plan"))
+        self.assertEqual(fields["phase"]["facts"][0]["value"],"1상")
+        self.assertEqual(fields["population"]["facts"][0]["value"],"건강한 폐경기 여성")
+        self.assertEqual(fields["objective"]["facts"][0]["value"],"안전성 및 약동학/약력학적 평가")
+        self.assertEqual(fields["sample_size"]["facts"],[])
+        self.assertEqual(fields["design"]["facts"],[])
+        self.assertTrue(all(f["state"]=="planned_as_stated" for f in fields["phase"]["facts"]+fields["population"]["facts"]+fields["objective"]["facts"]))
+
+    def test_safety_pharmacology_is_nonclinical_and_does_not_enter_human_safety(self):
+        report=self.report(["Species: Rat", "Dose: 1 mg/kg/day", "Observed effects were reversible after 4 weeks."],family="ib",heading="안전성약리 시험")
+        result=build_clinical_documents(report)
+        topics={t["key"]:t for t in result["documents"][0]["topics"]}
+        self.assertTrue(topics["toxicology"]["facts"])
+        self.assertEqual(topics["safety"]["facts"],[])
+
+    def test_no_calculated_sample_size_or_invented_endpoint_from_arms(self):
+        fields,plan=self.plan(self.report(["Treatment arms: A: 10; B: 20", "Dose: 1 mg/kg", "Route: Intravenous"]))
+        self.assertEqual(fields["sample_size"]["facts"],[])
+        self.assertEqual(fields["primary_endpoint"]["facts"],[])
+        self.assertEqual(fields["dose"]["facts"][0]["value"],"1 mg/kg")
+
+    def test_physical_table_headers_do_not_cross_pages_and_ocr_dependency_survives(self):
+        report=self.report(["Dose\tRoute", "15 mg\tOral", "99 mg\tIntravenous"])
+        lines=report["sections"][0]["line_sources"]
+        for line in lines:line["source_ref"]["table"]=1
+        lines[0]["source_ref"]["ocr"]=True
+        lines[2]["source_ref"]["page"]=2
+        fields,plan=self.plan(report)
+        self.assertEqual([f["value"] for f in fields["dose"]["facts"]],["15 mg"])
+        self.assertTrue(fields["dose"]["facts"][0]["ocr_unverified"])
+        self.assertEqual(fields["dose"]["facts"][0]["context_refs"][0]["source_ref"]["page"],1)
+
+    def test_source_declared_plan_header_units_are_retained_without_conversion(self):
+        report=self.report(["Dose (mg/kg/day)\tDuration (weeks)","2/1\t4"])
+        for line in report["sections"][0]["line_sources"]:line["source_ref"]["table"]=1
+        fields,plan=self.plan(report)
+        self.assertEqual(fields["dose"]["facts"][0]["value"],"2/1 mg/kg/day")
+        self.assertEqual(fields["duration"]["facts"][0]["value"],"4 weeks")
+        self.assertEqual(fields["dose"]["facts"][0]["declared_unit"],"mg/kg/day")
+        self.assertEqual(fields["dose"]["facts"][0]["source_text"],"2/1\t4")
+
+    def test_incomplete_and_oversized_plan_values_are_not_clipped_into_facts(self):
+        report=self.report(["Dose: 20 mg", "Primary endpoint: "+"x"*2100])
+        report["sections"][0]["line_sources"][0]["complete"]=False
+        fields,plan=self.plan(report)
+        self.assertFalse(fields["dose"]["facts"])
+        self.assertFalse(fields["primary_endpoint"]["facts"])
+        self.assertTrue(plan["limited"])
+
+    def test_explicit_toc_titles_are_not_clinical_or_plan_facts(self):
+        result=build_clinical_documents(self.report(["2.1. Mechanism of action\t11", "5.1. Clinical safety in 300 patients\t40"],family="ib",heading="임상시험자자료집 목차"))
+        self.assertEqual(facts(result),[])
+        self.assertEqual(result["documents"][0]["study_plan"]["fact_count"],0)
+
+    def test_production_protocol_detection_and_no_source_mutation(self):
+        report=build_ctd_review([record(["Clinical Trial Protocol","Product name: Fictional investigational tablet","1. Study design","Design: Randomized double-blind trial","2. Inclusion criteria","Inclusion criteria: Adults aged 18–60","Dose: 15 mg"] )],"full")
+        self.assertEqual(report["documents"][0]["profile"]["family"],"protocol")
+        saved=deepcopy(report)
+        fields,plan=self.plan(report)
+        self.assertEqual(report,saved)
+        self.assertTrue(fields["design"]["facts"])
+        self.assertEqual(json.loads(json.dumps(plan)),plan)
+
+
 class ClinicalUI(unittest.TestCase):
     def page(self, records):
         script = "from ctd_review_ui import render, STATE_KEY\nimport streamlit as st\nif not st.session_state.get('_fixture_seeded'):\n st.session_state[STATE_KEY] = " + repr(records) + "\n st.session_state['_fixture_seeded'] = True\nrender('ko')"

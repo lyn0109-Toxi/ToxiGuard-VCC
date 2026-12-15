@@ -18,5 +18,6 @@ CLOUD_VALIDATION_GRAPHICS_BUILD = "validation-coa-summary-2026-12-14.1"
 CLOUD_VALIDATION_PNG_DESIGN_BUILD = "validation-png-design-2026-12-13.1"
 CLOUD_STABILITY_PROJECTION_BUILD = "ctd-stability-projection-2026-12-14.2-nine-month"
 CLOUD_REGULATORY_DOCUMENT_BUILD = "smpc-assessment-source-scope-2026-12-14.1"
+CLOUD_DOCUMENT_SUMMARY_BUILD = "detailed-source-field-summaries-2026-12-14.1"
 
 app.main()
