@@ -19,6 +19,7 @@ jobs:
       - run: python scripts/validate_ver3.py
       - run: python scripts/validate_nora_character.py
       - run: python scripts/validate_vcc_visual_redesign.py
+      - run: python scripts/validate_vcc_sidebar.py
       - run: python scripts/validate_workspace_visual_data.py
       - run: python scripts/validate_ctd_visual_dashboard.py
       - run: python scripts/validate_telmisartan.py

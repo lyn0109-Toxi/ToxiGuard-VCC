@@ -2824,6 +2824,20 @@ def render_landing() -> None:
     render_purpose_landing(lang, go_to_page, render_language_selector)
 
 
+def render_shell_sidebar(lang: str, *, show_home: bool = True) -> None:
+    """Common controls without initializing example or private review data."""
+    with st.sidebar:
+        st.html('<div class="vcc-sidebar-brand"><span class="vcc-brand-mark" aria-hidden="true"></span><div>ToxiGuard VCC<small>WITH NORA</small></div></div>')
+        if show_home:
+            st.button('시작 화면' if lang=='ko' else 'Home',key='workspace_home',icon=':material/home:',on_click=go_to_landing,width='stretch')
+        render_language_selector(lang)
+        def remember_motion():
+            st.session_state['vcc_motion_preference']=st.session_state['vcc_motion']
+        st.toggle('모션 효과' if lang=='ko' else 'Motion',value=st.session_state.get('vcc_motion_preference',True),key='vcc_motion',on_change=remember_motion)
+        from vcc_sidebar import render_support
+        render_support(lang)
+
+
 def render_header(lang: str) -> None:
     from vcc_design import workspace_header
     # Nested NORA CSS contains blank lines. Markdown can interpret the indented
@@ -5210,7 +5224,11 @@ def main() -> None:
     from vcc_design import motion_style
     st.html(STYLE)
     st.html(motion_style(st.session_state.get('vcc_motion_preference', True)))
-    if not should_show_landing() and current_page_key() == "studio":
+    landing = should_show_landing()
+    lang = requested_language_key()
+    st.session_state.lang = lang
+    render_shell_sidebar(lang,show_home=not landing)
+    if not landing and current_page_key() == "studio":
         # Keep the private case isolated from the legacy illustrative profiles.
         lang = requested_language_key()
         st.session_state.lang = lang
@@ -5219,23 +5237,13 @@ def main() -> None:
         from review_studio_ui import render as render_review_studio
         render_review_studio(lang, go_to_page=go_to_page, go_home=go_to_landing)
         return
-    if should_show_landing():
+    if landing:
         render_landing()
         return
 
     initialize_state()
     lang = requested_language_key()
     st.session_state.lang = lang
-    with st.sidebar:
-        st.html('<div class="vcc-sidebar-brand"><span class="vcc-brand-mark" aria-hidden="true"></span><div>ToxiGuard VCC<small>WITH NORA</small></div></div>')
-        st.button("시작 화면" if lang == "ko" else "Home", key="workspace_home", icon=":material/home:", on_click=go_to_landing, width="stretch")
-        render_language_selector(lang)
-        def remember_motion():
-            st.session_state['vcc_motion_preference']=st.session_state['vcc_motion']
-        st.toggle('모션 효과' if lang=='ko' else 'Motion',value=st.session_state.get('vcc_motion_preference',True),key='vcc_motion',on_change=remember_motion)
-        from feedback import render_feedback
-        with st.expander("도움말 · 의견 보내기" if lang == "ko" else "Help · send feedback"):
-            render_feedback(lang)
     page_key = current_page_key()
     st.html(motion_style(st.session_state.get('vcc_motion_preference',True)))
     st.session_state.active_page = page_key

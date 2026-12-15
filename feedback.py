@@ -35,11 +35,16 @@ def feedback_url() -> str:
     return url if valid else ""
 
 
-def render_feedback(lang: str) -> None:
+def render_feedback(lang: str, *, compact: bool = False) -> None:
     url = feedback_url()
     if not url:
         return
-    st.link_button("의견 보내기 · Google 설문지" if lang == "ko"
-                   else "Send feedback · Google Forms", url)
-    st.caption("Google 설문지가 새 탭에서 열립니다." if lang == "ko"
-               else "Google Forms opens in a new tab.")
+    if compact:
+        st.link_button("피드백 보내기" if lang == "ko" else "Send feedback", url,
+                       icon=":material/chat_bubble_outline:", width="stretch")
+        st.caption("Google 설문지 · 새 탭" if lang == "ko" else "Google Forms · new tab")
+    else:
+        st.link_button("의견 보내기 · Google 설문지" if lang == "ko"
+                       else "Send feedback · Google Forms", url)
+        st.caption("Google 설문지가 새 탭에서 열립니다." if lang == "ko"
+                   else "Google Forms opens in a new tab.")

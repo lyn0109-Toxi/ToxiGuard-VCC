@@ -7,8 +7,8 @@ import streamlit as st
 
 COPY = {
     "ko": {
-        "title": "문서의 숫자를,\n근거의 흐름으로.",
-        "description": "노라와 함께 CTD·CMC의 제품·품질·독성을 보고, 차이의 근거를 연결하세요.",
+        "title": "문서를 읽고,\n근거를 연결하세요.",
+        "description": "CTD·CTA·IB부터 시험법·밸리데이션까지. 노라와 함께 검토할 업무를 선택하세요.",
         "reference_label": "성분명 또는 제품명",
         "reference_example": "예: 텔미사르탄, 트윈스타 40/5",
         "reference_action": "기시법·기준 비교",
@@ -33,8 +33,8 @@ COPY = {
         "score_note": "준비도와 검토 상태는 입력값을 요약한 내부 점검 지표입니다. 규제기관의 평가나 허가 가능성을 뜻하지 않습니다.",
     },
     "en": {
-        "title": "See the data.\nConnect the evidence.",
-        "description": "Explore CTD and CMC product, quality and toxicology data with NORA. Trace each difference to its source.",
+        "title": "Read the documents.\nConnect the evidence.",
+        "description": "From CTD, CTA and IB to methods and validation. Choose your work with NORA.",
         "reference_label": "Active ingredient or product name",
         "reference_example": "e.g. telmisartan, Twynsta 40/5",
         "reference_action": "Compare methods and criteria",
@@ -72,15 +72,8 @@ LANDING_ACTIONS = (
 
 
 def landing_hero_image(lang: str = "en") -> str:
-    from nora_character import nora_companion_html
-    ko=lang=='ko'
-    companion=nora_companion_html(lang, 'idle', caption='', animate=st.session_state.get('vcc_motion_preference',True))
-    icons=('M6 3h8l4 4v14H6zM14 3v5h4M9 12h6M9 16h6',
-           'M4 19h16M5 16l4-6 4 2 6-8M5 12l4 2 4-6 6-2',
-           'M4 7h6l3 4h7v9H4zM8 14h8M8 17h5')
-    labels=(('문서에서','Source'),('차이를 보고','Compare'),('근거로 연결','Trace evidence'))
-    chips=''.join('<span class="vcc-scene-chip chip-'+name+'">'+line_icon(icon,color=color)+escape(label[0 if ko else 1])+'</span>' for name,icon,label,color in zip(('source','compare','evidence'),icons,labels,('#308c78','#8878b6','#ba8a4c')))
-    return '<div class="vcc-nora-scene">'+companion+chips+'</div>'
+    from vcc_landing_visuals import landing_scene_html
+    return landing_scene_html(lang,animate=st.session_state.get('vcc_motion_preference',True),replay_token=st.session_state.get('vcc_landing_replay_token',0))
 
 
 def render_landing(lang: str, go_to_page: Callable, language_selector: Callable) -> None:
@@ -91,14 +84,17 @@ def render_landing(lang: str, go_to_page: Callable, language_selector: Callable)
         go_to_page("reference")
 
     st.html(STYLE + LANDING_STYLE)
-    brand, language = st.columns([2, 1], vertical_alignment="center")
+    brand, replay = st.columns([2, 1], vertical_alignment="center")
     with brand:
         st.markdown(
             '<div class="vcc-brand"><span class="vcc-brand-mark" aria-hidden="true"></span>ToxiGuard VCC</div>',
             unsafe_allow_html=True,
         )
-    with language:
-        language_selector(lang)
+    with replay:
+        def replay_scene():
+            st.session_state['vcc_landing_replay_token']=st.session_state.get('vcc_landing_replay_token',0)+1
+        st.button('근거 흐름 재생' if lang=='ko' else 'Replay evidence flow',key='landing_replay_button',icon=':material/replay:',
+                  disabled=not st.session_state.get('vcc_motion_preference',True),on_click=replay_scene,width='stretch')
 
     steps = "".join(
         f'<li style="--delay:{120+index*110}ms"><span class="vcc-flow-number" aria-hidden="true">{index+1:02}</span><span>{escape(label)}</span></li>'
@@ -107,7 +103,7 @@ def render_landing(lang: str, go_to_page: Callable, language_selector: Callable)
     st.html(
         f'<section class="vcc-hero"><div><div class="vcc-hero-eyebrow">NORA × VCC / VISUAL EVIDENCE WORKSPACE</div><h1>{escape(c["title"])}</h1>'
         f'<p>{escape(c["description"])}</p></div>'
-        f'<div class="vcc-hero-visual" aria-hidden="true">{landing_hero_image(lang)}</div></section>'
+        f'<div class="vcc-hero-visual">{landing_hero_image(lang)}</div></section>'
     )
     ko = lang == "ko"
     actions = (("문서 검토", "Review documents", "제품·품질·독성 요약과 문서 비교", "Product, quality, toxicology and comparison", "landing_ctd_button", "ctd", ":material/auto_stories:"),
@@ -151,8 +147,6 @@ def render_landing(lang: str, go_to_page: Callable, language_selector: Callable)
     with st.expander(c["scope"]):
         st.write(c["scope_text"])
         st.caption(c["session"])
-    from feedback import render_feedback
-    render_feedback(lang)
 
 
 GUIDANCE = {

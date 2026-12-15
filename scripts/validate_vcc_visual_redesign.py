@@ -1,14 +1,17 @@
 """Visual shell integration: source-bound counts, navigation and motion choice."""
 from copy import deepcopy
+from base64 import b64decode
 from html.parser import HTMLParser
 from pathlib import Path
 import sys
 import unittest
+import xml.etree.ElementTree as ET
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from streamlit.testing.v1 import AppTest
 from vcc_session_visuals import session_snapshot, session_board_html
 from vcc_design import motion_style
+from vcc_landing_visuals import landing_scene_html
 
 APP=Path(__file__).resolve().parents[1]/'streamlit_app.py'
 
@@ -23,7 +26,64 @@ def markup(page):
     return '\n'.join(str(e.proto.body) for e in page.get('html'))+'\n'+'\n'.join(e.value for e in page.markdown)
 
 
+class Images(HTMLParser):
+    def __init__(self,source):
+        super().__init__();self.sources=[];self.feed(source)
+    def handle_starttag(self,tag,attrs):
+        if tag=='img':self.sources.append(dict(attrs).get('src',''))
+
+
+def scene_svg(source):
+    image=next(src for src in Images(source).sources if src.startswith('data:image/svg+xml;base64,'))
+    return ET.fromstring(b64decode(image.split(',',1)[1]))
+
+
 class VisualShellChecks(unittest.TestCase):
+    def test_start_scene_describes_a_workflow_without_measured_values_or_verdicts(self):
+        for lang,labels in [('ko',('원료','완제','함량','용출','불순물','근거 위치')),
+                            ('en',('API','DP','Assay','Dissolution','Impurities','SOURCE LOCATION'))]:
+            source=landing_scene_html(lang)
+            root=scene_svg(source)
+            visible=' '.join((node.text or '') for node in root.iter() if node.tag.endswith('text'))
+            for label in labels:self.assertIn(label,visible)
+            for verdict in ('Pass','FAIL','100%','Approved','출하','승인 완료'):
+                self.assertNotIn(verdict,visible)
+            self.assertIn('workflow illustration' if lang=='en' else '업무 흐름 그래픽',source)
+            self.assertTrue(all(src.startswith('data:image/') for src in Images(source).sources))
+
+    def test_start_scene_motion_and_replay_do_not_change_workflow_meaning(self):
+        first=landing_scene_html('ko',animate=True,replay_token=1)
+        replay=landing_scene_html('ko',animate=True,replay_token=2)
+        still=landing_scene_html('ko',animate=False,replay_token=2)
+        a,b,c=scene_svg(first),scene_svg(replay),scene_svg(still)
+        labels=lambda root:[node.text for node in root.iter() if node.tag.endswith('text')]
+        self.assertEqual(labels(a),labels(b));self.assertEqual(labels(a),labels(c))
+        self.assertNotEqual(first,replay)
+        self.assertEqual(b.attrib['data-replay'],'2');self.assertEqual(c.attrib['data-animate'],'false')
+        self.assertIn('vcc-nora--still',still);self.assertNotIn('class="vcc-nora__greeting"',still)
+        self.assertIn('class="vcc-nora__greeting"',first)
+        self.assertIn('prefers-reduced-motion:reduce',first);self.assertNotIn('infinite',first)
+
+    def test_start_scene_has_a_compact_mobile_drawing_with_the_same_comparison_items(self):
+        for lang in ('ko','en'):
+            source=landing_scene_html(lang)
+            drawings=[ET.fromstring(b64decode(src.split(',',1)[1])) for src in Images(source).sources
+                      if src.startswith('data:image/svg+xml;base64,')]
+            self.assertEqual(len(drawings),2)
+            desktop,mobile=drawings
+            self.assertEqual(desktop.attrib['viewBox'],'0 0 540 358')
+            self.assertEqual(mobile.attrib['viewBox'],'0 0 360 300')
+            labels=lambda root:{node.text for node in root.iter() if node.tag.endswith('text')}
+            for label in ('함량','용출','불순물','근거 위치') if lang=='ko' else ('Assay','Dissolution','Impurities','SOURCE LOCATION'):
+                self.assertIn(label,labels(desktop));self.assertIn(label,labels(mobile))
+            self.assertIn('@media(max-width:600px)',source)
+            self.assertIn('.vcc-start-art--desktop{display:none}',source)
+            self.assertIn('.vcc-start-art--mobile{display:block',source)
+
+    def test_start_scene_rejects_non_numeric_replay_inputs(self):
+        for value in ('<script>',-1,True,None):
+            with self.assertRaises(ValueError):landing_scene_html(replay_token=value)
+
     def test_no_uploaded_document_never_produces_demo_data_counts(self):
         snapshot=session_snapshot([])
         self.assertEqual(snapshot['documents'],0)
