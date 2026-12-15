@@ -107,6 +107,8 @@ def render(lang, section_header=None):
         app = sys.modules['app']
         st.write(t('기존 VCC 계산식으로 성분별 농도를 확인합니다.', 'Check component concentrations using the existing VCC calculation.'))
         st.caption(t('교육용 조제·허용기준 가정입니다. 투여량 또는 확정된 시험법을 제안하지 않습니다. 실제 시험 결과는 비워 두었습니다.', 'Teaching preparation and limit assumptions; not a dosing or validated-method recommendation. Actual results are blank.'))
+        if selected != 'generic':
+            st.caption(t('암로디핀 5 mg은 유리염기 등가량으로 계산한 교육용 값입니다. 실제 베실산염 칭량에는 표준품 성적서의 염형·수화상태·유리염기 환산역가 근거가 필요합니다.', 'Amlodipine 5 mg is a teaching value on a free-base equivalent basis. Actual besylate weighing requires the reference-standard certificate, salt/hydration form and base-equivalent potency.'))
         names = ['Telmisartan'] + (['Amlodipine'] if selected != 'generic' else []) + (['Indapamide'] if selected == 'triple' else [])
         amounts = dict(Telmisartan=40.0,Amlodipine=5.0,Indapamide=2.5)
         prep_key='tel_vcc_prep_'+selected
@@ -141,6 +143,8 @@ def render(lang, section_header=None):
         st.json(packet['assumptions'],expanded=False)
         memo = '# Telmisartan · NORA / VCC\n\n' + strategy['label_'+lang]+'\n\n'+strategy['composition_'+lang]+'\n\n'
         memo += t('가정 기반 사례. 실제 시험결과·허가판정 아님.\n\n','Hypothetical case. Not actual test results or regulatory approval.\n\n')
+        if selected != 'generic':
+            memo += t('암로디핀 조제의 mg 값은 교육용 유리염기 등가량입니다. 실제 베실산염 실칭량·역가는 표준품 성적서와 염형·수화상태 근거로 별도 확인해야 합니다.\n\n', 'Amlodipine preparation mg values are teaching free-base equivalents. Actual besylate mass and potency require separate verification against the reference-standard certificate and salt/hydration basis.\n\n')
         memo += json.dumps(packet,ensure_ascii=False,indent=2)+'\n\n## Document review\n\n'+df.to_csv(index=False)
         memo += '\n## Preparation calculations\n\n'+pd.DataFrame(results).to_csv(index=False)+'\n## Editable validation checks\n\n'+output.to_csv(index=False)
         memo += '\n## Sources\n\n'+'\n'.join(f"- {s['title']}: {s['url']}" for s in case['sources'])

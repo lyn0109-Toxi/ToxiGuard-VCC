@@ -276,7 +276,10 @@ def assert_workspace_ingredient_lookup() -> None:
     options = page.radio(key="am_reference_ingredient").options
     assert len(options) == 2 and all("Telmisartan" not in option for option in options)
     page.radio(key="am_reference_ingredient").set_value("amlodipine besylate").run(timeout=30)
-    assert "이 원료의 허용기준과 시험방법은 현재 수록된 자료에서 미확인입니다." in collect_visible_text(page)
+    # The newly cited USP public definition supplies the anhydrous assay
+    # range, while detailed procedures and product applicability stay pending.
+    assert all(value in reference_details() for value in ("97.0–102.0%", "무수물", "doi.usp.org"))
+    assert "미확인" in collect_visible_text(page)
     assert "비수 전위차적정" not in reference_details()
 
     page.radio(key="am_guide_type").set_value(1).run(timeout=30)
@@ -829,6 +832,42 @@ def assert_body_translation() -> None:
             raise AssertionError(f"{label} Korean body translation missing: {missing}")
 
 
+def assert_validation_summary_requires_complete_numeric_results() -> None:
+    """Native memo must not promote missing or partial fixtures to Pass."""
+    from validation_extension import PROFILES
+
+    page = AppTest.from_file(str(APP))
+    page.query_params.update({"enter": "1", "page": "validation", "lang": "en"})
+    page.run(timeout=30)
+    assert_no_exception(page)
+
+    def row(name, result, rule="between", lower=98.0, upper=102.0):
+        return {"Item": name, "Result": result, "Unit": "%", "Rule": rule,
+                "Lower": lower, "Upper": upper, "Note": "Synthetic summary-gate fixture only"}
+
+    columns = ["Item", "Result", "Unit", "Rule", "Lower", "Upper", "Note"]
+    fixtures = {
+        "assay": pd.DataFrame([row("Missing numeric result", None), row("Informational result", 99, "info")]),
+        "related_substances": pd.DataFrame([row("Numeric pass", 99), row("Missing second result", None)]),
+        "dissolution": pd.DataFrame([row("Numeric pass", 99)]),
+        "elemental_impurities": pd.DataFrame([row("Numeric review", 90), row("Informational result", None, "info")]),
+        "nitrosamines": pd.DataFrame(columns=columns),
+    }
+    page.session_state["validation_ext_tables"] = fixtures
+    page.button(key="workflow_response").click().run(timeout=30)
+    assert_no_exception(page)
+    packet = next(widget.value for widget in page.text_area if len(str(widget.value)) > 500)
+    expected = {"assay": "Info", "related_substances": "Info", "dissolution": "Pass",
+                "elemental_impurities": "Review", "nitrosamines": "Info"}
+    for profile in PROFILES:
+        label = profile["en"]
+        gates = [line.split("|")[2].strip() for line in packet.splitlines()
+                 if line.startswith("| " + label + " |") and len(line.split("|")) > 6
+                 and line.split("|")[2].strip() in {"Pass", "Review", "Info"}]
+        if not gates or set(gates) != {expected[profile["key"]]}:
+            raise AssertionError(f"Incomplete/partial results or active-table memo mismatch: {label}: {gates}")
+
+
 def main() -> None:
     assert_localization_schema_and_extension_idempotency()
     test = assert_landing_and_entry()
@@ -842,6 +881,7 @@ def main() -> None:
     assert_navigation_and_session_persistence(test)
     assert_calculation_inputs_survive_navigation()
     assert_edited_validation_criteria_and_q14_survive_navigation()
+    assert_validation_summary_requires_complete_numeric_results()
     assert_q3d_scope_and_pde_edits_survive_navigation()
     assert_related_pde_calculation_and_application_survive_navigation()
 

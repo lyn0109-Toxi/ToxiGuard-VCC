@@ -22,6 +22,29 @@ def api(market="KR", name="Telmisartan"):
 
 
 class MethodReferenceDefaultChecks(unittest.TestCase):
+    def test_besylate_api_and_tablet_defaults_keep_salt_and_label_basis_separate(self):
+        for name in ("Amlodipine", "암로디핀", "S-Amlodipine", "Amlodipine maleate"):
+            profile = defaults.resolve_catalog(api("US", name))
+            self.assertFalse(profile["seed_allowed"])
+            self.assertEqual(profile["tests"], {})
+        profile = defaults.resolve_catalog(api("US", "Amlodipine Besylate"))
+        self.assertTrue(profile["seed_allowed"])
+        self.assertEqual(profile["id"], "us-amlodipine-besylate-api-usp")
+        assay = profile["tests"]["assay"]
+        self.assertEqual(assay["basis"], "anhydrous_basis")
+        self.assertEqual(assay["criteria"][0]["analyte"], "amlodipine_besylate")
+        self.assertEqual((assay["criteria"][0]["lower"], assay["criteria"][0]["upper"]), (97.0, 102.0))
+        self.assertTrue(assay["provenance"][0]["preview_only"])
+        self.assertIn("2023", assay["fields"]["version"])
+        state = defaults.seed_defaults(new_workspace(), "assay", profile)
+        self.assertEqual(state["tests"]["assay"]["procedure"], "")
+        self.assertEqual(state["tests"]["assay"]["applicability"], "pending")
+        tablet = defaults.profile_from_reference(CATALOG["us-amlodipine-besylate-tablets-usp"])
+        self.assertEqual(tablet["tests"]["assay"]["basis"], "amlodipine_free_base_label_claim")
+        self.assertEqual(tablet["tests"]["assay"]["criteria"][0]["analyte"], "amlodipine")
+        self.assertEqual(set(tablet["tests"]), {"assay"})
+        self.assertEqual(tablet["tests"]["assay"]["fields"]["procedure"], "")
+
     def test_who_impurity_units_and_conditional_general_tests_remain_source_scoped(self):
         records = {record.key: record for record in WHO_DP_REFERENCES}
         profile = defaults.profile_from_reference(records[MONOGRAPH_ID], "en")

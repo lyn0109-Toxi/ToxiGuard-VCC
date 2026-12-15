@@ -11,7 +11,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from analytical_workspace import new_workspace
 from fda_reference_catalog import (
-    ACETAMINOPHEN, TELMISARTAN, Localized, MethodReference, STARTER_CATALOG,
+    ACETAMINOPHEN, AMLODIPINE, AMLODIPINE_BESYLATE, INDAPAMIDE, TELMISARTAN, Localized, MethodReference, STARTER_CATALOG,
 )
 from method_reference_defaults import SUPPLEMENTS, seed_defaults
 from method_search_model import build_method_lookup, merged_method_catalog, MAX_PRODUCT_INSPECTIONS, MAX_IDENTITY_CANDIDATES
@@ -29,7 +29,9 @@ USP_TELMISARTAN_2017 = "usp-telmisartan-tablets-2017-reference"
 FDA_COMBINATION = "fda-amlodipine-besylate-telmisartan-dissolution-2010-reference"
 ACETAMINOPHEN_REFERENCES = [API, TABLETS, WHO_MONOGRAPH, WHO_GENERAL]
 TELMISARTAN_REFERENCES = ["kr-telmisartan-api", "us-telmisartan-api-usp", SINGLE, USP_TELMISARTAN_2017]
-COMBINATION_REFERENCES = ["kr-telmisartan-api", "us-telmisartan-api-usp", COMBINATION, FDA_COMBINATION]
+AMLODIPINE_API = "us-amlodipine-besylate-api-usp"
+AMLODIPINE_TABLETS = "us-amlodipine-besylate-tablets-usp"
+COMBINATION_REFERENCES = ["kr-telmisartan-api", "us-telmisartan-api-usp", AMLODIPINE_API, COMBINATION, FDA_COMBINATION]
 
 
 def ids(result):
@@ -134,10 +136,54 @@ class MethodSearchModelChecks(unittest.TestCase):
         self.assertEqual(finished(result), [])
         self.assertEqual(result["identity_candidates"], [imported])
 
-    def test_ingredient_without_an_api_monograph_does_not_become_a_combination_target(self):
-        result = build_method_lookup("Amlodipine", STARTER_CATALOG)
-        self.assertNotIn(COMBINATION, ids(result))
-        self.assertEqual(finished(result), [])
+    def test_amlodipine_queries_offer_named_besylate_sources_without_borrowing_combination(self):
+        for query in ("Amlodipine", "Amlodipine Besylate", "Amlodipine Besilate", "암로디핀", "암로디핀베실산염",
+                      "Norvasc", "Norvasc 5mg", "노바스크정5mg"):
+            with self.subTest(query=query):
+                result = build_method_lookup(query, STARTER_CATALOG)
+                self.assertEqual(ids(result), [AMLODIPINE_API, AMLODIPINE_TABLETS])
+                self.assertFalse(result["profile"]["seed_allowed"])
+                self.assertEqual(result["profile"]["tests"], {})
+                refs = {ref["id"]: ref for ref in result["profile"]["references"]}
+                api = refs[AMLODIPINE_API]["tests"]["assay"]
+                self.assertEqual(api["basis"], "anhydrous_basis")
+                self.assertEqual((api["criteria"][0]["lower"], api["criteria"][0]["upper"]), (97.0, 102.0))
+                self.assertEqual(refs[AMLODIPINE_TABLETS]["tests"]["assay"]["basis"], "amlodipine_free_base_label_claim")
+                for ref in refs.values():
+                    self.assertEqual(set(ref["tests"]), {"assay"})
+                    self.assertEqual(ref["tests"]["assay"]["fields"]["procedure"], "")
+                    self.assertEqual(ref["tests"]["assay"]["applicability"], "pending")
+
+    def test_explicit_twynsta_identity_selection_keeps_two_apis_and_separate_dp_sources(self):
+        result = build_method_lookup("Twynsta 40/5 mg", STARTER_CATALOG)
+        for key in ("kr-twynsta-40-5", "us-twynsta-022401"):
+            selected = build_method_lookup("Twynsta 40/5 mg", STARTER_CATALOG, selected_product=key)
+            self.assertEqual(ids(selected), COMBINATION_REFERENCES)
+            self.assertNotIn(AMLODIPINE_TABLETS, ids(selected))
+            criteria = next(ref for ref in finished(selected) if ref["id"] == COMBINATION)["tests"]["assay"]["criteria"]
+            self.assertEqual(next(row for row in criteria if row["analyte"] == "amlodipine")["basis"], "amlodipine_free_base_label_claim")
+        self.assertEqual({row.key for row in result["identity_candidates"]}, {"kr-twynsta-40-5", "us-twynsta-022401"})
+
+    def test_three_actives_stereoisomer_and_other_salt_cannot_inherit_dual_or_besylate(self):
+        for ingredients in ((TELMISARTAN, AMLODIPINE, INDAPAMIDE),
+                            (TELMISARTAN, AMLODIPINE_BESYLATE, INDAPAMIDE),
+                            (Localized("에스암로디핀", "S-Amlodipine"),),
+                            (Localized("암로디핀말레산염", "Amlodipine maleate"),)):
+            imported = product(ingredients=ingredients)
+            result = build_method_lookup("Synthetic product", (*STARTER_CATALOG, imported))
+            self.assertEqual(finished(result), [])
+            self.assertNotIn(COMBINATION, ids(result))
+            self.assertNotIn(FDA_COMBINATION, ids(result))
+            if len(ingredients) == 1:
+                self.assertNotIn(AMLODIPINE_API, ids(result))
+        for query in ("S-Amlodipine", "S-Amlodipine Besylate", "에스암로디핀", "암로디핀말레산염"):
+            self.assertEqual(ids(build_method_lookup(query, STARTER_CATALOG)), [])
+
+    def test_forged_twynsta_key_does_not_enable_the_cited_salt_relationship(self):
+        forged = replace(CATALOG["kr-twynsta-40-5"], ingredients=(Localized("에스암로디핀", "S-Amlodipine"),),
+                         name=Localized("합성식별변경", "Synthetic altered identity"), aliases=("Synthetic altered identity",))
+        catalog = tuple(forged if record.key == forged.key else record for record in STARTER_CATALOG)
+        self.assertEqual(ids(build_method_lookup("Synthetic altered identity", catalog)), [])
 
     def test_arbitrary_imported_method_is_not_promoted_to_verified_criteria(self):
         invented = MethodReference(Localized("함량", "Assay"), Localized("임의 방법", "Invented procedure"),

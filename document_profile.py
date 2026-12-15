@@ -11,7 +11,7 @@ import json
 import re
 import unicodedata
 
-SCHEMA_VERSION = "document-profile-2026-12-12.2"
+SCHEMA_VERSION = "document-profile-2026-12-14.1-regulatory-sources"
 MAX_UNITS = 8000
 MAX_CHARACTERS = 1_000_000
 MAX_LINE = 2000
@@ -86,6 +86,22 @@ _QUALITY_ENTITY_HEADING = re.compile(
     r"^(?:[^.!?\n\t|]{1,160}\s*\((?:원료(?:의약품)?|완제(?:의약품)?|API|drug\s*substance|drug\s*product)\)|"
     r"(?:\(종\)\s*)?[A-Z][A-Z0-9]{1,12}[-_ ]?\d+[A-Za-z0-9-]*\s*(?:주|정|캡슐)(?:\s*\d+(?:\.\d+)?\s*(?:mg|g|mL|µg|μg|ug))?|"
     r"(?:drug\s*substance|drug\s*product|원료의약품|완제의약품)(?:\s*[:：]\s*[^.!?\n\t|]{1,140})?)$", re.I)
+_SMPC_TITLE = re.compile(r"^SUMMARY OF PRODUCT CHARACTERISTICS$", re.I)
+_SMPC_HEADING = re.compile(
+    r"^(?:NAME OF THE MEDICINAL PRODUCT|QUALITATIVE AND QUANTITATIVE COMPOSITION|PHARMACEUTICAL FORM|"
+    r"CLINICAL PARTICULARS|Therapeutic indications|Posology and method of administration|Contraindications|"
+    r"Special warnings and precautions for use|Interaction with other medicinal products and other forms of interaction|"
+    r"Fertility, pregnancy and lactation|Effects on ability to drive and use machines|Undesirable effects|Overdose|"
+    r"PHARMACOLOGICAL PROPERTIES|Pharmacodynamic properties|Pharmacokinetic properties|Preclinical safety data|"
+    r"PHARMACEUTICAL PARTICULARS|List of excipients|Incompatibilities|Shelf life|Special precautions for storage|"
+    r"Nature and contents of container|Special precautions for disposal and other handling|"
+    r"MARKETING AUTHORISATION HOLDER|MARKETING AUTHORISATION NUMBERS?|"
+    r"DATE OF FIRST AUTHORISATION/RENEWAL OF THE AUTHORISATION|DATE OF REVISION OF THE TEXT)$", re.I)
+_ASSESSMENT_TITLE = re.compile(r"^(?:(?:CHMP|public)\s+)?assessment report(?:\s+as adopted by the CHMP)?$", re.I)
+_ASSESSMENT_HEADING = re.compile(
+    r"^(?:Quality aspects|Active substance|Finished Medicinal Product|Non[- ]clinical aspects|Clinical aspects|"
+    r"Pharmacology|Pharmacokinetics|Toxicology|Clinical efficacy|Clinical safety|Benefit.risk assessment|"
+    r"Introduction|Discussion on .{1,140}|Conclusions? on .{1,140}|Recommendation)$", re.I)
 
 
 def _normal(value: str) -> str:
@@ -146,17 +162,22 @@ def source_heading(line: str, profile: dict) -> dict | None:
     """
     if not isinstance(line, str) or not isinstance(profile, dict):
         return None
-    if profile.get("family") not in {"ib", "quality_document", "protocol", "amendment", "template"}:
+    family = profile.get("family")
+    if family not in {"ib", "quality_document", "protocol", "amendment", "template", "regulatory_label", "assessment_report"}:
         return None
     text = _normal(line)
     if not text or len(text) > 240 or _TOC.search(text) or _REFERENCE.search(text) or "|" in text:
         return None
     match = _NUMBER.match(text)
     title = match["title"].strip() if match else text
+    regulatory_heading = bool(match and ((family == "regulatory_label" and _SMPC_HEADING.fullmatch(title))
+                                         or (family == "assessment_report" and _ASSESSMENT_HEADING.fullmatch(title))))
+    if family in {"regulatory_label", "assessment_report"} and not regulatory_heading:
+        return None
     # Tabs between a chapter number and title are allowed, not cell rows.
     if "\t" in title or title.endswith((".", ";", "。")):
         return None
-    if not (_CLINICAL_HEADING.fullmatch(title) or _KOREAN_CLINICAL_HEADING.fullmatch(title)
+    if not (regulatory_heading or _CLINICAL_HEADING.fullmatch(title) or _KOREAN_CLINICAL_HEADING.fullmatch(title)
             or (match and _QUALITY_ENTITY_HEADING.fullmatch(title))):
         return None
     return {"code": "", "title": title, "source_number": re.sub(r"\s+", "", match["number"]) if match else "",
@@ -209,6 +230,10 @@ def classify_document(name: str, result: dict) -> dict:
                  and _AMENDMENT_TITLE.fullmatch(row["text"].split("\t", 1)[0].strip())]
     templates = [row for row in role_rows[:45] if len(row["text"]) < 180 and _TEMPLATE.search(row["text"])]
     identity = [row for row in early if _IDENTITY.search(row["text"])]
+    smpc = [row for row in early if _SMPC_TITLE.fullmatch(row["text"])]
+    smpc_headings = [row for row in candidates if (match := _NUMBER.match(row["text"])) and _SMPC_HEADING.fullmatch(match["title"].strip())]
+    assessment = [row for row in early if _ASSESSMENT_TITLE.fullmatch(row["text"])]
+    assessment_headings = [row for row in candidates if (match := _NUMBER.match(row["text"])) and _ASSESSMENT_HEADING.fullmatch(match["title"].strip())]
     ib_topics = [row for row in candidates if len(row["text"]) < 200 and source_heading(row["text"], {"family": "ib"})
                  and any(pattern.search(row["text"]) for pattern in _IB_TOPICS)]
     protocol_topics = [row for row in candidates if len(row["text"]) < 180
@@ -222,6 +247,12 @@ def classify_document(name: str, result: dict) -> dict:
         notes.append("변경·개정 대비자료입니다. 이전·이후 판본의 본문 및 적용일을 별도로 대조하세요.")
     elif ib_titles:
         family = "ib"; retain("ib_title", ib_titles); retain("ib_topic_heading", ib_topics)
+    elif smpc and len(smpc_headings) >= 2:
+        family = "regulatory_label"; retain("smpc_title", smpc); retain("smpc_heading", smpc_headings)
+        notes.append("제품특성요약·SmPC 문서입니다. CTD 원자료·개별 배치 결과와 구분합니다.")
+    elif assessment and len(assessment_headings) >= 2:
+        family = "assessment_report"; retain("assessment_title", assessment); retain("assessment_heading", assessment_headings)
+        notes.append("규제기관 평가보고서입니다. 제출된 CTD 원자료·배치 결과표를 대신하지 않습니다.")
     elif ctd:
         family = "ctd"; retain("explicit_ctd_anchor", ctd)
     elif protocol and (identity or len(protocol_topics) >= 2):
@@ -239,6 +270,8 @@ def classify_document(name: str, result: dict) -> dict:
               "amendment": ("변경·개정 대비자료", "Amendment/change comparison"),
               "template": ("양식·승인서", "Template/approval form"),
               "ctd": ("CTD 구조 문서", "CTD-structured document"),
+              "regulatory_label": ("제품특성요약 · SmPC", "Summary of product characteristics · SmPC"),
+              "assessment_report": ("규제기관 평가보고서", "Regulatory assessment report"),
               "unknown": ("문서 유형 확인 필요", "Document family unconfirmed")}
     profile = {"schema_version": SCHEMA_VERSION, "family": family, "label_ko": labels[family][0], "label_en": labels[family][1],
                "ctd_numbering": family in {"ctd", "unknown"}, "checklist_applicable": family == "ctd",
