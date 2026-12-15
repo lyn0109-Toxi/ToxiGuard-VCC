@@ -17,7 +17,7 @@ from ctd_dissolution_evidence import reported_similarity_factors
 from ctd_metrics import extract_ctd_metrics
 from ctd_quality_insights import extract_quality_insights
 
-SCHEMA_VERSION = "ctd-outcomes-2026-12-14.2-nine-month"
+SCHEMA_VERSION = "ctd-outcomes-2026-12-14.3-regulatory-sources"
 MAX_SECTIONS = 500
 MAX_ROWS = 2000
 MAX_RECORDS = 4000
@@ -321,6 +321,14 @@ def _stability(metrics, sections):
 
 def _shelf_claims(section, row):
     text = row["text"]
+    label_duration = (section.get("document_family") == "regulatory_label"
+                      and section.get("source_number") == "6.3"
+                      and re.fullmatch(r"shelf[ -]?life", _text(section.get("title")), re.I)
+                      and re.fullmatch(_DURATION + r"\s*[.]?", text, re.I))
+    if label_duration:
+        # The heading supplies the explicit field, not a neighbouring study's
+        # duration. Keep the original value and heading evidence separately.
+        text = "Shelf life " + text
     output, spans = [], []
     for pattern in (_SHELF, _SHELF_REVERSED):
         for match in pattern.finditer(text):
@@ -340,7 +348,7 @@ def _shelf_claims(section, row):
             negated = bool(_SHELF_DENIED.search(reading))
             explicit_substance = bool(re.search(r"\bAPI\b|drug\s+substance|원료의약품", clause, re.I))
             explicit_product = bool(re.search(r"drug\s+product|finished\s+product|완제의약품|완제품", clause, re.I))
-            explicit_entity = "substance" if explicit_substance and not explicit_product else "product" if explicit_product and not explicit_substance else _entity(section)
+            explicit_entity = "product" if label_duration else "substance" if explicit_substance and not explicit_product else "product" if explicit_product and not explicit_substance else _entity(section)
             role = ""
             for candidate, pattern in (("reference_standard", r"reference\s+standard|working\s+standard|표준품"),
                                        ("reagent", r"\breagent\b|시약"), ("excipient", r"\bexcipient\b|부형제|첨가제"),
@@ -351,8 +359,10 @@ def _shelf_claims(section, row):
             output.append(_source(section, {**row, "id": _id(section.get("document_id"), row.get("source_ref"), match.span(), kind),
                                            "entity": explicit_entity, "entity_role": role,
                                            "claim_kind": kind, "claim_status": "not_established_as_stated" if negated else status,
-                                           "value_raw": match.group(0), "months": months, "duration_value": number,
-                                           "duration_unit": unit, "statement": clause[:2000], "regulatory_verification": "not_performed"}))
+                                           "value_raw": row["text"] if label_duration else match.group(0), "months": months, "duration_value": number,
+                                           "duration_unit": unit, "statement": row["text"] if label_duration else clause[:2000],
+                                           **({"source_document_kind": "regulatory_label", "heading_context": {"title": section.get("title"), "source_number": section.get("source_number"), "location": section.get("location"), "source_ref": deepcopy(section.get("source_ref", {}))}} if label_duration else {}),
+                                           "regulatory_verification": "not_performed"}))
     expiry = re.search(r"(?:expiry\s+date|expiration\s+date|사용\s*기한|유효\s*기한)\s*[:=]?\s*(\d{4}[-./]\d{1,2}[-./]\d{1,2})", text, re.I)
     if expiry and not re.search(r"reference\s+standard|working\s+standard|reagent|표준품|시약|인쇄|print(?:ing|ed)?|example|예시", text, re.I):
         try:
@@ -369,7 +379,7 @@ def _shelf_claims(section, row):
 
 def _conclusion(section, row, category):
     text = row["text"]
-    reading = _interpretation(text)
+    reading = _interpretation(row.get("conclusion_context", text))
     pattern = {"stability": _STABILITY_CONCLUSION, "bioequivalence": _BE_CONCLUSION, "dissolution": _DISS_CONCLUSION}.get(category)
     if pattern is None or not pattern.search(reading):
         return None
@@ -383,7 +393,8 @@ def _conclusion(section, row, category):
     guard_reading = re.sub(r"\bno\s+significant\s+changes?\b", "", reading, flags=re.I)
     residual_negation = bool(_RESIDUAL_NEGATION.search(guard_reading))
     affirmative = bool(_POSITIVE.search(reading))
-    uncertain = bool(_UNRESOLVED_LANGUAGE.search(reading) or _FUTURE.search(reading) or "?" in reading
+    uncertain = bool(row.get("development_goal_context") or _UNRESOLVED_LANGUAGE.search(reading) or _FUTURE.search(reading) or "?" in reading
+                     or re.search(r"\b(?:developed|designed|intended|aims?|objectives?|purpose)\b.{0,90}\b(?:to\s+be|to\s+demonstrate|bioequivalen|equivalen)|개발\s*목표|입증하기\s*위", reading, re.I)
                      or (not negative and not affirmative)
                      or re.search(r"\b(?:must|requires?|required|definitions?|defined|means)\b|정의|요구사항|필수\s*조건", reading, re.I)
                      or residual_negation and not negative
@@ -515,12 +526,16 @@ def build_ctd_outcomes(report, metrics=None, intelligence=None, document_data=No
         be_scope = bool(_BE.search(section_text))
         if be_scope:
             equivalence["bioequivalence"].extend(_be_records(section, rows, equivalence["unresolved"]))
-        for row in rows:
+        for row_index, row in enumerate(rows):
             text = row["text"]
             shelf["claims"].extend(_shelf_claims(section, row))
             if re.search(r"\b(?:store|storage conditions?|recommended storage)\b|보관\s*(?:조건|방법)|저장\s*(?:조건|방법)|보관한다|보관할", text, re.I) and not re.search(r"(?:stability|안정성)\s*(?:study|시험)\s*(?:storage|보관)", text, re.I):
                 shelf["storage_conditions"].append(_source(section, {**row, "statement": text[:1500], **_condition(text)}))
-            if stability_scope or _STABILITY.search(text):
+            assessment_condition = (section.get("document_family") == "assessment_report"
+                                    and _entity(section) in {"substance", "product"}
+                                    and bool(_condition(text)["temperatures"])
+                                    and bool(_condition(text)["humidities"]))
+            if stability_scope or _STABILITY.search(text) or assessment_condition:
                 condition = _condition(text)
                 stability["records"].append(_source(section, {**row, **condition,
                     "section_title": _text(section.get("title")), "record_kind": "stability_source_row",
@@ -534,7 +549,20 @@ def build_ctd_outcomes(report, metrics=None, intelligence=None, document_data=No
                         stability["statements"].append(conclusion)
             category = "bioequivalence" if _BE.search(text) else "dissolution" if _DISS.search(text) else ""
             if category:
-                conclusion = _conclusion(section, row, category)
+                # PDF wrapping can put a development objective on the preceding
+                # line. Preserve that guard within the same source page only.
+                contextual = row
+                context_rows = []
+                for previous in reversed(rows[max(0, row_index - 4):row_index]):
+                    if previous.get("source_ref", {}).get("page") != row.get("source_ref", {}).get("page") or re.search(r"[.!?]\s*$", previous["text"]):
+                        break
+                    context_rows.insert(0, previous)
+                context_text = " ".join(item["text"] for item in [*context_rows, row])
+                if context_rows and re.search(r"\b(?:developed|designed|intended|objective|purpose)\b", context_text, re.I):
+                    contextual = {**row, "conclusion_context": context_text,
+                                  "development_goal_context": True,
+                                  "context_source_refs": [deepcopy(item.get("source_ref", {})) for item in context_rows]}
+                conclusion = _conclusion(section, contextual, category)
                 if conclusion:
                     equivalence["statements"].append(conclusion)
     by_section = {s.get("id"): s for s in sections}

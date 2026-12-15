@@ -82,6 +82,24 @@ USP = ReferenceSource(
     "USPNF_M80812_05_01",
     Localized("정의", "Definition"),
 )
+USP_AMLODIPINE_BESYLATE = ReferenceSource(
+    Localized("USP–NF 암로디핀베실산염 원료 각조 공개 정의", "USP–NF Amlodipine Besylate public definition"),
+    "https://doi.usp.org/USPNF/USPNF_M3570_06_01.html", "USPNF_M3570_06_01",
+    Localized("DEFINITION 공개 미리보기", "DEFINITION public preview"),
+    "2023 (cited edition; public definition preview)",
+)
+USP_AMLODIPINE_TABLETS = ReferenceSource(
+    Localized("USP–NF 암로디핀베실산염 정 각조 공개 정의", "USP–NF Amlodipine Besylate Tablets public definition"),
+    "https://doi.usp.org/USPNF/USPNF_M3575_08_01.html", "USPNF_M3575_08_01",
+    Localized("DEFINITION 공개 미리보기", "DEFINITION public preview"),
+    "2020 (cited edition; public definition preview)",
+)
+FDA_NORVASC = ReferenceSource(
+    Localized("FDA · Norvasc 품목정보", "FDA · Norvasc product identity"),
+    "https://www.accessdata.fda.gov/scripts/cder/daf/index.cfm?event=overview.process&ApplNo=019787",
+    "NDA 019787", Localized("Products on NDA 019787", "Products on NDA 019787"),
+    "2026-12-14 (accessed; identity only)",
+)
 KR_TWYNSTA = ReferenceSource(
     Localized("식약처 트윈스타정 40/5 변경 검토서 보관본", "Archived MFDS Twynsta 40/5 review"),
     "https://common.health.kr/shared/docs/healthkr/approval_result/%ED%8A%B8%EC%9C%88%EC%8A%A4%ED%83%8040%2C5%20.pdf",
@@ -218,6 +236,36 @@ STARTER_CATALOG = (
         Localized("미국 공정서 참고값입니다. 적용할 품목과 관할의 승인 자료를 확인하세요.",
                   "US compendial reference. Confirm the approved documentation applicable to the product and jurisdiction."),
     ),
+    ProductReference(
+        "us-amlodipine-besylate-api-usp", Localized("암로디핀베실산염 원료 · USP–NF", "Amlodipine besylate drug substance · USP–NF"),
+        (AMLODIPINE_BESYLATE,), "", DRUG_SUBSTANCE, "US", "api",
+        ("Amlodipine Besylate API", "Amlodipine Besilate", "암로디핀베실산염 원료", "암로디핀 베실산염", "111470-99-6"),
+        "USPNF_M3570_06_01", USP_AMLODIPINE_BESYLATE,
+        (MethodReference(ASSAY, None, Localized("암로디핀베실산염 무수물 기준 97.0–102.0%", "97.0–102.0% amlodipine besylate on the anhydrous basis"),
+                         Localized("미국 원료 각조 공개 정의 · 염형·수화상태 별도 확인", "US drug-substance public definition · verify salt and hydration form"),
+                         USP_AMLODIPINE_BESYLATE),),
+        applicability=Localized("베실산염 원료의 공개 정의입니다. 암로디핀 유리염기·다른 염·S-암로디핀의 규격으로 대체하지 않습니다. 상세 시험법과 현행 완전 각조는 미확인입니다.",
+                                "Public definition for the besylate substance. Not a substitute for free-base, other salts or S-amlodipine specifications. Detailed procedures and the current full monograph are unconfirmed."),
+    ),
+    ProductReference(
+        "us-amlodipine-besylate-tablets-usp", Localized("암로디핀베실산염 정 · USP–NF", "Amlodipine Besylate Tablets · USP–NF"),
+        (AMLODIPINE_BESYLATE,), "", TABLET, "US", "product",
+        ("Amlodipine Besylate Tablets", "Amlodipine Tablets", "Amlodipine Besilate Tablets", "암로디핀정", "암로디핀베실산염정", "암로디핀 베실산염 정"),
+        "USPNF_M3575_08_01", USP_AMLODIPINE_TABLETS,
+        (MethodReference(ASSAY, None, Localized("암로디핀 유리염기 표시량 기준 90.0–110.0%", "90.0–110.0% of the labeled amount of amlodipine free base"),
+                         Localized("미국 단일 정제 각조 공개 정의 · 브랜드 승인규격 아님", "US single-active tablet public definition · not a brand's approved specification"),
+                         USP_AMLODIPINE_TABLETS),),
+        applicability=Localized("베실산염으로 공급되는 암로디핀의 표시량 기준입니다. 염 원료 칭량량과 구분합니다. 상세 시험법·국내 승인규격은 미확인입니다.",
+                                "The label claim is amlodipine supplied as besylate, distinct from salt mass weighed. Detailed procedures and local approved specifications are unconfirmed."),
+        route=ORAL, reference_type="compendial",
+    ),
+    *(ProductReference(
+        f"us-norvasc-019787-{strength.replace('.', '-')}", Localized("노바스크", "Norvasc"), (AMLODIPINE_BESYLATE,),
+        f"EQ {strength}MG BASE", TABLET, "US", "product", ("노바스크정", "노바스크 정"), "NDA 019787", FDA_NORVASC,
+        applicability=Localized("FDA 미국 품목 식별 정보입니다. 표시량은 암로디핀 유리염기 등가량이며 베실산염 칭량량이 아닙니다. 국내 동일명 품목의 허가나 출하 시험규격을 확인한 자료가 아닙니다.",
+                                "US FDA identity. Strength is the amlodipine free-base equivalent, not besylate mass. This does not establish Korean product approval or release specifications."),
+        route=ORAL, marketing_status=(Localized("처방의약품 · 2026-12-14 조회", "Prescription · accessed 2026-12-14"),),
+    ) for strength in ("2.5", "5", "10")),
     ProductReference(
         "kr-twynsta-40-5", Localized("트윈스타정", "Twynsta"), (TELMISARTAN, AMLODIPINE),
         "40 mg / 5 mg", Localized("이중정", "Bilayer tablet"), "KR", "product",
@@ -468,6 +516,31 @@ def related_ingredient_references(
     )
 
 
+# These are documentary cross-references, not chemical-name normalization.
+# Twynsta's cited product sources identify amlodipine as besylate while the
+# USP combination definition expresses its claim as amlodipine and lists the
+# besylate reference standard. Keep the separate API's salt/basis visible.
+_BESYLATE_API = "us-amlodipine-besylate-api-usp"
+_TWYNSTA_KEYS = frozenset(("kr-twynsta-40-5", "eu-twynsta", "us-twynsta-022401",
+                           "us-twynsta-022401-002", "us-twynsta-022401-003", "us-twynsta-022401-004"))
+_BESYLATE_SOURCE_KEYS = _TWYNSTA_KEYS | frozenset(("us-telmisartan-amlodipine-tablets-usp",))
+
+
+def cited_api_form_references(
+    matches: Iterable[ProductReference], catalog: Iterable[ProductReference],
+) -> tuple[ProductReference, ...]:
+    """Compare a separately cited salt API after the caller audits the source.
+
+    No imported identity, arbitrary amlodipine-containing product, other salt,
+    stereoisomer or third-active combination receives this relationship.
+    The caller must restrict ``matches`` to its unchanged audited records.
+    It does not assert a brand specification or supply a salt-to-base factor.
+    """
+    if not any(record.key in _BESYLATE_SOURCE_KEYS for record in matches):
+        return ()
+    return tuple(record for record in catalog if record.key == _BESYLATE_API and record.kind == "api")
+
+
 def related_compendial_references(
     matches: Iterable[ProductReference], catalog: Iterable[ProductReference],
 ) -> tuple[ProductReference, ...]:
@@ -487,5 +560,12 @@ def related_compendial_references(
 
     products = [record for record in matches if record.kind == "product" and record.reference_type != "compendial" and tablet(record)]
     ingredient_sets = {frozenset(_normalized(item.en) for item in record.ingredients) for record in products}
+    # FDA lists the actual besylate salt; the combination monograph expresses
+    # the same two label-claim moieties. Only the unchanged cited Twynsta
+    # records have this cross-reference. Never strip salt words generically.
+    audited = {record.key: record for record in STARTER_CATALOG}
+    if any(record.key in _TWYNSTA_KEYS and audited.get(record.key) == record for record in products):
+        ingredient_sets.add(frozenset((_normalized(TELMISARTAN.en), _normalized(AMLODIPINE.en))))
+        ingredient_sets.add(frozenset((_normalized(TELMISARTAN.en), _normalized(AMLODIPINE_BESYLATE.en))))
     return tuple(record for record in catalog if record.key not in direct_keys and record.reference_type == "compendial"
                  and tablet(record) and frozenset(_normalized(item.en) for item in record.ingredients) in ingredient_sets)

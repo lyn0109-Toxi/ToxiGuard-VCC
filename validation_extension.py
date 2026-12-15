@@ -704,13 +704,19 @@ def apply_validation_extension(app: Any) -> None:
         tables = _ensure_tables()
         for profile in PROFILES:
             df = tables[profile["key"]].copy()
-            df["Gate"] = df.apply(app.evaluate_rule, axis=1)
+            df["Gate"] = df.apply(app.evaluate_rule, axis=1) if len(df) else pd.Series(dtype="object")
             review_count = int((df["Gate"] == "Review").sum())
+            info_count = int((df["Gate"] == "Info").sum())
+            # Missing/informational rows cannot establish a passed test group.
+            # Partial numeric results also stay Info until every row is Pass.
+            all_pass = len(df) > 0 and bool(df["Gate"].eq("Pass").all())
             rows.append(
                 {
                     "Test item": _label(profile, "en"),
-                    "Gate": "Review" if review_count else "Pass",
+                    "Gate": "Review" if review_count else "Pass" if all_pass else "Info",
                     "Review items": review_count,
+                    "Info items": info_count,
+                    "Result rows": int(len(df)),
                     "Regulatory basis": profile["basis"],
                     "CTD update": profile["ctd"],
                 }
@@ -1341,7 +1347,7 @@ def apply_validation_extension(app: Any) -> None:
     def build_decision_packet(profile: dict[str, Any]) -> str:
         refresh_calculation_context()
         packet = original_build_decision_packet(profile)
-        summary = app.markdown_table(summary_frame(), ["Test item", "Gate", "Review items", "Regulatory basis", "CTD update"])
+        summary = app.markdown_table(summary_frame(), ["Test item", "Gate", "Review items", "Info items", "Result rows", "Regulatory basis", "CTD update"])
         q14_reviews = q14_report_frame(include_gate=True)
         q14_md = app.markdown_table(
             q14_reviews,
@@ -1379,6 +1385,10 @@ def apply_validation_extension(app: Any) -> None:
 
     app.initialize_state = initialize_state
     app.render_validation = render_validation
+    # The base memo must summarize the same active result tables as the UI.
+    # Otherwise its legacy example tables can still show Pass after clearing
+    # every result in the extension's native editor.
+    app.validation_summary_frame = summary_frame
     app.response_rows = response_rows
     app.build_decision_packet = build_decision_packet
     app._vcc_validation_extension_applied = True

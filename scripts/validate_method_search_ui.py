@@ -29,6 +29,8 @@ TABLET = "us-acetaminophen-tablets-usp"
 TELMI = "kr-telmisartan-api"
 TELMI_TABLET = "us-telmisartan-tablets-usp"
 COMBINATION = "us-telmisartan-amlodipine-tablets-usp"
+AMLODIPINE_API = "us-amlodipine-besylate-api-usp"
+AMLODIPINE_TABLET = "us-amlodipine-besylate-tablets-usp"
 
 
 def run(page: AppTest) -> AppTest:
@@ -107,6 +109,35 @@ def visible(page: AppTest) -> str:
 
 
 class MethodSearchUI(unittest.TestCase):
+    def test_besylate_api_can_be_compared_with_combination_without_changing_the_workspace(self):
+        page = start("트윈스타 40/5")
+        before = deepcopy(page.session_state[STATE_KEY])
+        self.assertIn(AMLODIPINE_API, summary(page)["linked_reference_ids"])
+        self.assertNotIn(AMLODIPINE_TABLET, summary(page)["linked_reference_ids"])
+        page.selectbox(key=widget_key(page, "api")).set_value(AMLODIPINE_API)
+        run(page)
+        matrix = graphic(page, "matrix")
+        self.assertIn('data-reference="' + AMLODIPINE_API + '"', matrix)
+        self.assertIn('data-reference="' + COMBINATION + '"', matrix)
+        self.assertIn("97.0–102.0", matrix)
+        self.assertIn("90.0–110.0", matrix)
+        self.assertIn("무수물", matrix)
+        self.assertIn("유리염기", matrix)
+        self.assertEqual(page.session_state[STATE_KEY], before)
+
+    def test_norvasc_search_uses_separate_api_and_single_tablet_references(self):
+        page = start("노바스크정5mg")
+        self.assertEqual(summary(page)["linked_reference_ids"], [AMLODIPINE_API, AMLODIPINE_TABLET])
+        self.assertNotIn(COMBINATION, summary(page)["linked_reference_ids"])
+        matrix = graphic(page, "matrix")
+        self.assertIn("97.0–102.0", matrix)
+        self.assertIn("90.0–110.0", matrix)
+        self.assertIn("유리염기", matrix)
+        self.assertEqual(page.session_state[STATE_KEY], workspace())
+        search(page, "S-Amlodipine")
+        self.assertFalse(summary(page)["linked_reference_ids"])
+        self.assertEqual(page.session_state[STATE_KEY], workspace())
+
     def test_real_search_form_connects_brand_to_api_and_tablet_criteria_without_editing_workspace(self):
         page = start()
         before = deepcopy(page.session_state[STATE_KEY])

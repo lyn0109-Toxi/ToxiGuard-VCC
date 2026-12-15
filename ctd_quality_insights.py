@@ -426,6 +426,126 @@ def _candidate(section: dict, row: dict, value: str, entity: str = "") -> dict:
             "entity_scope": entity or ("drug_substance" if _text(section.get("code")).startswith("3.2.S") else "drug_product" if _text(section.get("code")).startswith("3.2.P") else "unspecified")}
 
 
+def _label_data(sections: list[dict]) -> tuple[list[tuple], list[dict]]:
+    """Read explicit SmPC fields; study doses and names in prose are excluded.
+
+    Presentation context is reset by each numbered product-name heading, so
+    a multi-strength label keeps its individual compositions source scoped.
+    """
+    identities, composition, presentations = [], [], {}
+    for section in sections:
+        if section.get("document_family") != "regulatory_label" or section.get("kind") == "toc":
+            continue
+        number = section.get("source_number")
+        rows = [row for row in _rows(section) if row["complete"] and not row["ambiguous"]]
+        rows = [row for row in rows if row["text"].strip() and not re.fullmatch(r"\d+", row["text"].strip())]
+        body = [row for row in rows if not re.match(r"^\s*\d+(?:\.\d+)*\.?\s+", row["text"])]
+        document = section.get("document_id")
+        if number == "1":
+            presentations[document] = ""
+            if body and len(body[0]["text"].strip()) <= 180:
+                presentations[document] = body[0]["text"].strip()
+                identities.append(("product", _candidate(section, body[0], presentations[document], "drug_product"), section))
+        presentation = presentations.get(document, "")
+        if not presentation:
+            continue
+        if number == "3" and body and re.fullmatch(r"(?:film[- ]coated\s+)?(?:tablets?|capsules?|solution|suspension)", body[0]["text"].strip(), re.I):
+            identities.append(("dosage_form", _candidate(section, body[0], body[0]["text"].strip(), "drug_product"), section))
+        excipient_context = False
+        for row_index, row in enumerate(rows):
+            text = row["text"].strip()
+            if number == "2" and re.match(r"Excipient(?:\(s\)|s)?\s+with known effect", text, re.I):
+                excipient_context = True
+            if number == "2" and re.match(r"Each tablet contains\b", text, re.I):
+                source_rows = [row]
+                for following in rows[row_index + 1:row_index + 4]:
+                    if text.endswith(".") and text.count("(") == text.count(")"):
+                        break
+                    if (following["source_ref"].get("page") != row["source_ref"].get("page")
+                            or re.match(r"\s*(?:Each tablet|Excipient|For the full|\d+(?:\.\d+)*\.?\s+[A-Za-z])", following["text"], re.I)):
+                        break
+                    source_rows.append(following)
+                    text += " " + following["text"].strip()
+                if len(source_rows) > 1:
+                    row = {**row, "text": "\n".join(source["text"] for source in source_rows),
+                           "source_ref": {**row["source_ref"], "source_lines": [source["source_ref"] for source in source_rows],
+                                          "line_join": "same_page_wrapped_label_sentence"}}
+            contains = re.fullmatch(r"Each tablet contains\s+(.+?)\.", text, re.I) if number == "2" and text.count("(") == text.count(")") else None
+            components = []
+            if contains:
+                for part in re.split(r"\s+and\s+(?=\d)|,\s*(?=\d)", contains[1]):
+                    match = re.fullmatch(r"(?P<amount>\d+(?:\.\d+)?\s*(?:mg|g|[µμu]g|mcg))\s+(?P<component>[A-Za-z][A-Za-z0-9'() /,.-]{1,110}?)\.?", part.strip())
+                    if match:
+                        components.append((match["component"].strip().rstrip("."), match["amount"], "Excipient" if excipient_context else "Active ingredient"))
+            elif number == "6.1" and row in body and re.fullmatch(r"[A-Za-z][A-Za-z0-9'() /,–-]{1,119}", text):
+                components.append((text, "", "Excipient"))
+            for component, amount, role in components:
+                source = _candidate(section, row, component, "drug_product")
+                item = {key: deepcopy(value) for key, value in source.items() if key != "value"}
+                item.update(component=component, amount=amount, function=role, strength=presentation,
+                            section_id=section.get("id", ""), evidence_status="source_stated",
+                            record_scope="regulatory_label_composition")
+                composition.append(item)
+                if role == "Active ingredient":
+                    candidate = {**source, "strength": presentation, "identity_context": "regulatory_label_composition"}
+                    identities.append(("ingredient", candidate, section))
+                    identities.append(("strength", {**candidate, "value": amount, "entity_context": component}, section))
+    # Known-effect quantities and the full excipient list are complementary.
+    # Retain the quantity-bearing declaration when their literal names agree.
+    unique = {}
+    for item in composition:
+        key = (item["document_id"], item["strength"], item["component"].casefold(), item["function"])
+        if key not in unique or item["amount"]:
+            unique[key] = item
+    return identities[:MAX_IDENTITIES * len(IDENTITY_FIELDS)], list(unique.values())[:MAX_COMPOSITION]
+
+
+def _assessment_controls(section: dict, documents: dict) -> list[dict]:
+    """A public assessment's test list is a mention, never a release limit."""
+    if section.get("document_family") != "assessment_report" or _section_entity(section) == "unassigned":
+        return []
+    rows = _rows(section)
+    output = []
+    for index, row in enumerate(rows):
+        direct = re.search(r"specifications?\s+includes?\s+tests", row["text"], re.I)
+        additional = re.search(r"^\s*[A-Za-z][A-Za-z -]{1,70}\s+is tested according to specifications", row["text"], re.I)
+        if not row["complete"] or row["ambiguous"] or not (direct or additional):
+            continue
+        parts = []
+        for candidate in rows[index:index + 8]:
+            if not candidate["complete"] or candidate["ambiguous"] or candidate["source_ref"].get("page") != row["source_ref"].get("page"):
+                break
+            if parts and not candidate["text"].strip():
+                break
+            if parts and additional and re.match(r"\s*(?:Stability\s+data|Batch\s+analysis\s+data|Based\s+on|No\s+significant\s+change)\b", candidate["text"], re.I):
+                break
+            parts.append(candidate)
+            if (direct and re.search(r"\.(?:\s|$)", candidate["text"])) or (additional and re.search(r"additionally tested\s*:.*\.(?:\s|$)", " ".join(p["text"] for p in parts), re.I)):
+                break
+        statement = " ".join(part["text"].strip() for part in parts)
+        match = re.search(r"specifications?\s+includes?\s+tests\s+(?:by validated methods\s+)?for\s+(.+?)(?:\.(?:\s|$)|$)", statement, re.I) if direct else re.search(r"parameters are additionally tested\s*:\s*(.+?)(?:\.(?:\s|$)|$)", statement, re.I)
+        if not match:
+            continue
+        source = {**row, "entity": _section_entity(section), "source_ref": {**row["source_ref"], "source_lines": [p["source_ref"] for p in parts]}}
+        analyte_match = re.match(r"\s*([A-Za-z][A-Za-z -]{1,70}?)\s+(?:specifications?|is tested)", statement, re.I)
+        analyte = analyte_match[1].strip() if analyte_match and _section_entity(section) == "substance" else ""
+        for raw in re.split(r",\s*(?![^()]*\))|\s+and\s+(?![^()]*\))", match[1]):
+            raw = re.sub(r"^and\s+", "", raw.strip(), flags=re.I)
+            if not raw or len(raw) > 150:
+                continue
+            method = re.search(r"\(([^()]{1,50})\)\s*$", raw)
+            test = raw[:method.start()].strip() if method else raw
+            incomplete_method = raw.count("(") != raw.count(")")
+            if incomplete_method:
+                test, method = raw.split("(", 1)[0].strip(), None
+            control = _base_control(section, source, documents, (index, test))
+            control.update(test=test, method=method[1] if method else "", excerpt="\n".join(p["text"] for p in parts),
+                           analyte=analyte, method_text_incomplete=incomplete_method,
+                           record_kind="narrative_test_mention", record_scope="public_assessment_summary", evidence_status="mentioned")
+            output.append(control)
+    return output
+
+
 def _short_product_name(value: str) -> str:
     if len(value) <= 240 and value.count("(") == value.count(")") and value.count("（") == value.count("）"):
         return value
@@ -725,6 +845,8 @@ def _identities(report: dict, sections: list[dict], composition: list[dict]) -> 
         add(field, candidate, section, pdf_passport=True)
     for field, candidate, section in _ctd_product_headers(sections):
         add(field, candidate, section, pdf_passport=True)
+    for field, candidate, section in _label_data(sections)[0]:
+        add(field, candidate, section, pdf_passport=True)
     for item in composition:
         if not isinstance(item, dict) or not _ACTIVE_ROLE.fullmatch(_text(item.get("function"))):
             continue
@@ -752,6 +874,7 @@ def extract_quality_insights(report: dict, metrics: list[dict]) -> dict:
     if len(metrics) > MAX_CONTROLS:
         limitations.append(f"입력 수치 결과는 {MAX_CONTROLS}행 범위로 제한했습니다.")
     composition = _compositions(report, sections, limitations)
+    composition.extend(_label_data(sections)[1][:max(0, MAX_COMPOSITION - len(composition))])
     output = {"identity": _identities(report, sections, composition), "composition": composition,
               "controls": [], "limitations": limitations}
     if isinstance(report.get("composition"), list) and len(report["composition"]) > MAX_COMPOSITION:
@@ -794,6 +917,7 @@ def extract_quality_insights(report: dict, metrics: list[dict]) -> dict:
                 limitations.append(f"관리항목은 최대 {MAX_CONTROLS}행까지 표시하며 추가 행은 원문에서 확인해야 합니다.")
                 break
             output["controls"].append(control)
+        output["controls"].extend(_assessment_controls(section, documents)[:max(0, MAX_CONTROLS - len(output["controls"]))])
         if len(output["controls"]) >= MAX_CONTROLS:
             break
     if not output["controls"]:

@@ -143,7 +143,7 @@ def _state(section: dict, rows: list[dict]) -> str:
 
 
 def _title(section: dict, topics: list[dict], lang: str) -> str:
-    if section.get("document_family") in {"ib", "protocol", "quality_document", "amendment", "template"} and section.get("title"):
+    if section.get("document_family") in {"ib", "protocol", "quality_document", "amendment", "template", "regulatory_label", "assessment_report"} and section.get("title"):
         return ((section.get("source_number", "") + " · ") if section.get("source_number") else "") + _text(section["title"])[:240]
     code = _text(section.get("code"))
     valid = re.fullmatch(r"[1-5](?:\.[A-Z0-9]{1,3}){0,5}", code, re.I)

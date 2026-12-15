@@ -193,9 +193,9 @@ def _source_title(line: str) -> bool:
 def _quality_scope(text: str, location: str, reference: dict) -> dict | None:
     """Explicit source roles only; never invent a CTD code for legacy headings."""
     value = re.sub(r"^\s*\d+(?:\.\d+)*\.?\s*", "", text).strip()
-    substance = bool(re.fullmatch(r"원료(?:의약품)?|drug substance|API", value, re.I)
+    substance = bool(re.fullmatch(r"원료(?:의약품)?|drug substance|active substance|API", value, re.I)
                      or re.search(r"(?:원료(?:의약품)?의?\s*(?:시험기준|규격)|\(원료\)|drug substance.{0,35}specifications?)", value, re.I))
-    product = bool(re.fullmatch(r"완제(?:의약품)?|완제품|drug product", value, re.I)
+    product = bool(re.fullmatch(r"완제(?:의약품)?|완제품|drug product|finished medicinal product", value, re.I)
                    or re.search(r"원료약품\s*(?:및\s*그\s*)?분량|완제(?:의약품)?\s*(?:시험기준|규격)|drug product.{0,35}specifications?", value, re.I)
                    or (len(value) <= 150 and re.search(r"[A-Z]{2,10}[- ]\d{2,10}\s*(?:주|정|캡슐|tablets?|injection)(?:\s|\d|$)", value, re.I)))
     if substance == product:
@@ -349,7 +349,7 @@ def _sections(doc: dict, units: list[dict], budget: dict) -> list[dict]:
                     quality_scope = declared
                     if type(level) is int:
                         quality_level = level
-                elif re.search(r"(?:비임상|전임상|독성|임상시험|nonclinical|toxicology|clinical stud)", piece["heading_text"], re.I):
+                elif re.search(r"(?:비임상|전임상|독성|임상시험|non[- ]?clinical|preclinical|toxicolog\w*|clinical\s+(?:stud|aspects|safety|efficacy))", piece["heading_text"], re.I):
                     quality_scope = None
                 elif piece.get("code", "").startswith(("3.2.S", "2.3.S")):
                     quality_scope = {"entity": "substance", "status": "explicit_heading", "evidence": {"text": piece["heading_text"], "location": location, "source_ref": deepcopy(reference)}}

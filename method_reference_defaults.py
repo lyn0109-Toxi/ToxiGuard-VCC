@@ -18,7 +18,7 @@ from analytical_intake import Q6A_URL
 from analytical_workspace import CATALOG, blank_test, refresh_reviews, select_tests
 from fda_reference_catalog import (
     AMLODIPINE, ASSAY, Localized, MethodReference, ProductReference, ReferenceSource,
-    STARTER_CATALOG, TABLET, TELMISARTAN,
+    STARTER_CATALOG, TABLET, TELMISARTAN, cited_api_form_references,
 )
 from dp_method_sources import ADDITIONAL_DP_REFERENCES, ADDITIONAL_DP_AUDITS
 from who_dp_source import WHO_DP_REFERENCES, WHO_DP_AUDITS
@@ -80,7 +80,7 @@ SUPPLEMENTS = (
     ProductReference("us-telmisartan-amlodipine-tablets-usp", Localized("텔미사르탄·암로디핀 정 · USP–NF", "Telmisartan and Amlodipine Tablets · USP–NF"),
                      (TELMISARTAN, AMLODIPINE), "", TABLET, "US", "product",
                      ("Telmisartan and Amlodipine Tablets", "텔미사르탄암로디핀정"), "", USP_COMBINATION,
-                     (MethodReference(ASSAY, None, Localized("텔미사르탄·암로디핀 각각 표시량 기준 90.0–110.0%", "Each of telmisartan and amlodipine: 90.0–110.0% of label claim"),
+                     (MethodReference(ASSAY, None, Localized("텔미사르탄·암로디핀 각각 표시량 기준 90.0–110.0% (암로디핀은 유리염기 기준)", "Each of telmisartan and amlodipine: 90.0–110.0% of label claim (amlodipine as free base)"),
                                       Localized("미국 복합정 각조 공개 정의", "US combination-tablet monograph public definition"), USP_COMBINATION),), reference_type="compendial"),
 )
 SUPPLEMENTS = (*SUPPLEMENTS, *ADDITIONAL_DP_REFERENCES, *WHO_DP_REFERENCES)
@@ -98,13 +98,18 @@ AUDITS = {
                                          "Resolution ≥3.0; related substance II symmetry 0.9–1.5; six standard injections RSD ≤5.0%. Separate from method-precision validation.")}},
     "us-telmisartan-api-usp": {"edition": "2020 (cited edition; public definition preview)", "basis": {"assay": "dried_basis"},
         "criteria": {"assay": [{"analyte": "telmisartan", "lower": 98.0, "upper": 102.0, "unit": "%", "basis": "dried_basis"}]}},
+    "us-amlodipine-besylate-api-usp": {"edition": "2023 (cited edition; public definition preview)", "basis": {"assay": "anhydrous_basis"},
+        "criteria": {"assay": [{"analyte": "amlodipine_besylate", "lower": 97.0, "upper": 102.0, "unit": "%", "basis": "anhydrous_basis"}]}},
+    "us-amlodipine-besylate-tablets-usp": {"edition": "2020 (cited edition; public definition preview)", "basis": {"assay": "amlodipine_free_base_label_claim"},
+        "criteria": {"assay": [{"analyte": "amlodipine", "lower": 90.0, "upper": 110.0, "unit": "%", "basis": "amlodipine_free_base_label_claim"}]}},
     "us-acetaminophen-api-usp": {"edition": "2022 (cited edition; public definition preview)", "basis": {"assay": "dried_basis"},
         "criteria": {"assay": [{"analyte": "acetaminophen", "lower": 98.0, "upper": 102.0, "unit": "%", "basis": "dried_basis"}]}},
     "us-acetaminophen-tablets-usp": {"edition": "2021 (cited edition; public definition preview)", "basis": {"assay": "label_claim"},
         "criteria": {"assay": [{"analyte": "acetaminophen", "lower": 90.0, "upper": 110.0, "unit": "%", "basis": "label_claim"}]}},
     "us-telmisartan-tablets-usp": {"basis": {"assay": "label_claim"}, "criteria": {"assay": [{"analyte": "telmisartan", "lower": 90.0, "upper": 110.0, "unit": "%", "basis": "label_claim"}]}},
     "us-telmisartan-amlodipine-tablets-usp": {"basis": {"assay": "label_claim_per_active"}, "criteria": {"assay": [
-        {"analyte": analyte, "lower": 90.0, "upper": 110.0, "unit": "%", "basis": "label_claim_per_active"} for analyte in ("telmisartan", "amlodipine")]}},
+        {"analyte": "telmisartan", "lower": 90.0, "upper": 110.0, "unit": "%", "basis": "label_claim_per_active"},
+        {"analyte": "amlodipine", "lower": 90.0, "upper": 110.0, "unit": "%", "basis": "amlodipine_free_base_label_claim"}]}},
 }
 AUDITS.update(ADDITIONAL_DP_AUDITS)
 AUDITS.update(WHO_DP_AUDITS)
@@ -197,6 +202,10 @@ def _related(context: dict, catalog: tuple[ProductReference, ...]) -> tuple[Prod
                (frozenset(_norm(ingredient.en) for ingredient in record.ingredients) in ingredient_sets
                 if record.kind == "product" else
                 len(record.ingredients) == 1 and _norm(record.ingredients[0].en) in ingredient_names)]
+    trusted = [record for record in exact if record in (*STARTER_CATALOG, *SUPPLEMENTS)]
+    for record in cited_api_form_references(trusted, catalog):
+        if record not in related:
+            related.append(record)
     selected = [record for record in related if record.methods or record in exact or record.jurisdiction == "KR"]
     if not any(record.kind == "product" for record in selected):
         selected += [record for record in related if record.kind == "product"][:1]

@@ -14,7 +14,7 @@ import re
 from unicodedata import normalize
 
 from fda_reference_catalog import (
-    STARTER_CATALOG, ProductReference, related_compendial_references, related_ingredient_references,
+    STARTER_CATALOG, ProductReference, cited_api_form_references, related_compendial_references, related_ingredient_references,
     search_ingredients, search_references,
 )
 from method_reference_defaults import SUPPLEMENTS, profile_from_reference
@@ -144,18 +144,23 @@ def build_method_lookup(query, catalog, lang="ko", selected_product=None) -> dic
     groups.discard(frozenset())
     active_names = frozenset(name for group in groups for name in group)
     related_api = related_ingredient_references(query, tuple(matched), catalog) if matched else ()
+    # A cited brand/source can point to a separately named API salt without
+    # treating a neutral ingredient name as that salt during exact seeding.
+    source_records = [record for record in (products or direct_monographs)
+                      if _actives(record) in groups and _AUDITED_RECORDS.get(record.key) == record]
+    form_api_keys = {record.key for record in cited_api_form_references(source_records, catalog)}
     candidates = []
     if matched and not invalid:
         for record in (*catalog, *related_api):
             actives = _actives(record)
-            if record.kind == "api" and len(actives) == 1 and actives <= active_names:
+            if record.kind == "api" and len(actives) == 1 and (actives <= active_names or record.key in form_api_keys):
                 candidates.append(record)
         # Existing compendial discovery enforces exact ingredient sets and
         # conventional-tablet compatibility for each product independently.
         product_monographs = related_compendial_references(products, catalog)
         permitted = {record.key for record in product_monographs}
         for record in catalog:
-            if record.kind != "product" or _actives(record) not in groups:
+            if record.kind != "product" or (_actives(record) not in groups and record.key not in permitted):
                 continue
             if _compendial(record):
                 if products:
