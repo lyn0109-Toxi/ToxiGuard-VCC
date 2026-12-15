@@ -2827,7 +2827,7 @@ def render_landing() -> None:
 def render_shell_sidebar(lang: str, *, show_home: bool = True) -> None:
     """Common controls without initializing example or private review data."""
     with st.sidebar:
-        st.html('<div class="vcc-sidebar-brand"><span class="vcc-brand-mark" aria-hidden="true"></span><div>ToxiGuard VCC<small>WITH NORA</small></div></div>')
+        st.html('<div class="vcc-sidebar-brand"><span class="vcc-brand-mark" aria-hidden="true"></span><div>ToxiGuard VCC<span class="vcc-brand-fullname">Validation &amp; CMC Review</span><small>WITH NORA</small></div></div>')
         if show_home:
             st.button('시작 화면' if lang=='ko' else 'Home',key='workspace_home',icon=':material/home:',on_click=go_to_landing,width='stretch')
         render_language_selector(lang)

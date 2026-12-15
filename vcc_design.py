@@ -45,6 +45,7 @@ h1,h2,h3,h4 {letter-spacing:-.035em; word-break:keep-all;}
 .vcc-workspace-header .vcc-brand {font-size:1.38rem;}
 .vcc-workspace-header h1 {font-size:inherit; font-weight:inherit; color:inherit; letter-spacing:inherit; line-height:1.3; margin:0; padding:0;}
 .vcc-brand-copy small {display:block; margin-top:3px; font-size:.72rem; font-weight:450; color:var(--vcc-muted); letter-spacing:.015em;}
+.vcc-sidebar-brand .vcc-brand-fullname {display:block; margin-top:3px; font-size:.72rem; font-weight:500; line-height:1.5; color:#456d62; letter-spacing:0; white-space:normal;}
 .vcc-workspace-note {font-size:.8rem; color:var(--vcc-muted); display:flex; align-items:center; gap:8px;}
 .vcc-workspace-note::before {content:""; width:16px; height:1px; background:#83a9ad;}
 .vcc-guidance {border:1px solid #d6e7e4; border-left:3px solid #13867b; padding:14px 18px; margin:5px 0 18px; border-radius:0 12px 12px 0; background:#f0f8f6; color:var(--vcc-ink);}
