@@ -10,7 +10,7 @@ from hashlib import sha256
 import re
 import unicodedata
 
-BUILD = "clinical-documents-2026-12-12.1"
+BUILD = "clinical-documents-2026-12-14.2-study-plan"
 MAX_FACTS_PER_DOCUMENT = 1600
 MAX_FACTS = 16000
 MAX_FIELD_CHARS = 2000
@@ -53,6 +53,192 @@ _DATA = re.compile(r"\d\s*(?:mg|µg|μg|ng|mL|%|명|마리|건|일|개월|years?
 _RESULT = re.compile(r"결과|관찰|나타|확인되|보고되|증가|감소|유의|result|observed|reported|demonstrated|showed|found", re.I)
 _MEANINGFUL = re.compile(r"작용|억제|효력|독성|괴사|표적장기|이상반응|부작용|금기|내약|발암|유전독성|기전|안전성|pharmacolog|mechanism|inhibit|necrosis|target organ|adverse|contraindicat|tolerabil|toxicity", re.I)
 _TOC = re.compile(r"\.{3,}\s*\d+\s*$|^\s*(?:Table of contents|Contents|목\s*차)\s*$", re.I)
+_TOC_SECTION = re.compile(r"목\s*차|(?:table of contents|list of (?:tables|figures)|(?:tables?|figures?)\s+(?:list|contents))", re.I)
+
+# This is a reading schema, not a required CTA submission checklist. In
+# particular, an imported protocol describes intended conduct, not completed
+# clinical observations. Every value below retains its source and context.
+PLAN_FIELDS = (
+    ("study_title", "시험 제목", "Study title", r"study title|trial title|protocol title|시험\s*(?:제목|명칭)|임상시험\s*(?:제목|명칭)"),
+    ("study_id", "시험 번호", "Study ID", r"protocol\s*(?:id|no\.?|number)|study\s*(?:id|no\.?|number)|시험\s*번호|계획서\s*번호|임상시험\s*번호"),
+    ("phase", "임상 단계", "Study phase", r"study phase|trial phase|phase|임상\s*(?:시험\s*)?단계|시험\s*단계|임상시험의\s*단계"),
+    ("indication", "대상 질환", "Indication", r"indication|target disease|disease|적응증|대상\s*질환|대상\s*질병"),
+    ("objective", "시험 목적", "Objectives", r"(?:primary |secondary )?objectives?|purpose|시험\s*목적|임상시험(?:의)?\s*목적|일차\s*목적|이차\s*목적"),
+    ("design", "시험 설계", "Study design", r"(?:study|trial) design|design|시험\s*설계|임상시험(?:의)?\s*(?:설계|방법)|연구\s*설계"),
+    ("population", "시험 대상", "Population", r"study population|target population|population|study subjects|시험\s*대상자|시험\s*대상|연구\s*대상|대상자"),
+    ("sample_size", "대상자 수", "Sample size", r"(?:planned |total |target )?(?:sample size|number of (?:subjects|patients|participants))|대상자\s*수|시험\s*대상자\s*수|목표\s*(?:대상자\s*수|예수)|예상\s*(?:대상자\s*수|시험대상자\s*수)|피험자\s*수"),
+    ("arms", "시험군·대조군", "Treatment arms", r"(?:treatment|study|trial) (?:arms?|groups?)|arms?|cohorts?|시험군(?:\s*및\s*대조군)?|투여군|시험\s*군|대조군|코호트|군\s*구성"),
+    ("dose", "투여량", "Dose", r"doses?|dosage|dose levels?|투여량|투여\s*용량|용량"),
+    ("route", "투여경로", "Route", r"route(?: of administration)?|투여\s*경로"),
+    ("schedule", "투여 일정", "Dosing schedule", r"dosing (?:schedule|regimen|frequency)|treatment regimen|regimen|frequency|투여\s*(?:일정|계획|방법|간격|횟수)|용법(?:\s*및\s*용량)?"),
+    ("duration", "시험·투여 기간", "Duration", r"(?:study|trial|treatment|dosing|follow.up) duration|duration|treatment period|dosing period|시험\s*기간|투여\s*기간|추적\s*(?:관찰\s*)?기간|임상시험(?:의)?\s*기간"),
+    ("primary_endpoint", "일차 평가변수", "Primary endpoints", r"primary (?:endpoints?|outcomes?|efficacy (?:endpoints?|variables?))|일차\s*(?:평가변수|평가\s*변수|평가항목|유효성\s*평가변수|유효성\s*평가)|1차\s*평가\s*(?:변수|항목)"),
+    ("secondary_endpoint", "이차 평가변수", "Secondary endpoints", r"secondary (?:endpoints?|outcomes?|efficacy (?:endpoints?|variables?))|이차\s*(?:평가변수|평가\s*변수|평가항목|유효성\s*평가변수|유효성\s*평가)|2차\s*평가\s*(?:변수|항목)"),
+    ("inclusion", "선정 기준", "Inclusion criteria", r"inclusion criteria|eligibility criteria|선정\s*기준|포함\s*기준|선택\s*기준"),
+    ("exclusion", "제외 기준", "Exclusion criteria", r"exclusion criteria|제외\s*기준"),
+    ("safety_monitoring", "안전성 평가·모니터링", "Safety monitoring", r"safety (?:monitoring|assessments?|endpoints?|variables?)|adverse event monitoring|안전성\s*(?:평가|평가변수|평가항목|모니터링)|안전성\s*평가\s*(?:변수|항목)|이상반응\s*(?:관찰|모니터링)"),
+    ("stopping_rules", "중단·탈락 기준", "Stopping and withdrawal rules", r"stopping (?:rules?|criteria)|discontinuation criteria|withdrawal criteria|중단\s*기준|중지\s*기준|탈락\s*기준|중도\s*(?:탈락|중지|중단)\s*(?:기준|및\s*탈락기준)"),
+    ("statistics", "통계·분석 계획", "Statistical analysis", r"statistical (?:analysis(?: plan)?|methods?|considerations)|analysis populations?|통계\s*(?:분석(?:\s*방법)?|방법|분석계획)|통계학적\s*(?:분석|분석방법|고려)|분석\s*(?:대상군|집단)"),
+    ("visits", "방문·평가 일정", "Visits and assessments", r"schedule of (?:events|assessments|visits)|visit schedule|study schedule|방문\s*일정|평가\s*일정|시험\s*일정|방문별\s*검사"),
+    ("consent", "동의·윤리", "Consent and ethics", r"informed consent|ethical considerations|ethics|시험대상자\s*동의|피험자\s*동의|동의서|윤리적\s*고려"),
+)
+_PLAN_LABEL = {key: re.compile(r"^(?:"+pattern+r")(?:\s*\([^\n]{0,80}\))?$", re.I)
+               for key, _, _, pattern in PLAN_FIELDS}
+_PLAN_BACKGROUND = re.compile(r"background|literature|previous studies|prior studies|clinical experience|study results|trial results|임상\s*경험|선행\s*(?:시험|연구)|문헌|시험\s*결과|임상시험\s*결과", re.I)
+_PLAN_RESULTS = re.compile(r"^\s*(?:results?|clinical results?|study results?|trial results?|결과|임상시험\s*결과)\s*$", re.I)
+MAX_PLAN_FACTS = 400
+
+
+def _plan_field(label):
+    value = re.sub(r"^\s*(?:#{1,6}\s*|\d+(?:\.\d+)*[.)]?\s+)", "", _normal(label)).strip(" :：\t")
+    return next((key for key, expression in _PLAN_LABEL.items() if expression.fullmatch(value)), None)
+
+
+def _plan_lines(section):
+    """Use complete imported lines only; a clipped line supplies no field."""
+    for line in section.get("line_sources", []):
+        if line.get("complete") is False or line.get("trailing_line_incomplete"):
+            continue
+        text = _normal(line.get("text")).strip()
+        if text and not _TOC.search(text) and len(text) <= 8000:
+            yield line, text
+
+
+def _build_study_plan(doc, sections):
+    family = doc.get("profile", {}).get("family")
+    by_key = {key: {"key": key, "label_ko": ko, "label_en": en, "facts": [], "status": "not_identified_in_import"}
+              for key, ko, en, _ in PLAN_FIELDS}
+    seen, limited, count = set(), False, 0
+    def put(key, value, section, line, context=None, mode="explicit_plan_label", source_label=""):
+        nonlocal count, limited
+        value = value.strip()
+        declared_unit = ""
+        unit_match = re.search(r"\(([^()]*)\)\s*$", source_label)
+        if unit_match and key in {"dose", "duration"}:
+            candidate = unit_match[1].strip()
+            if re.fullmatch(r"(?:[µμu]?g|mg|ng|g)(?:\s*/\s*kg)?(?:\s*/\s*(?:day|d))?|days?|weeks?|months?|일|주|개월", candidate, re.I):
+                declared_unit = candidate
+                if re.fullmatch(r"[<>≤≥]?\s*\d+(?:\.\d+)?(?:\s*(?:,|/|–|-)\s*\d+(?:\.\d+)?)*", value):
+                    value += " "+declared_unit
+        if not value or len(value) > MAX_FIELD_CHARS or _TOC.search(value):
+            if len(value) > MAX_FIELD_CHARS: limited = True
+            return
+        token = (section.get("id"), line.get("location"), key, value)
+        if token in seen: return
+        if count >= MAX_PLAN_FACTS:
+            limited = True
+            return
+        seen.add(token); count += 1
+        state = "not_reported_as_stated" if _ABSENT.search(value) else "literature_or_citation" if _LITERATURE.search(value) else "planned_as_stated"
+        ref = deepcopy(line.get("source_ref", section.get("source_ref", {})))
+        fact = {"id": "plan_"+sha256(repr(token).encode()).hexdigest()[:16], "key": key,
+                "label_ko": by_key[key]["label_ko"], "label_en": by_key[key]["label_en"],
+                "value": value, "summary_ko": value, "summary_en": value,
+                "state": state, "document_id": doc.get("id"), "document_name": doc.get("name"),
+                "section_id": section.get("id"), "heading": section.get("title", ""),
+                "location": line.get("location", section.get("location", "")), "source_ref": ref,
+                "source_text": _normal(line.get("text")), "attribution": mode,
+                "ocr_unverified": _ocr(ref), "context_refs": [deepcopy(context)] if context else [],
+                "source_label": source_label, "declared_unit": declared_unit}
+        if context: fact["ocr_unverified"] |= _ocr(context)
+        by_key[key]["facts"].append(fact)
+        by_key[key]["status"] = "source_statements"
+    for section in sections:
+        if section.get("kind") == "toc" or _TOC_SECTION.search(_normal(section.get("title"))) or section.get("evidence_status") in {"toc_only", "cross_reference_only"}:
+            continue
+        heading = _normal(section.get("title"))
+        if _PLAN_BACKGROUND.search(heading) or _PLAN_RESULTS.fullmatch(heading):
+            continue
+        heading_key = _plan_field(heading)
+        # IB chapters about completed human studies are not protocol plans.
+        eligible = family in {"protocol", "template"} or (family in {"ib", "amendment"} and bool(_TOPIC["development"].search(heading)))
+        if not eligible: continue
+        lines = list(_plan_lines(section))
+        active_key, active_context, table_header, table_scope = heading_key, None, None, None
+        if heading_key:
+            active_context = {"text": heading, "location": section.get("location", ""), "source_ref": deepcopy(section.get("source_ref", {}))}
+        for line, raw in lines:
+            without_number = re.sub(r"^\s*\d+(?:\.\d+)*[.)]?\s+", "", raw).strip()
+            if without_number == heading: continue
+            cells = [v.strip() for v in re.split(r"\t|\|", raw.strip("|"))]
+            ref = line.get("source_ref", {})
+            scope = (ref.get("format"), ref.get("page"), ref.get("table"), ref.get("sheet"))
+            if table_scope != scope: table_header = None
+            # Header mapping is used only for a physical source table with the
+            # exact number of cells. No merged/empty cell is filled by position.
+            keys = [_plan_field(v) for v in cells]
+            if ref.get("table") is not None and sum(k is not None for k in keys) >= 2:
+                table_header, table_scope = (keys, deepcopy(line)), scope
+                continue
+            if table_header and len(cells) == len(table_header[0]):
+                labels = [v.strip() for v in re.split(r"\t|\|", table_header[1]["text"].strip("|"))]
+                for key, value, label in zip(table_header[0], cells, labels):
+                    if key and value: put(key, value, section, line, table_header[1], "explicit_plan_table_header", label)
+                continue
+            if len(cells) == 2 and keys[0] and cells[1]:
+                put(keys[0], cells[1], section, line, source_label=cells[0])
+                active_key = None
+                continue
+            pairs = re.split(r"[;；]\s*(?=[^:：=;；]{1,85}[:：=])", raw)
+            labelled = False
+            for pair in pairs:
+                match = re.match(r"^([^:：=]{1,110})\s*[:：=]\s*(.+)$", pair)
+                key = _plan_field(match[1]) if match else None
+                if key:
+                    put(key, match[2], section, line, source_label=match[1]); labelled = True
+            if labelled:
+                active_key = None
+                continue
+            local_heading = _plan_field(raw)
+            if local_heading:
+                active_key = local_heading
+                active_context = {"text": raw, "location": line.get("location", ""), "source_ref": deepcopy(ref)}
+                continue
+            # A different heading must end the preceding field's scope.
+            if re.match(r"^\s*(?:#{1,6}\s+|\d+(?:\.\d+)*[.)]\s+)", raw) and not re.search(r"\d\s*(?:mg|명|subjects|patients)\b", raw, re.I):
+                active_key = None
+            if active_key:
+                put(active_key, raw, section, line, active_context, "explicit_plan_heading")
+                continue
+            # Only complete source statements supply these unlabelled synopsis
+            # facts; no sample size, arm allocation or phase is calculated.
+            patterns = {
+                "sample_size": r"(?:\b(?:total of|enrol\w*|recruit\w*|randomiz\w*)\b.{0,55}\b\d+\s+(?:healthy\s+)?(?:subjects|patients|participants)\b|(?:총|전체|목표)\s*\d+\s*명)",
+                "design": r"randomi[sz]ed|double[- ]blind|single[- ]blind|placebo[- ]controlled|open[- ]label|crossover|parallel[- ]group|무작위|이중\s*눈가림|단일\s*눈가림|공개\s*임상|교차\s*설계",
+                "safety_monitoring": r"(?:monitor|assess).{0,50}(?:adverse events|vital signs|ECG)|(?:이상반응|활력징후|심전도).{0,30}(?:모니터링|평가|관찰)",
+            }
+            if len(raw) <= 1000 and not _LITERATURE.search(raw):
+                # Extract only explicit spans from a prospective sentence.
+                # Subject/phase/purpose remain distinct rather than copying the
+                # same long paragraph into several labels or deriving a plan.
+                phase = re.search(r"\bphase\s*(?:[1-4](?:[ab]|/[1-4])?|I{1,3}V?|IV)\b|(?:제\s*)?[1-4ⅠⅡⅢⅣ]\s*상(?=\s*(?:임상|시험))", raw, re.I)
+                if phase: put("phase", phase[0], section, line, mode="explicit_plan_statement")
+                population = re.search(r"((?:건강한\s*)?(?:[가-힣]+\s*){0,4}(?:환자군|환자|남성|여성|성인|자원자|지원자))\s*(?:을|를)\s*대상(?:으로|으로\s*하여)", raw)
+                if not population:
+                    population = re.search(r"\b(?:in|among|enrol\w*|recruit\w*)\s+(?:\d+\s+)?((?:(?:healthy|adult|postmenopausal|male|female)\s+){0,4}(?:subjects|participants|volunteers|patients)(?:\s+with\s+[^.;]{1,70})?)", raw, re.I)
+                if population:
+                    population_value = re.split(r"(?:이용|사용)하여\s*|(?:용량\s*)?범위에서\s*", population[1])[-1].strip()
+                    put("population", population_value, section, line, mode="explicit_plan_statement")
+                objective = re.search(r"((?:안전성|내약성|유효성|약동학|약력학)[^.!?;]{0,100}?(?:평가|비교|확인)(?:\s*등)?)(?=\s*(?:를|을|하고|하는|할|하여|하기|하고자|함))", raw)
+                if not objective:
+                    objective = re.search(r"\b(?:objective|aim|purpose)\s+(?:is\s+)?(?:to\s+)?([^.;]{8,160})", raw, re.I)
+                if objective: put("objective", objective[1], section, line, mode="explicit_plan_statement")
+                for key, pattern in patterns.items():
+                    if re.search(pattern, raw, re.I): put(key, raw, section, line, mode="explicit_plan_statement")
+    fields = list(by_key.values())
+    for field in fields:
+        values = list(dict.fromkeys(f["value"] for f in field["facts"]))
+        for lang in ("ko", "en"):
+            field["summary_"+lang] = "; ".join(values[:3])
+    summary = {}
+    for lang in ("ko", "en"):
+        summary["summary_"+lang] = " · ".join(f["label_"+lang]+": "+f["summary_"+lang] for f in fields
+                                                   if f["key"] in {"study_id", "phase", "design", "population", "sample_size", "primary_endpoint"} and f["facts"])
+    return {"fields": fields, "missing_fields": [f["key"] for f in fields if not f["facts"]], **summary,
+            "scope": "planned_document_content", "supporting_document": family in {"amendment", "template"},
+            "fact_count": count, "limited": limited,
+            "notes": ["미식별은 가져온 범위에서 해당 기재를 구조화하지 못했다는 뜻입니다. 제출요건 누락 판정이 아닙니다.",
+                      "시험계획의 평가변수·대상자수·용량은 계획 기재이며 실제 모집·투여·효과·안전성 결과가 아닙니다."]}
 
 
 def _normal(text):
@@ -77,10 +263,12 @@ def _topic(title):
         return "development"
     if _TOPIC["handling"].search(title):
         return "handling"
+    # Safety pharmacology is a nonclinical study domain; its animal findings
+    # must not appear as human adverse reactions or clinical precautions.
+    if re.search(r"safety\s+pharmacolog|안전성\s*약리", title, re.I) or _TOPIC["toxicology"].search(title):
+        return "toxicology"
     if _TOPIC["safety"].search(title):
         return "safety"
-    if _TOPIC["toxicology"].search(title):
-        return "toxicology"
     # Human PK remains human experience, not animal ADME.
     if re.search(r"사람|인체|환자|human|임상", title, re.I):
         return "clinical"
@@ -100,6 +288,16 @@ def _state(text, heading):
     if _PLAN.search(heading) and not _RESULT.search(text):
         return "planned_as_stated"
     return "reported_statement" if _RESULT.search(text) else "document_statement"
+
+
+def _reading_state(text, heading, family):
+    state = _state(text, heading)
+    if state in {"not_reported_as_stated", "literature_or_citation"}:
+        return state
+    if not _PLAN_BACKGROUND.search(heading) and (family in {"protocol", "template"}
+            or family in {"ib", "amendment"} and _TOPIC["development"].search(heading)):
+        return "planned_as_stated"
+    return state
 
 
 def build_clinical_documents(report: dict, intelligence: dict | None = None) -> dict:
@@ -122,7 +320,7 @@ def build_clinical_documents(report: dict, intelligence: dict | None = None) -> 
         inherited = None
         table_headers = {}
         for section in sections:
-            if section.get("kind") == "toc" or section.get("evidence_status") == "toc_only":
+            if section.get("kind") == "toc" or section.get("evidence_status") == "toc_only" or _TOC_SECTION.search(_normal(section.get("title"))):
                 continue
             heading = _normal(section.get("title", ""))
             topic = _topic(heading)
@@ -194,8 +392,8 @@ def build_clinical_documents(report: dict, intelligence: dict | None = None) -> 
                     document_fact_count += 1
                     fact = {**field, **deepcopy(origin), "id": "clinical_" + sha256(repr(token).encode()).hexdigest()[:16]}
                     fact["ocr_unverified"] = fact["ocr_unverified"] or _ocr(field.get("header_evidence", {}))
-                    if field["key"] == "source_summary":
-                        fact["state"] = _state(field["value"], heading)
+                    if field["key"] in {key for key, *_ in PLAN_FIELDS} | {"endpoint", "source_summary", "table_field", "table_statement"}:
+                        fact["state"] = _reading_state(field["value"], heading, profile.get("family"))
                     target["facts"].append(fact)
                     section_facts.append(fact["id"])
                     if field["key"] in {"product", "product_code", "ingredient", "sponsor", "version", "document_id", "chemical"}:
@@ -230,8 +428,20 @@ def build_clinical_documents(report: dict, intelligence: dict | None = None) -> 
                              "document_id": doc["id"], "document_name": doc["name"], "location": candidate.get("location", ""),
                              "source_ref": deepcopy(candidate.get("source_ref", {})), "state": "document_statement", "source_text": candidate.get("excerpt", ""),
                              "attribution": "explicit_source_identity; product_applicability_unconfirmed", "ocr_unverified": _ocr(candidate)})
+        study_plan = _build_study_plan(doc, sections)
+        existing = {(f.get("section_id"), f.get("location"), f.get("key"), f.get("value"))
+                    for topic_data in topics.values() for f in topic_data["facts"]}
+        for field in study_plan["fields"]:
+            for fact in field["facts"]:
+                token = (fact.get("section_id"), fact.get("location"), fact.get("key"), fact.get("value"))
+                if token not in existing and total < MAX_FACTS and document_fact_count < MAX_FACTS_PER_DOCUMENT:
+                    target = topics["safety" if field["key"] in {"safety_monitoring", "stopping_rules"} else "development"]
+                    target["facts"].append(deepcopy(fact))
+                    target["status"] = "body_located"
+                    if fact["section_id"] not in target["section_ids"]: target["section_ids"].append(fact["section_id"])
+                    existing.add(token); total += 1; document_fact_count += 1
         documents.append({"document_id": doc["id"], "document_name": doc["name"], "profile": deepcopy(profile),
-                          "metadata": metadata, "topics": list(topics.values()), "sections": order,
+                          "metadata": metadata, "topics": list(topics.values()), "sections": order, "study_plan": study_plan,
                           "fact_count": sum(len(t["facts"]) for t in topics.values()), "limited": bool(limited or doc.get("limited")),
                           "notes": ["주제 분포는 읽은 자료의 범위입니다. 제출 완결성이나 임상 안전성 판정이 아닙니다.",
                                     "개발약·비교약·문헌의 수치와 계획은 원문 구간별로 분리되어 있습니다. 현행 판본·대상 약물의 적용 여부는 별도 확인하세요."]})

@@ -26,12 +26,14 @@ from ctd_outcomes import SCHEMA_VERSION as OUTCOMES_BUILD, build_ctd_outcomes, o
 from ctd_outcomes_ui import render as render_outcomes
 from clinical_document import BUILD as CLINICAL_BUILD, build_clinical_documents, clinical_memo
 from clinical_document_ui import profile_strip, render as render_clinical_documents
+from document_summary_ui import render_category_details
+from document_summary_model import BUILD as SUMMARY_BUILD
 
 
 STATE_KEY = "ctd_reading_documents"
 MAX_DOCUMENTS = 10
 MAX_TOTAL_BYTES = 100 * 1024 * 1024
-ANALYSIS_BUILD = "2026-12-14.1-stability-projection"
+ANALYSIS_BUILD = "2026-12-14.2-detailed-document-summary"
 SCOPES = {
     "quality": ("품질 전체 · 원료 + 완제", "Quality · substance + product"),
     "substance": ("원료의약품 · 3.2.S", "Drug substance · 3.2.S"),
@@ -90,7 +92,7 @@ def _clear() -> None:
 def _analysis(records, scope):
     """Reuse source analysis within this session, never in a shared cache."""
     from pdf_semantic_data import SEMANTIC_BUILD
-    signature = sha256(json.dumps([ANALYSIS_BUILD, SEMANTIC_BUILD, OUTCOMES_BUILD, CLINICAL_BUILD, scope, [(record["file_id"],record["name"],record["result"]) for record in records]],
+    signature = sha256(json.dumps([ANALYSIS_BUILD, SEMANTIC_BUILD, OUTCOMES_BUILD, CLINICAL_BUILD, SUMMARY_BUILD, scope, [(record["file_id"],record["name"],record["result"]) for record in records]],
                                   ensure_ascii=False, sort_keys=True).encode()).hexdigest()
     cached = st.session_state.get("_ctd_analysis_cache", {})
     if cached.get("signature") != signature:
@@ -403,16 +405,19 @@ def _gaps(report: dict, metrics: list[dict], lang: str) -> None:
 def _overview(report, metrics, lang, overview):
     bi = lambda ko, en: ko if lang == "ko" else en
     fingerprint = sha256('|'.join(str(d.get('id',d.get('file_id',''))) for d in report.get('documents',[])).encode()).hexdigest()[:10]
-    st.html(category_cards(overview,lang))
+    choices={item['key']:item for item in overview['categories']}
+    st.markdown('### '+bi('문서 핵심정보','Key document information'))
+    key=st.selectbox(bi("자세히 볼 항목", "Category to inspect"),list(choices),format_func=lambda value:choices[value]['title'],key="ctd_overview_category")
+    item=choices[key]
+    st.html('<p class="vcc-summary-prose">'+escape(str(item['summary']))+'</p>')
+    render_category_details(item,report,lang,prefix='ctd_summary_'+key)
+    with st.expander(bi('7개 영역 요약 함께 보기','Compare all seven summary areas'),expanded=False):
+        st.html(category_cards(overview,lang))
     factors = next((item['records'] for item in overview['categories'] if item['key']=='equivalence'), [])
     factor_chart = similarity_factor_overview(factors,lang)
-    if factor_chart:
+    if factor_chart and key=='equivalence':
         st.html(factor_chart)
     with st.expander(bi("항목별 세부 요약·근거 위치", "Category details and source locations"), expanded=False):
-        choices={item['key']:item for item in overview['categories']}
-        key=st.selectbox(bi("자세히 볼 항목", "Category to inspect"),list(choices),format_func=lambda value:choices[value]['title'],key="ctd_overview_category")
-        item=choices[key]
-        st.write(item['summary'])
         if item['records']:
             st.dataframe(pd.DataFrame([{bi('내용','Content'):row['text'],bi('문서','Document'):row.get('document_name',''),bi('위치','Location'):row.get('location','')} for row in item['records']]),hide_index=True,width='stretch')
         sources=item['sources']
@@ -459,28 +464,32 @@ def render(lang: str = "ko") -> None:
     if lang not in analysis["digests"]:
         analysis["digests"][lang] = {section["id"]:build_section_digest(section, metrics, lang) for section in report.get("sections", [])}
     if lang not in analysis["overviews"]:
-        analysis["overviews"][lang] = build_document_overview(report, metrics, intelligence, lang, document_data=analysis["document_data"])
+        analysis["overviews"][lang] = build_document_overview(report, metrics, intelligence, lang, document_data=analysis["document_data"], clinical_documents=analysis['clinical_documents'])
     overview = analysis["overviews"][lang]
     clinical = analysis["clinical_documents"]
     has_clinical = any(d.get("profile", {}).get("family") in {"ib", "protocol", "amendment", "template"} for d in clinical["documents"])
     if has_clinical:
         profile_strip(report, lang)
-        render_clinical_documents(clinical, lang, animate=st.session_state.get('vcc_motion_preference', True))
-    else:
-        st.html(review_passport(overview,report,intelligence['quality'],lang,animate=st.session_state.get('vcc_motion_preference',True),compact=True))
+    st.html(review_passport(overview,report,intelligence['quality'],lang,animate=st.session_state.get('vcc_motion_preference',True),compact=True))
     display_report = {**report, "conflicts": intelligence["profile_conflicts"],
                       "risks": [risk for risk in report.get("risks", []) if risk.get("id") not in intelligence["excluded_identity_conflict_ids"]]}
-    tabs = st.tabs([bi("시험항목·기준", "Tests and criteria"), bi("문서 요약", "Document summary"), bi("전체 문서 데이터", "All document data"), bi("문서 비교", "Document comparison"), bi("문서 순서 · 섹션 요약", "Document order · summaries"), bi("누락 · 검토 신호", "Gaps · review signals")])
+    first_tabs=[bi("시험항목·기준", "Tests and criteria"),bi("문서 요약", "Document summary")]
+    if has_clinical:first_tabs.reverse()
+    tabs = st.tabs(first_tabs+[bi("전체 문서 데이터", "All document data"), bi("문서 비교", "Document comparison"), bi("문서 순서 · 섹션 요약", "Document order · summaries"), bi("누락 · 검토 신호", "Gaps · review signals")])
+    tests_tab,summary_tab=(tabs[1],tabs[0]) if has_clinical else (tabs[0],tabs[1])
     stability_assessment = analysis["outcomes"].get("stability_assessment", {})
-    with tabs[0]:
+    with tests_tab:
         render_test_catalog(intelligence['quality'],lang)
         with st.expander(bi('추출한 수치 전체','All extracted numeric records'),expanded=False):
             _data(metrics,lang)
-    with tabs[1]:
+    with summary_tab:
         if not has_clinical or intelligence["quality"].get("controls") or metrics:
             stability_assessment = render_outcomes(analysis["outcomes"], lang, prefix="ctd_outcomes",
                                                   animate=st.session_state.get('vcc_motion_preference', True))
         _overview(report, metrics, lang, overview)
+        if has_clinical:
+            with st.expander(bi('CTA·IB 문서별 상세 읽기','Detailed reading by CTA / IB document'),expanded=False):
+                render_clinical_documents(clinical,lang,animate=st.session_state.get('vcc_motion_preference',True))
     with tabs[2]:
         render_document_data(analysis["document_data"], lang, records=records)
         with st.expander(bi("제품·품질·독성·보완 전략 세부 검토", "Detailed product, quality, toxicology and follow-up review"), expanded=False):

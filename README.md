@@ -6,7 +6,7 @@ The visual workspace reuses NORA's original local character assets: a brief
 greeting on the home page, a compact review companion, and a reading motion
 during document extraction. The sidebar **Motion / 모션 효과** switch persists
 across navigation, and reduced-motion preferences are respected. CTD summaries
-use seven source-linked cards; source counts, extracted-field distributions,
+use source-linked information summaries; source counts, extracted-field distributions,
 preparation flows and validation result charts show their actual input scope.
 Detailed text and source evidence remain available in closed panels. Counts and
 motion never indicate completed review, regulatory approval or release status.
@@ -102,12 +102,21 @@ per file; split larger dossiers. Extraction and review bounds are shown as parti
 coverage. Image-only pages are recognized automatically with local OCR, including
 rotated scans; recognized values retain an explicit source-verification label.
 
-The first tab compares substance/API and finished-product controls in a compact
+For CTD and CTA quality files, the first tab compares substance/API and finished-product controls in a compact
 matrix of up to ten test areas. Select either side to follow its criterion,
 reported result and source location. Original tests, methods, units, reporting
 bases and batch/time-point records remain individually selectable in closed
 details; unassigned controls remain separate. A searchable full source table is
 also available. The seven-category overview is under Document summary.
+Selecting a summary area now shows concrete component amounts, specifications,
+methods, batch results, storage conditions, study details and safety statements
+with their own document and source location. Up to six highlights open first;
+full field values, source-ordered section summaries and exact evidence are in
+closed details. API/product scope, planned/reported context, OCR flags and linked
+unit headers remain separate. Summary text and downloads do not reduce clinical
+treatment periods to product shelf life or infer process order from keywords.
+Long values are preserved up to 4,000 characters, with explicit limits for the
+4,000-fact reading projection; the full document inventory remains available.
 All document data adds a source-complete inventory of tables, prose and large
 embedded-figure text, grouped into ingredients/origin, excipients, formulations,
 manufacturing, physical/in-process controls, quality, dissolution and packaging.
@@ -137,12 +146,18 @@ respects both the app toggle and the operating system's reduced-motion preferenc
 The same reading desk accepts CTA quality dossiers and Investigator's Brochures.
 Document families are identified from body evidence; filenames are hints. IB
 local chapter numbers are retained as source numbers rather than CTD modules.
-IB cards organise product/composition, pharmacology, ADME, toxicology, human
+IB and protocol documents open the summary tab first. Their detailed reading views organise product/composition, pharmacology, ADME, toxicology, human
 experience, safety, storage and development plans. Full statement units and
 source locators remain linked, with planned studies and literature contexts
 distinguished. Change tables/forms remain supporting documents and do not feed
 automatic result comparisons or determine the current IB version. Legacy DOC
 and protected SYMDOCX require a readable PDF or standard DOCX export.
+Explicit trial-plan sections provide source-linked fields for study identity,
+design, population, arms, dosing, eligibility, endpoints, safety monitoring,
+stopping rules and statistical plans. CTA quality documents do not acquire
+clinical fields merely because of their filename. Empty plan fields do not
+become clinical-data deficiency claims. Unresolved wrapped toxicology tables
+remain available for column verification instead of generating guessed NOAELs.
 
 Structure references: [ICH E6(R3), Appendices A/B](https://www.ema.europa.eu/en/documents/scientific-guideline/ich-e6-r3-guideline-good-clinical-practice-gcp-step-5_en.pdf),
 [21 CFR 312.23](https://www.ecfr.gov/current/title-21/chapter-I/subchapter-D/part-312/subpart-B/section-312.23),

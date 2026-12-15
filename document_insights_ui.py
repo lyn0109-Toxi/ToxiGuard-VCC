@@ -423,6 +423,9 @@ def render_insight_result(
     from document_data_inventory_ui import render as render_document_data
     from document_intelligence import build_document_intelligence
     from pdf_semantic_data import merge_pdf_quality
+    from clinical_document import build_clinical_documents
+    from ctd_overview import build_document_overview, overview_memo
+    from document_summary_ui import render_summary
     records = [{"file_id": file_id, "name": name, "result": result}]
     if isinstance(source_content, bytes):
         records[0]['content'] = source_content
@@ -431,9 +434,14 @@ def render_insight_result(
     intelligence = build_document_intelligence(intelligence_report, intelligence_metrics)
     inventory = build_document_inventory(records, composition=intelligence['quality'].get('composition', []))
     intelligence['quality'] = merge_pdf_quality(intelligence['quality'], inventory)
-    render_document_data(inventory, lang, prefix=f"{prefix}_data_{file_id[:12]}", records=records)
-    render_intelligence(intelligence_report, intelligence_metrics, lang,
-                        prefix=f"{prefix}_intelligence_{file_id[:12]}", show_identity=True, intelligence=intelligence)
+    clinical=build_clinical_documents(intelligence_report,intelligence)
+    overview=build_document_overview(intelligence_report,intelligence_metrics,intelligence,lang,document_data=inventory,clinical_documents=clinical)
+    render_summary(overview,intelligence_report,lang,prefix=f'{prefix}_summary_{file_id[:12]}')
+    st.download_button(bi('문서 요약 받기','Download document summary'),overview_memo(overview),file_name='VCC_document_summary.txt',mime='text/plain',key=f'{prefix}_summary_download_{file_id[:12]}',on_click='ignore')
+    with st.expander(bi('전체 추출 데이터·세부 검토','Full extracted data and detailed review'),expanded=False):
+        render_document_data(inventory, lang, prefix=f"{prefix}_data_{file_id[:12]}", records=records)
+        render_intelligence(intelligence_report, intelligence_metrics, lang,
+                            prefix=f"{prefix}_intelligence_{file_id[:12]}", show_identity=True, intelligence=intelligence)
     topic = None
     with st.expander(bi("문서 주제별 탐색", "Explore document topics"), expanded=False):
         summary = (

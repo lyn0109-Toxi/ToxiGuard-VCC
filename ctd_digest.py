@@ -305,5 +305,16 @@ def build_section_digest(section: dict, metrics: list[dict], lang: str = "ko") -
         fact = _result_fact(metric, index, lang)
         if fact and len(facts) < MAX_FACTS:
             facts.append(fact)
+    substantive=[]
+    if readable:
+        from document_summary_model import build_summary_details
+        detail=build_summary_details({'sections':[section]},same_section,{},lang,clinical_documents={'documents':[]})
+        substantive=detail['section_summaries'][0]['facts'] if detail['section_summaries'] else []
+        if substantive:
+            overview='; '.join(f['text'] for f in substantive[:3])
+            if any(f['statement_state']=='planned' for f in substantive[:3]):
+                overview+=_t(lang,' · 계획 기재이며 실행 결과와 구분합니다.',' · Planned content, separate from executed results.')
+            points=[p for p in points if not p.startswith(('주요 언급:','Mentioned topics:'))]
+            points += [f['text'] for f in substantive[:max(0,4-len(points))]]
     return {"title": _title(section, topics, lang), "overview": overview, "points": points[:4], "facts": facts,
-            "topics": topics, "signals": signals, "status_label": status_label, "coverage_label": coverage}
+            "substantive_facts":substantive,"topics": topics, "signals": signals, "status_label": status_label, "coverage_label": coverage}

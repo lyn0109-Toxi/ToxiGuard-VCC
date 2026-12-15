@@ -17,13 +17,13 @@ MAX_FACTS = 40
 _ALIASES = {
     "study_id": ("study id", "study identifier", "study number", "study no", "시험번호", "시험 번호", "연구번호", "연구 번호"),
     "study_type": ("study type", "study", "study title", "시험명", "시험유형", "시험 유형", "연구명"),
-    "species": ("species", "animal species", "종", "동물종", "시험동물"),
+    "species": ("species", "animal species", "species/sex/number/group", "species/sex/", "종", "동물종", "시험동물"),
     "route": ("route", "route of administration", "투여경로", "투여 경로"),
     "duration": ("duration", "study duration", "treatment duration", "투여기간", "투여 기간", "시험기간"),
-    "doses": ("dose", "doses", "dose levels", "dose level", "용량", "투여용량", "투여 용량"),
+    "doses": ("dose", "doses", "dose levels", "dose level", "dose/route", "용량", "투여용량", "투여 용량"),
     "noael": ("noael", "무독성량", "무독성 용량"),
     "loael": ("loael", "최소독성량", "최소 독성 용량"),
-    "findings": ("findings", "key findings", "observations", "관찰소견", "관찰 소견", "독성소견", "주요소견"),
+    "findings": ("findings", "key findings", "major findings", "observations", "관찰소견", "관찰 소견", "독성소견", "주요소견"),
     "outcome": ("outcome", "conclusion", "result", "results", "결론", "결과"),
     "status": ("status", "study status", "상태", "시험상태"),
     "exposure_basis": ("exposure basis", "exposure", "노출 기준", "노출"),
@@ -39,7 +39,7 @@ _LOOKUP = {value.casefold(): key for key, values in _ALIASES.items() for value i
 _LABEL = "|".join(re.escape(value) for value in sorted(_LOOKUP, key=len, reverse=True))
 _PAIRS = re.compile(r"(?:^|[;；]\s*)(?P<label>" + _LABEL + r")\s*[:：=]\s*", re.I)
 _SCOPE = re.compile(r"toxicolog|non[- ]?clinical|pre[- ]?clinical|비임상|전임상|독성", re.I)
-_TYPE = re.compile(r"(?:(?:single|repeat(?:ed)?)[- ]dose(?:\s+toxicity)?|genotoxicity|mutagenicity|carcinogenicity|reproductive(?:\s+(?:and\s+developmental\s+)?toxicity)?|developmental\s+toxicity|safety\s+pharmacology|toxicokinetic|local\s+tolerance|antigenicity|immunogenicity|anaphylaxis|급성독성|(?:단회|반복)(?:\s*(?:정맥\s*내|경구|피하|근육\s*내))?\s*투여\s*독성|유전독성|생식독성|발암성|안전성약리|항원성\s*(?:시험)?|면역원성\s*(?:시험)?|아나필락시스(?:\s*쇼크)?)", re.I)
+_TYPE = re.compile(r"(?:(?:single|repeat(?:ed)?)[- ]dose(?:\s+toxicity)?|\d+[- ](?:day|week|month)\s+(?:toxicity|toxicology)\s+study|genotoxicity|mutagenicity|carcinogenicity|reproductive(?:\s+(?:and\s+developmental\s+)?toxicity)?|developmental\s+toxicity|safety\s+pharmacology|toxicokinetic|local\s+tolerance|antigenicity|immunogenicity|anaphylaxis|급성독성|(?:단회|반복)(?:\s*(?:정맥\s*내|경구|피하|근육\s*내))?\s*투여\s*독성|유전독성|생식독성|발암성|안전성약리|항원성\s*(?:시험)?|면역원성\s*(?:시험)?|아나필락시스(?:\s*쇼크)?)", re.I)
 _PLANNED = re.compile(r"\b(?:planned|pending|proposed|scheduled|not yet (?:conducted|performed|completed)|to be (?:conducted|performed))\b|계획|예정|진행\s*예정|미완료", re.I)
 _NOT_DONE = re.compile(r"\b(?:not (?:conducted|performed|provided|available|submitted)|no (?:study|studies|data) (?:was |were )?(?:conducted|performed|provided|available|submitted))\b|미실시|수행되지\s*않|제출되지\s*않|자료\s*없|미제공", re.I)
 _XREF = re.compile(r"\b(?:see|refer to|cross.reference)\b|참조(?:\s|[:：.]|$)|참고(?:문헌|자료|\s*[:：])", re.I)
@@ -133,6 +133,48 @@ def _header(cell):
     name, unit = (match.group(1).strip(), match.group(2).strip()) if match else (cell, "")
     role = _LOOKUP.get(name.casefold())
     return role, unit
+
+
+def _unstructured_tables(section, text):
+    """Expose wrapped table evidence without guessing its missing columns.
+
+    PDF text may have six header cells but only one to three cells per line.
+    Values such as a combination dose can then occur under several columns.
+    Preserve the table for source review instead of either dropping it or
+    promoting a visually plausible number to a NOAEL.
+    """
+    output, pending, offset = [], None, 0
+    def finish():
+        nonlocal pending
+        if pending and pending["rows"] and any(row["cell_count"] != pending["expected_columns"] for row in pending["rows"]):
+            output.append(pending)
+        pending = None
+    for raw in text.splitlines(keepends=True):
+        line = raw.rstrip("\r\n"); start = offset; offset += len(raw)
+        origin = _origin(section, start, start+len(line))
+        cells = _split(line)
+        keys = [_header(cell)[0] for cell in cells] if cells else []
+        if "study_id" in keys and "noael" in keys and len(set(k for k in keys if k)) >= 4:
+            finish()
+            pending = {"id": "ctdnt_"+sha256((_str(section.get("id"))+str(start)).encode()).hexdigest()[:18],
+                       "document_id": section.get("document_id", ""), "document_name": section.get("document_name", ""),
+                       "section_id": section.get("id", ""), "section_code": section.get("code", ""),
+                       **origin, "headers": [cell.strip() for cell in cells], "expected_columns": len(cells), "rows": [],
+                       "status": "column_mapping_required", "record_kind": "unstructured_nonclinical_table",
+                       "verification_required": True, "reason": "Wrapped or mismatched source columns; no study values were assigned by position."}
+            continue
+        if not pending: continue
+        same_page = origin["source_ref"].get("page") == pending["source_ref"].get("page")
+        if (not same_page or len(pending["rows"]) >= 28 or len(line.strip()) > 160
+                or re.match(r"^(?:In the study|The study|Following|In conclusion|Table\s+\d|\d+(?:\.\d+)+\s+)", line.strip(), re.I)):
+            finish(); continue
+        if not line.strip(): continue
+        if not _complete(section, start, start+len(line)):
+            pending["limited"] = True
+            continue
+        pending["rows"].append({"text": line.strip(), "cell_count": len(cells) if cells else 1, **origin})
+    finish()
+    return output
 
 
 def _pairs(line):
@@ -379,10 +421,10 @@ def extract_nonclinical_insights(sections: list[dict]) -> dict:
     section until a new study/heading. All fact provenance stays with its line.
     Unanchored narratives never collect fields from other source units.
     """
-    studies = []
+    studies, unstructured_tables = [], []
     limitations = {"Source-reported nonclinical statements only; no clinical safety, PDE, MRSD or human-dose inference."}
     if not isinstance(sections, list):
-        return {"studies": [], "limitations": sorted(limitations | {"No section list was supplied."})}
+        return {"studies": [], "unstructured_tables": [], "limitations": sorted(limitations | {"No section list was supplied."})}
     if len(sections) > MAX_SECTIONS:
         limitations.add("The section-count extraction bound was reached.")
     for section in sections[:MAX_SECTIONS]:
@@ -393,6 +435,7 @@ def extract_nonclinical_insights(sections: list[dict]) -> dict:
             cut = text[:MAX_SECTION_CHARS]
             text = cut[:max(cut.rfind("\n"), cut.rfind("\r")) + 1]
             limitations.add("The section-character extraction bound was reached; incomplete final lines were omitted.")
+        unstructured_tables.extend(_unstructured_tables(section, text)[:max(0, 40-len(unstructured_tables))])
         legacy, covered = _legacy_table_studies(section, text, limitations)
         studies.extend(legacy[:max(0, MAX_STUDIES - len(studies))])
         block, header, header_scope, offset = None, None, None, 0
@@ -507,4 +550,6 @@ def extract_nonclinical_insights(sections: list[dict]) -> dict:
             break
     if not studies:
         limitations.add("No explicitly scoped nonclinical study was extracted; inspect the original source.")
-    return {"studies": studies, "limitations": sorted(limitations)}
+    if unstructured_tables:
+        limitations.add("Wrapped nonclinical tables remain available for source-column verification; no NOAEL was assigned from shifted cells.")
+    return {"studies": studies, "unstructured_tables": unstructured_tables, "limitations": sorted(limitations)}

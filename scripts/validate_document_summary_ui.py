@@ -82,8 +82,8 @@ class DocumentSummaryTests(unittest.TestCase):
         self.assertTrue(codes, "Raw source must remain available for explicit inspection")
         self.assertTrue(all(under_raw(parents) for _, parents in codes))
         parents = [item for item in page.expander if item.label in RAW_PARENT]
-        self.assertEqual(len(parents), 1)
-        self.assertFalse(parents[0].proto.expanded)
+        self.assertGreaterEqual(len(parents), 1)
+        self.assertTrue(all(not parent.proto.expanded for parent in parents))
 
     def test_default_has_summary_visual_and_literal_identity_without_open_raw(self):
         page, _ = fixture()
