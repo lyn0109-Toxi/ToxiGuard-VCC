@@ -579,8 +579,8 @@ def render(lang: str = "ko", go_to_page: Callable | None = None, go_home: Callab
         presentation.toggle(_t(lang, "발표 모드", "Present"), value=preferences.get("presentation", True), key="rvs_presentation",
                             on_change=_store_preference, args=("presentation", "rvs_presentation"))
     if st.session_state.get("rvs_presentation", True):
-        st.html('''<style>[data-testid="stHeader"]{display:none!important}
-        .block-container{padding-top:1.1rem!important}.block-container [data-testid="stVerticalBlock"]{gap:.4rem}
+        st.html('''<style>
+        .block-container{padding-top:3.5rem!important}.block-container [data-testid="stVerticalBlock"]{gap:.4rem}
         .rvs-hero{padding:15px 22px;margin:7px 0 5px}.rvs-hero h1{font-size:clamp(1.35rem,2.2vw,1.85rem)}
         .rvs-section-label{margin:5px 0 3px}.rvs-topic{margin:7px 0 4px}
         </style>''')

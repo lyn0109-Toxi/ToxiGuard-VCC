@@ -329,6 +329,19 @@ h1,h2,h3,h4{color:var(--vcc-ink);font-weight:650;letter-spacing:-.04em}
 SHELL_STYLE += VISUAL_REFRESH_STYLE
 LANDING_STYLE += VISUAL_REFRESH_STYLE
 
+# The landing illustration remains visible at narrow widths and uses the same
+# local NORA poses as the other workspaces. No project data enters this layer.
+from vcc_landing_visuals import SCENE_STYLE
+LANDING_STYLE += SCENE_STYLE + '''<style>
+.vcc-hero{grid-template-columns:minmax(0,.9fr) minmax(0,1.15fr);min-height:348px;gap:24px;padding:28px 32px;background:radial-gradient(ellipse at 94% 20%,#e2f1e3 0,transparent 60%),linear-gradient(115deg,#fffdf8,#f2f8ee);border-color:#d8e5d2}
+.vcc-hero h1{max-width:14ch;font-size:clamp(1.9rem,2.7vw,2.8rem);line-height:1.2}
+.vcc-hero p{max-width:34ch;font-size:.88rem;line-height:1.8}
+.vcc-hero-visual{min-height:280px}
+@media(max-width:1000px){.vcc-hero{grid-template-columns:minmax(0,.88fr) minmax(0,1.12fr);padding:24px;gap:12px}.vcc-hero h1{font-size:2.15rem}.vcc-hero p{font-size:.82rem}.vcc-hero-visual{min-height:240px}}
+@media(max-width:760px){.vcc-hero{grid-template-columns:1fr;padding:25px 24px 13px;gap:12px}.vcc-hero h1{max-width:18ch;font-size:2rem}.vcc-hero p{max-width:46ch}.vcc-hero-visual{display:flex!important;max-width:500px;min-height:0;margin:auto}}
+@media(max-width:480px){.vcc-hero{padding:23px 20px 13px;border-radius:20px}.vcc-hero h1{font-size:1.85rem;max-width:17ch}.vcc-hero-visual{display:flex!important}.vcc-hero-eyebrow{font-size:.58rem;letter-spacing:.08em}}
+</style>'''
+
 
 def motion_style(enabled=True):
     if enabled:

@@ -11,6 +11,20 @@ preparation flows and validation result charts show their actual input scope.
 Detailed text and source evidence remain available in closed panels. Counts and
 motion never indicate completed review, regulatory approval or release status.
 
+The opening illustration connects documents, an API/finished-product comparison
+and source locations, with a dedicated layout for phones. **Replay evidence
+flow / 근거 흐름 재생** restarts the brief animation; the sidebar motion switch
+also pauses the character. The illustration describes the workflow without
+inventing document results. Language, feedback and developer information are
+available in the left sidebar on the opening page and every workspace.
+
+Developer information displays **Young Lee**, **Founder in ToxiGuard-Platform
+Noea** and **lyn0109@gmail.com**, as provided for public display, with the public
+project GitHub profile. Optional top-level Streamlit secrets or environment variables
+`VCC_DEVELOPER_NAME`, `VCC_DEVELOPER_ORG` and `VCC_DEVELOPER_EMAIL` replace the
+displayed name, organization and valid contact email. Feedback opens the existing
+Google Form in a new tab; opening the link does not send a response.
+
 ## Evidence and change tracking / 근거·변경 추적
 
 Open **Evidence trace / 근거·변경 추적** from the landing page, workflow navigation,
@@ -301,6 +315,7 @@ streamlit_app.py
 ```bash
 python3 scripts/validate_calculations.py
 python3 scripts/validate_ver3.py
+python3 scripts/validate_vcc_sidebar.py
 ```
 
 The validation suite also exercises edited acceptance criteria and Q14 status, Q3D scope / route / dose / individual PDE, and PDE/TDI concentration application across page and test-item changes.
