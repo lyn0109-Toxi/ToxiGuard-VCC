@@ -87,7 +87,7 @@ def render_landing(lang: str, go_to_page: Callable, language_selector: Callable)
     brand, replay = st.columns([2, 1], vertical_alignment="center")
     with brand:
         st.markdown(
-            '<div class="vcc-brand"><span class="vcc-brand-mark" aria-hidden="true"></span>ToxiGuard VCC</div>',
+            '<div class="vcc-brand"><span class="vcc-brand-mark" aria-hidden="true"></span><div class="vcc-brand-copy"><span>ToxiGuard VCC</span><small>Validation &amp; CMC Review</small></div></div>',
             unsafe_allow_html=True,
         )
     with replay:

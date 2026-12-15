@@ -20,5 +20,6 @@ CLOUD_STABILITY_PROJECTION_BUILD = "ctd-stability-projection-2026-12-14.2-nine-m
 CLOUD_REGULATORY_DOCUMENT_BUILD = "smpc-assessment-source-scope-2026-12-14.1"
 CLOUD_DOCUMENT_SUMMARY_BUILD = "detailed-source-field-summaries-2026-12-14.1"
 CLOUD_LANDING_SIDEBAR_BUILD = "landing-evidence-scene-sidebar-2026-12-14.1"
+CLOUD_FULLNAME_BUILD = "visible-vcc-fullname-2026-12-14.1"
 
 app.main()

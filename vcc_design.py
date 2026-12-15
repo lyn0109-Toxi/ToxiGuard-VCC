@@ -45,6 +45,7 @@ h1,h2,h3,h4 {letter-spacing:-.035em; word-break:keep-all;}
 .vcc-workspace-header .vcc-brand {font-size:1.38rem;}
 .vcc-workspace-header h1 {font-size:inherit; font-weight:inherit; color:inherit; letter-spacing:inherit; line-height:1.3; margin:0; padding:0;}
 .vcc-brand-copy small {display:block; margin-top:3px; font-size:.72rem; font-weight:450; color:var(--vcc-muted); letter-spacing:.015em;}
+.vcc-sidebar-brand .vcc-brand-fullname {display:block; margin-top:3px; font-size:.72rem; font-weight:500; line-height:1.5; color:#456d62; letter-spacing:0; white-space:normal;}
 .vcc-workspace-note {font-size:.8rem; color:var(--vcc-muted); display:flex; align-items:center; gap:8px;}
 .vcc-workspace-note::before {content:""; width:16px; height:1px; background:#83a9ad;}
 .vcc-guidance {border:1px solid #d6e7e4; border-left:3px solid #13867b; padding:14px 18px; margin:5px 0 18px; border-radius:0 12px 12px 0; background:#f0f8f6; color:var(--vcc-ink);}
@@ -338,7 +339,7 @@ LANDING_STYLE += SCENE_STYLE + '''<style>
 .vcc-hero p{max-width:34ch;font-size:.88rem;line-height:1.8}
 .vcc-hero-visual{min-height:280px}
 @media(max-width:1000px){.vcc-hero{grid-template-columns:minmax(0,.88fr) minmax(0,1.12fr);padding:24px;gap:12px}.vcc-hero h1{font-size:2.15rem}.vcc-hero p{font-size:.82rem}.vcc-hero-visual{min-height:240px}}
-@media(max-width:760px){.vcc-hero{grid-template-columns:1fr;padding:25px 24px 13px;gap:12px}.vcc-hero h1{max-width:18ch;font-size:2rem}.vcc-hero p{max-width:46ch}.vcc-hero-visual{display:flex!important;max-width:500px;min-height:0;margin:auto}}
+@media(max-width:760px){.block-container{padding-top:4.5rem}.vcc-hero{grid-template-columns:1fr;padding:25px 24px 13px;gap:12px}.vcc-hero h1{max-width:18ch;font-size:2rem}.vcc-hero p{max-width:46ch}.vcc-hero-visual{display:flex!important;max-width:500px;min-height:0;margin:auto}}
 @media(max-width:480px){.vcc-hero{padding:23px 20px 13px;border-radius:20px}.vcc-hero h1{font-size:1.85rem;max-width:17ch}.vcc-hero-visual{display:flex!important}.vcc-hero-eyebrow{font-size:.58rem;letter-spacing:.08em}}
 </style>'''
 
