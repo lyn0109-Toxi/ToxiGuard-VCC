@@ -50,6 +50,7 @@ jobs:
       - run: python scripts/validate_document_profile.py
       - run: python scripts/validate_regulatory_document_sources.py
       - run: python scripts/validate_clinical_document.py
+      - run: python scripts/validate_cta_plan.py
       - run: python scripts/validate_pdf_figure_ocr.py
       - run: python scripts/validate_pdf_macos_ocr.py
       - run: python scripts/validate_document_data_inventory.py

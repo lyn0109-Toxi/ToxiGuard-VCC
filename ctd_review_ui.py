@@ -26,6 +26,8 @@ from ctd_outcomes import SCHEMA_VERSION as OUTCOMES_BUILD, build_ctd_outcomes, o
 from ctd_outcomes_ui import render as render_outcomes
 from ctd_qos import BUILD as QOS_BUILD, build_qos
 from ctd_qos_ui import render as render_qos
+from cta_plan import BUILD as CTA_PLAN_BUILD, build_cta
+from cta_plan_ui import render as render_cta
 from clinical_document import BUILD as CLINICAL_BUILD, build_clinical_documents, clinical_memo
 from clinical_document_ui import profile_strip, render as render_clinical_documents
 from document_summary_ui import render_category_details
@@ -88,7 +90,7 @@ def _clear() -> None:
     st.session_state.pop("_vcc_comparison_choices", None)
     st.session_state.pop("_vcc_intelligence_choices", None)
     for key in list(st.session_state):
-        if key.startswith(("ctd_overview_", "ctd_test_catalog_", "ctd_document_data_", "ctd_outcomes_", "ctd_clinical_", "ctd_signal_", "ctd_qos_")):
+        if key.startswith(("ctd_overview_", "ctd_test_catalog_", "ctd_document_data_", "ctd_outcomes_", "ctd_clinical_", "ctd_signal_", "ctd_qos_", "cta_plan_")):
             st.session_state.pop(key, None)
     st.session_state["ctd_upload_epoch"] = st.session_state.get("ctd_upload_epoch", 0) + 1
 
@@ -96,7 +98,7 @@ def _clear() -> None:
 def _analysis(records, scope):
     """Reuse source analysis within this session, never in a shared cache."""
     from pdf_semantic_data import SEMANTIC_BUILD
-    signature = sha256(json.dumps([ANALYSIS_BUILD, SEMANTIC_BUILD, OUTCOMES_BUILD, QOS_BUILD, CLINICAL_BUILD, SUMMARY_BUILD, RISK_BUILD, scope, [(record["file_id"],record["name"],record["result"]) for record in records]],
+    signature = sha256(json.dumps([ANALYSIS_BUILD, SEMANTIC_BUILD, OUTCOMES_BUILD, QOS_BUILD, CLINICAL_BUILD, CTA_PLAN_BUILD, SUMMARY_BUILD, RISK_BUILD, scope, [(record["file_id"],record["name"],record["result"]) for record in records]],
                                   ensure_ascii=False, sort_keys=True).encode()).hexdigest()
     cached = st.session_state.get("_ctd_analysis_cache", {})
     if cached.get("signature") != signature:
@@ -118,6 +120,7 @@ def _analysis(records, scope):
                   "risk_screen": screen_documents(records, report, metrics, intelligence),
                   "intelligence": intelligence, "document_data": document_data, "outcomes": outcomes,
                   "quality_summary": build_qos(analytical_report, outcomes),
+                  "protocol_summary": build_cta(report, clinical_documents),
                   "clinical_documents": clinical_documents, "supporting_document_ids": sorted(supporting_ids),
                   "digests": {}, "exports": {}, "overviews": {}}
         st.session_state["_ctd_analysis_cache"] = cached
@@ -477,7 +480,18 @@ def render(lang: str = "ko") -> None:
     if has_clinical:
         profile_strip(report, lang)
     st.html(review_passport(overview,report,intelligence['quality'],lang,animate=st.session_state.get('vcc_motion_preference',True),compact=True))
-    render_qos(analysis["quality_summary"], lang, analysis["signature"])
+    has_plan = bool(analysis["protocol_summary"]["documents"])
+    has_quality = bool(analysis["quality_summary"]["documents"])
+    show_plan = has_plan
+    if has_plan and has_quality:
+        show_plan = st.segmented_control(
+            bi("분석할 자료", "Review scope"), ["ctd", "cta"], default="ctd",
+            format_func=lambda v: bi("CTD 품질", "CTD quality") if v == "ctd" else bi("CTA 시험계획", "CTA protocol"),
+            key="cta_plan_scope_"+analysis["signature"][:12]) == "cta"
+    if show_plan:
+        render_cta(analysis["protocol_summary"], lang, analysis["signature"])
+    elif has_quality:
+        render_qos(analysis["quality_summary"], lang, analysis["signature"])
     render_alerts(analysis["risk_screen"], lang, "ctd_signal_" + analysis["signature"][:16])
     display_report = {**report, "conflicts": intelligence["profile_conflicts"],
                       "risks": [risk for risk in report.get("risks", []) if risk.get("id") not in intelligence["excluded_identity_conflict_ids"]]}
@@ -554,6 +568,7 @@ def render(lang: str = "ko") -> None:
     if lang not in analysis["exports"] or analysis["exports"][lang].get("projection_signature") != projection_signature:
         snapshot = {**report, "metrics": metrics, "document_intelligence": intelligence, "document_data": analysis["document_data"], "outcomes": analysis["outcomes"], "clinical_documents": clinical,
                     "risk_screen": analysis["risk_screen"], "quality_summary": analysis["quality_summary"],
+                    "protocol_summary": analysis["protocol_summary"],
                     "supporting_document_ids": analysis["supporting_document_ids"], "section_digests": list(analysis["digests"][lang].values()),
                     "stability_assessment": stability_assessment,
                     "document_overview": overview, "summary_method": "source_linked_category_summary", "review_status": "unconfirmed"}
