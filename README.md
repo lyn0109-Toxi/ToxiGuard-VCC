@@ -117,6 +117,16 @@ Open **문서 검토** and import the source documents. The alert panel precedes
 
 ### CTD reading desk
 
+When the source is a clinical trial protocol, **CTA 임상시험계획 검토 / CTA protocol review**
+shows the planned allocation, visits, endpoints, statistical methods, consent
+and safety procedures. Compare the stated enrollment target with one unambiguous
+plan table. Each sequence is counted once. The confidence level is a design
+parameter. This screen does not estimate treatment effects or adverse event rates.
+Select **계획 요약 저장** for the offline report. The JSON key is `protocol_summary`.
+For mixed imports, use **CTD 품질 / CTA 시험계획** to switch between the two views.
+For multiple protocols, select a source file. Other versions, amendments and IBs
+remain separate. Review prompts follow [ICH E6(R3), Appendix B](https://database.ich.org/sites/default/files/ICH_E6%28R3%29_Step4_FinalGuideline_2025_0106.pdf#page=68).
+
 Open `?enter=1&page=ctd&lang=ko` or choose **CTD 요약·누락 검토**. Import up to
 10 PDF, DOCX, XLSX or TXT files (20 MB each, 100 MB total), or explicitly select
 files already registered in document intake. Files remain in the current server

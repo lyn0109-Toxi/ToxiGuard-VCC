@@ -107,7 +107,7 @@ def empty_review_header(lang='ko', *, animate=True):
     from nora_character import nora_companion_html
     character=nora_companion_html(lang,state='idle',compact=True,caption='',animate=animate)
     steps=(_t(lang,'본문·표 추출','Extract text and tables'),_t(lang,'품질 통계·위험 검토','Review quality and risks'),_t(lang,'원문·후속 조치 확인','Verify and follow up'))
-    return STYLE+'<header class="ctdv-empty"><div><div class="ctdv-kicker"><i></i> VCC / CTD · CTA · IB</div><h2>'+_t(lang,'문서 검증·위험 사전 경고','Document review and early warnings')+'</h2><p>'+_t(lang,'CTD에서 배치별 규격 이탈과 안정성 추세를 확인하세요. 추출한 본문과 표에서 ML로 검토할 문구를 찾고 수치와 기준을 대조합니다.','Review CTD batch results and stability trends. ML flags wording for review. Separate checks compare results with stated limits.')+'</p><div class="ctdv-workflow">'+''.join('<span><i>'+str(index+1).zfill(2)+'</i>'+step+'</span>' for index,step in enumerate(steps))+'</div></div><div class="ctdv-companion">'+character+'</div></header>'
+    return STYLE+'<header class="ctdv-empty"><div><div class="ctdv-kicker"><i></i> VCC / CTD · CTA · IB</div><h2>'+_t(lang,'문서 검증·위험 사전 경고','Document review and early warnings')+'</h2><p>'+_t(lang,'CTD의 배치·안정성 통계와 CTA의 참여자 배정·방문·통계 분석 계획을 확인하세요. 원문 수치와 ML이 선별한 위험 문구를 함께 검토할 수 있습니다.','Review CTD batch and stability data or CTA allocation, visits and planned analyses. Check source values alongside text flagged by ML.')+'</p><div class="ctdv-workflow">'+''.join('<span><i>'+str(index+1).zfill(2)+'</i>'+step+'</span>' for index,step in enumerate(steps))+'</div></div><div class="ctdv-companion">'+character+'</div></header>'
 
 
 def field_distribution(facts, lang='ko'):

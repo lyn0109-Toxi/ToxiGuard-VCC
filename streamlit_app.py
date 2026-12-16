@@ -23,5 +23,6 @@ CLOUD_LANDING_SIDEBAR_BUILD = "landing-evidence-scene-sidebar-2026-12-14.1"
 CLOUD_FULLNAME_BUILD = "visible-vcc-fullname-2026-12-14.1"
 CLOUD_RISK_SCREEN_BUILD = "document-risk-screen-2026-12-14.1"
 CLOUD_CTD_QOS_BUILD = "ctd-quality-review-2026-12-15.1"
+CLOUD_CTA_PLAN_BUILD = "cta-protocol-review-2026-12-15.1"
 
 app.main()
