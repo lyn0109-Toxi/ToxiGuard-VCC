@@ -99,11 +99,13 @@ jobs:
       - run: python scripts/validate_ctd_review.py
       - run: python scripts/validate_ctd_metrics.py
       - run: python scripts/validate_ctd_outcomes.py
+      - run: python scripts/validate_ctd_qos.py
       - run: python scripts/validate_ctd_outcomes_ui.py
       - run: python scripts/validate_stability_shelf_life.py
       - run: python scripts/validate_stability_shelf_life_ui.py
       - run: python scripts/validate_stability_ctd_link.py
       - run: python scripts/validate_ctd_review_ui.py
+      - run: python scripts/validate_document_risk.py
       - run: python scripts/validate_ctd_digest.py
       - run: python scripts/validate_ctd_overview.py
       - run: python scripts/validate_document_summary_ui.py

@@ -106,8 +106,8 @@ def review_passport(overview, report, quality, lang='ko', *, animate=True, compa
 def empty_review_header(lang='ko', *, animate=True):
     from nora_character import nora_companion_html
     character=nora_companion_html(lang,state='idle',compact=True,caption='',animate=animate)
-    steps=(_t(lang,'문서 가져오기','Import'),_t(lang,'데이터 비교','Compare'),_t(lang,'근거 확인','Inspect sources'))
-    return STYLE+'<header class="ctdv-empty"><div><div class="ctdv-kicker"><i></i> VCC / CTD · CTA · IB</div><h2>'+_t(lang,'문서의 핵심정보를, 한눈에.','Key document information at a glance.')+'</h2><p>'+_t(lang,'성분·조성, 제조, 시험기준·결과와 독성·임상계획을 요약하고 근거 위치까지 연결합니다.','Summarise composition, manufacture, test criteria and results, toxicology and trial plans with source locations.')+'</p><div class="ctdv-workflow">'+''.join('<span><i>'+str(index+1).zfill(2)+'</i>'+step+'</span>' for index,step in enumerate(steps))+'</div></div><div class="ctdv-companion">'+character+'</div></header>'
+    steps=(_t(lang,'본문·표 추출','Extract text and tables'),_t(lang,'품질 통계·위험 검토','Review quality and risks'),_t(lang,'원문·후속 조치 확인','Verify and follow up'))
+    return STYLE+'<header class="ctdv-empty"><div><div class="ctdv-kicker"><i></i> VCC / CTD · CTA · IB</div><h2>'+_t(lang,'문서 검증·위험 사전 경고','Document review and early warnings')+'</h2><p>'+_t(lang,'CTD에서 배치별 규격 이탈과 안정성 추세를 확인하세요. 추출한 본문과 표에서 ML로 검토할 문구를 찾고 수치와 기준을 대조합니다.','Review CTD batch results and stability trends. ML flags wording for review. Separate checks compare results with stated limits.')+'</p><div class="ctdv-workflow">'+''.join('<span><i>'+str(index+1).zfill(2)+'</i>'+step+'</span>' for index,step in enumerate(steps))+'</div></div><div class="ctdv-companion">'+character+'</div></header>'
 
 
 def field_distribution(facts, lang='ko'):

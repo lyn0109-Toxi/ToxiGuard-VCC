@@ -24,10 +24,14 @@ from document_data_inventory_ui import render as render_document_data
 from ctd_visual_dashboard import category_cards, review_passport, empty_review_header
 from ctd_outcomes import SCHEMA_VERSION as OUTCOMES_BUILD, build_ctd_outcomes, outcomes_memo
 from ctd_outcomes_ui import render as render_outcomes
+from ctd_qos import BUILD as QOS_BUILD, build_qos
+from ctd_qos_ui import render as render_qos
 from clinical_document import BUILD as CLINICAL_BUILD, build_clinical_documents, clinical_memo
 from clinical_document_ui import profile_strip, render as render_clinical_documents
 from document_summary_ui import render_category_details
 from document_summary_model import BUILD as SUMMARY_BUILD
+from document_risk import BUILD as RISK_BUILD, screen_documents
+from document_risk_ui import alert_memo, render_alerts
 
 
 STATE_KEY = "ctd_reading_documents"
@@ -84,7 +88,7 @@ def _clear() -> None:
     st.session_state.pop("_vcc_comparison_choices", None)
     st.session_state.pop("_vcc_intelligence_choices", None)
     for key in list(st.session_state):
-        if key.startswith(("ctd_overview_", "ctd_test_catalog_", "ctd_document_data_", "ctd_outcomes_", "ctd_clinical_")):
+        if key.startswith(("ctd_overview_", "ctd_test_catalog_", "ctd_document_data_", "ctd_outcomes_", "ctd_clinical_", "ctd_signal_", "ctd_qos_")):
             st.session_state.pop(key, None)
     st.session_state["ctd_upload_epoch"] = st.session_state.get("ctd_upload_epoch", 0) + 1
 
@@ -92,7 +96,7 @@ def _clear() -> None:
 def _analysis(records, scope):
     """Reuse source analysis within this session, never in a shared cache."""
     from pdf_semantic_data import SEMANTIC_BUILD
-    signature = sha256(json.dumps([ANALYSIS_BUILD, SEMANTIC_BUILD, OUTCOMES_BUILD, CLINICAL_BUILD, SUMMARY_BUILD, scope, [(record["file_id"],record["name"],record["result"]) for record in records]],
+    signature = sha256(json.dumps([ANALYSIS_BUILD, SEMANTIC_BUILD, OUTCOMES_BUILD, QOS_BUILD, CLINICAL_BUILD, SUMMARY_BUILD, RISK_BUILD, scope, [(record["file_id"],record["name"],record["result"]) for record in records]],
                                   ensure_ascii=False, sort_keys=True).encode()).hexdigest()
     cached = st.session_state.get("_ctd_analysis_cache", {})
     if cached.get("signature") != signature:
@@ -111,7 +115,9 @@ def _analysis(records, scope):
                                       document_data=analytical_data)
         clinical_documents = build_clinical_documents(report, intelligence)
         cached = {"signature": signature, "report": report, "metrics": metrics,
+                  "risk_screen": screen_documents(records, report, metrics, intelligence),
                   "intelligence": intelligence, "document_data": document_data, "outcomes": outcomes,
+                  "quality_summary": build_qos(analytical_report, outcomes),
                   "clinical_documents": clinical_documents, "supporting_document_ids": sorted(supporting_ids),
                   "digests": {}, "exports": {}, "overviews": {}}
         st.session_state["_ctd_analysis_cache"] = cached
@@ -220,7 +226,7 @@ def _import_panel(lang: str, *, expanded: bool) -> None:
                       "Stability: Document summary → Stability results shows long-term, accelerated and stress evidence, measured coverage, conditional extrapolation and gaps."))
         st.caption(bi("본문으로 문서 유형을 구분합니다. IB 본문과 변경대비표는 따로 정리합니다. 구형 .doc·보호된 .symdocx는 PDF 또는 일반 DOCX로 저장해 가져오세요.",
                       "Document types are identified from content. IB bodies and change tables stay separate. Save legacy .doc or protected .symdocx as PDF or standard DOCX before importing."))
-        run = st.button(bi("문서 가져와 요약하기", "Import and summarise documents"), type="primary",
+        run = st.button(bi("문서 요약·위험 점검하기", "Summarise and screen for risks"), type="primary",
                         key="ctd_import", icon=":material/auto_stories:", disabled=not uploads)
         registered = st.session_state.get("customer_document_intake", {}).get("files", {})
         # Receipt records are reused only after an explicit selection and action.
@@ -471,6 +477,8 @@ def render(lang: str = "ko") -> None:
     if has_clinical:
         profile_strip(report, lang)
     st.html(review_passport(overview,report,intelligence['quality'],lang,animate=st.session_state.get('vcc_motion_preference',True),compact=True))
+    render_qos(analysis["quality_summary"], lang, analysis["signature"])
+    render_alerts(analysis["risk_screen"], lang, "ctd_signal_" + analysis["signature"][:16])
     display_report = {**report, "conflicts": intelligence["profile_conflicts"],
                       "risks": [risk for risk in report.get("risks", []) if risk.get("id") not in intelligence["excluded_identity_conflict_ids"]]}
     first_tabs=[bi("시험항목·기준", "Tests and criteria"),bi("문서 요약", "Document summary")]
@@ -545,11 +553,12 @@ def render(lang: str = "ko") -> None:
     projection_signature = sha256(json.dumps(stability_assessment, ensure_ascii=False, sort_keys=True, default=str).encode()).hexdigest()
     if lang not in analysis["exports"] or analysis["exports"][lang].get("projection_signature") != projection_signature:
         snapshot = {**report, "metrics": metrics, "document_intelligence": intelligence, "document_data": analysis["document_data"], "outcomes": analysis["outcomes"], "clinical_documents": clinical,
+                    "risk_screen": analysis["risk_screen"], "quality_summary": analysis["quality_summary"],
                     "supporting_document_ids": analysis["supporting_document_ids"], "section_digests": list(analysis["digests"][lang].values()),
                     "stability_assessment": stability_assessment,
                     "document_overview": overview, "summary_method": "source_linked_category_summary", "review_status": "unconfirmed"}
         analysis["exports"][lang] = {"projection_signature": projection_signature,
-                                     "memo":clinical_memo(clinical, lang)+"\n\n"+outcomes_memo(analysis["outcomes"], lang, stability_assessment=stability_assessment)+"\n\n"+overview_memo(overview)+"\n\n"+summary_memo(display_report, metrics, lang, intelligence=intelligence),
+                                     "memo":alert_memo(analysis["risk_screen"], lang)+"\n\n"+clinical_memo(clinical, lang)+"\n\n"+outcomes_memo(analysis["outcomes"], lang, stability_assessment=stability_assessment)+"\n\n"+overview_memo(overview)+"\n\n"+summary_memo(display_report, metrics, lang, intelligence=intelligence),
                                      "json":json.dumps(snapshot, ensure_ascii=False, indent=2)}
     download.download_button(bi("섹션 요약·확인 메모 받기", "Download summaries and review memo"),
                              analysis["exports"][lang]["memo"], file_name="VCC_CTD_summary.md",

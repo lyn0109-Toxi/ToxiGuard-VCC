@@ -106,6 +106,15 @@ Readiness scores and review gates are internal rule-based summaries of user inpu
 
 ## Detailed review tools
 
+### Document alerts / 문서 위험 사전 경고
+
+Open **문서 검토** and import the source documents. The alert panel precedes the review tabs. Select an item to see the original passage, potential impact and follow-up question. The separate alert memo and CTD memo include source locations. CTD JSON includes supporting excerpts, the detection method and extraction coverage.
+
+- Rule checks use existing same-row comparisons, filtered identity conflicts and scoped CTD gap mentions. Unverified OCR values stay out of numerical decisions.
+- The experimental local model screens every extracted text or table unit, including material outside the selected CTD checklist. It uses character TF-IDF and cosine nearest-neighbour classification with synthetic Korean and English examples, counterexamples, a similarity threshold, a separation margin and wording filters. Only the fixed example model is cached globally. Customer documents are never used for training.
+- The model identifies wording about validation gaps, stability changes, investigations and delayed evidence. It cannot estimate incident probabilities. False matches and misses are possible, especially across line breaks or in unfamiliar wording. Review applicability, OCR and omitted pages against the original.
+- Each ML category counts once per extracted unit. Counts continue after the first 30 examples per category shown in the panel and exports. Regression checks use synthetic inputs. Run `python scripts/validate_document_risk.py` to check the flow.
+
 ### CTD reading desk
 
 Open `?enter=1&page=ctd&lang=ko` or choose **CTD 요약·누락 검토**. Import up to
@@ -115,6 +124,15 @@ session and are not sent to an external AI service. PDFs are read up to 120 page
 per file; split larger dossiers. Extraction and review bounds are shown as partial
 coverage. Image-only pages are recognized automatically with local OCR, including
 rotated scans; recognized values retain an explicit source-verification label.
+
+When Module 3 tables are recognized, **CTD 품질 심사 요약 / CTD quality review**
+shows the specifications, individual batch results, between-batch variation,
+stability trends, and sources for one CTD file at a time. **품질 요약 저장**
+saves a self-contained HTML report. Print the report to include every view.
+The JSON export carries the same data under `quality_summary`. A missing
+section in an excerpt does not establish a gap in the full dossier. Observed
+trends are descriptive and do not establish shelf life. The layout follows
+[ICH M4Q(R1), sections 2.3.P.5 and 2.3.P.8](https://database.ich.org/sites/default/files/M4Q_R1_Guideline.pdf).
 
 For CTD and CTA quality files, the first tab compares substance/API and finished-product controls in a compact
 matrix of up to ten test areas. Select either side to follow its criterion,
