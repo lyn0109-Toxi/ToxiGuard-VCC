@@ -88,7 +88,13 @@ def _flow_chart(table, lang):
         for x,v,label in ((182,y,p1),(456,z,p2)):
             svg+=f'<rect x="{x-76}" y="{v-20}" width="152" height="40" rx="9" fill="{color}" fill-opacity=".09" stroke="{color}"/>'
             svg+=_text(x,v+5,_e(label),color=color,bold=True)
-    alt=" · ".join(r["cells"][0]+"　"+" → ".join(r["cells"][2:]) for r in rows)
+    planned = "계획된 순서" if ko else "Planned sequence"
+    headings = table["header"][2:]
+    alt = " · ".join(
+        planned + " " + row["cells"][0] + ": "
+        + " → ".join(heading + ": " + value for heading, value in zip(headings, row["cells"][2:]))
+        for row in rows
+    )
     return _img(svg,143,_e(alt))
 
 
@@ -407,3 +413,4 @@ def render(bundle,lang,signature):
                          file_name="VCC_CTA_Plan_"+doc["document_id"][:10]+".html",mime="text/html",
                          key=prefix+"_save_"+str(idx),on_click="ignore",width="stretch")
     st.html("<style>"+CSS+"</style>"+view.body(key))
+
