@@ -50,10 +50,10 @@ QUESTIONS = {
 
 # Display the review task separately from the machine's similarity score.
 ACTIONS = {
-    "validation": ("현재 시험법의 검증 기록 확보", "Obtain validation records for the current method"),
-    "evidence": ("누락 자료의 담당자와 제출일 확인", "Confirm the owner and due date of missing evidence"),
-    "investigation": ("조사 종결 근거 확인", "Verify investigation closure"),
-    "stability": ("원문 추세와 시점별 측정값 대조", "Reconcile the reported trend with the measurements"),
+    "validation": ("현재 시험법의 검증 기록과 최초 사용 예정일 대조", "Obtain validation records and check the planned first use date"),
+    "evidence": ("누락 자료의 담당자와 최초 마감일 확인 · D-7 요청 추적", "Confirm the owner and original deadline in the D-7 tracker"),
+    "investigation": ("조사 종결 근거 확인 · 30일 후 미종결 여부 재점검", "Verify investigation closure and recheck open cases in 30 days"),
+    "stability": ("실측값·상한 대조 및 향후 6개월 내 다음 시험일 확인", "Compare measurements with limits and check the next scheduled test within six months"),
 }
 
 
@@ -90,9 +90,9 @@ def _scope(screen, lang):
     ko = lang == "ko"
     lines = [
         ("한국어·영어 가상 예문으로 학습한 TF-IDF 최근접 이웃 모델이 추출된 본문·표의 유사 문구를 선별합니다. "
-         "수치·식별 정보·제출 관련 문구는 별도 규칙으로 대조합니다." if ko else
+         "짧은 문장에서는 대상과 상태 표현을 함께 확인해 후보를 보완합니다. 수치·식별 정보·제출 문구는 규칙으로 대조합니다." if ko else
          "A TF-IDF nearest-neighbour model trained on synthetic Korean and English examples screens extracted text and tables. "
-         "Separate rules check values, identity and submission wording."),
+         "Short statements also use subject and status cues. Rules check values, identity and submission wording."),
         ("오탐과 누락이 있을 수 있습니다. 실제 사고 발생 확률이나 허가 가능성은 예측하지 않습니다." if ko else
          "False alarms and missed signals are possible. This screen does not predict incident or approval probabilities."),
     ]
@@ -114,6 +114,8 @@ def _scope(screen, lang):
 
 def _origin(signal, lang):
     if signal["method"] == "ml":
+        if signal.get("route") == "context":
+            return "ML + 대상·상태 확인" if lang == "ko" else "ML + subject and status"
         return "ML 문구 유사도" if lang == "ko" else "ML text similarity"
     return "규칙 대조" if lang == "ko" else "Rule check"
 
@@ -203,8 +205,8 @@ def render_alerts(screen, lang, key, *, demo=False):
             if signal["method"] == "ml":
                 if signal.get("cue"):
                     st.text(("검토 단서 · " if ko else "Wording to check · ") + signal["cue"])
-                st.caption("가상 위험 예문과 표현이 유사합니다. 앞뒤 문장과 해결 여부를 확인하세요." if ko else
-                           "The wording resembles a synthetic example. Check surrounding text and whether the issue was resolved.")
+                st.caption("검토 후보입니다. 앞뒤 문장과 해결 여부를 확인하세요. 문구 유사도는 발생 확률이 아닙니다." if ko else
+                           "Check the surrounding text and whether the issue was resolved. Text similarity is not event probability.")
             for source in signal["sources"]:
                 st.text(_locator(source))
                 st.code(source["excerpt"], language=None, wrap_lines=True)
@@ -230,11 +232,12 @@ def render_demo(lang):
     from document_insights import analyse_units
     from document_intelligence import build_document_intelligence
 
-    st.caption("가상 사례의 두 판본을 비교해 보세요. 실제 문서와 검토 메모는 바뀌지 않습니다." if ko else
-               "Compare two fictional versions. Your documents and review memo stay unchanged.")
-    version = st.radio("예시 판본" if ko else "Example version", ["first", "revised"], horizontal=True,
+    st.caption("초안과 보완본을 비교하거나 한·영 경고 4건을 확인하세요. 실제 문서와 검토 메모는 바뀌지 않습니다." if ko else
+               "Compare two fictional versions or inspect four bilingual alerts. Your documents and review memo stay unchanged.")
+    version = st.radio("예시 판본" if ko else "Example version", ["first", "revised", "context"], horizontal=True,
                        format_func=lambda v: (("초안" if ko else "Draft") if v == "first" else
-                                              ("근거 보완 후" if ko else "With follow-up evidence")), key="vcc_demo_version")
+                                              ("근거 보완 후" if ko else "With follow-up evidence") if v == "revised" else
+                                              ("한·영 경고 4건" if ko else "Four bilingual alerts")), key="vcc_demo_version")
     first = version == "first"
     change = (("시험방법 변경 후 재밸리데이션이 아직 완료되지 않았습니다." if ko else
                "The revised method has not yet been validated.") if first else
@@ -244,13 +247,20 @@ def render_demo(lang):
     lines = ["3.2.P.5.3 Validation", change, "3.2.P.5.4 Batch analyses",
              "Test\tAcceptance criteria (% label claim)\tResult (% label claim)\tBatch",
              "Assay\t95.0–105.0\t94.6\tDEMO-01", "3.2.P.8.1 Stability summary", trend]
+    if version == "context":
+        lines = ["배치 성적서 첨부를 다음 개정판으로 미뤘다.",
+                 "일탈 조사는 여전히 진행 중이며 최종 결론을 기다리고 있다.",
+                 "The signed batch certificate was omitted from this package.",
+                 "Validation of the revised method is still incomplete."]
+        st.info("노라와 각 문장의 대상과 상태를 확인하세요. 성적서 제출 예정일, 조사 종결 기록, 시험법 검증 기록을 대조하세요." if ko else
+                "Check each subject and its status with Nora. Verify certificate due dates, investigation closure and validation records.")
     units = [{"text": line, "location": f"Line {n}", "source_ref": {"format": "txt", "line": n}}
              for n, line in enumerate(lines, 1)]
     records = [{"file_id": "demo-" + version, "name": f"DEMO-{version}.txt", "result": analyse_units(units)}]
     report = build_ctd_review(records)
     metrics = extract_ctd_metrics(report["sections"])
     screen = screen_documents(records, report, metrics, build_document_intelligence(report, metrics))
-    if not first:
+    if version == "revised":
         st.info("보완본에는 재밸리데이션을 마쳤다고 기재돼 있습니다. 실제 완료 여부는 보고서로 확인하세요. 함량 수치와 안정성 추세는 그대로입니다." if ko else
                 "The revision states that revalidation is complete. Verify it against the report. The assay result and stability trend are unchanged.")
     render_alerts(screen, lang, "vcc_example_signal_" + version, demo=True)

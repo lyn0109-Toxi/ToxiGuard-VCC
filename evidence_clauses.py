@@ -4,7 +4,17 @@ import unicodedata
 
 # Suppress common denials and resolved findings before showing a match.
 _DENIAL = re.compile(
-    r"\b(?:no (?:supporting |validation |stability |raw )?(?:data|reports?|evidence|findings?) (?:is|are|were|was|remain) (?:missing|pending|unavailable)"
+    r"\bno (?:\w+ ){0,5}(?:are|were|is|was|remain) (?:still )?(?:missing|omitted|pending|open|outstanding)\b"
+    r"|\b(?:not|never) (?:been |still |be |yet been )?(?:omitted|left out|deferred|postponed|incomplete|unresolved|open|ongoing|in progress|rise|rose)\b"
+    r"|\b(?:not applicable|not required|now (?:attached|available|provided)|(?:have|has) (?:now |since )?been (?:attached|submitted|provided|completed|closed))\b"
+    r"|(?:미루|높아지|빠지|연기되|연기하|보류되|보류하|요구되)지\s*않|진행\s*중(?:이|은)?\s*아니"
+    r"|\bmissing (?:a |an |the )?(?:comma|space|full stop|hyphen|period|punctuation)\b"
+    r"|\b(?:validation report|certificate) (?:is |remains )?pending (?:approval|signature)\b"
+    r"|미완료\s*(?:상태)?(?:가|는)?\s*아니"
+    r"|사실이\s*아니|(?:누락|미완료|조사|진행\s*중|제출|제공)(?:된|인|하는|하는지|된다는)?\s*(?:경우|여부|이라면|라면|되면|한다면)"
+    r"|\b(?:if|unless|whether|hypothetical|example only)\b.{0,120}\b(?:omitted|missing|open|ongoing|incomplete|delayed|pending|unavailable|not submitted)\b"
+    r"|\b(?:policy|guidance|instructions?) (?:describes?|for|on|to)\b|[?？]$"
+    r"|\b(?:no (?:supporting |validation |stability |raw )?(?:data|reports?|evidence|findings?) (?:is|are|were|was|remain) (?:missing|pending|unavailable)"
     r"|(?:but|and) (?:it )?(?:is|was|has been) (?:now |since )?(?:available|submitted|provided|resolved|closed|completed)"
     r"|no (?:evidence of |significant |further )?(?:increase|decrease|missing|pending|unresolved|deviations?|change|trend|action|OOS|incomplete)"
     r"|(?:not|never) (?:significantly )?(?:increase[ds]?|decrease[ds]?|decline[ds]?|approach(?:ed)?|missing|delayed|pending|overdue|observed|required|applicable)"
@@ -36,6 +46,13 @@ def statements(text):
     for line in re.finditer(r"[^\r\n]+", text):
         start = line.start()
         for match in _BOUNDARY.finditer(text, start, line.end()):
+            # A same-subject follow-up belongs to the previous clause. Do not
+            # swallow a different document or investigation completed afterwards.
+            tail = text[match.end():min(line.end(),match.end()+80)]
+            if (re.search(r"(?:성적서|보고서|자료|기록|첨부|제출)", text[start:match.start()])
+                    and re.fullmatch(r"[,，]?\s+", match.group())
+                    and re.match(r"(?:(?:오늘|현재|이후|이미|지금은|어제)\s*)?(?:제출|첨부)(?:을|를)?\s*완료(?:했|하였|되었|함)", tail)):
+                continue
             if text[start:match.start()].strip():
                 yield start, text[start:match.start()]
             start = match.end()
@@ -44,4 +61,6 @@ def statements(text):
 
 
 def denied(text):
-    return bool(_DENIAL.search(" ".join(unicodedata.normalize("NFC", text).split())))
+    line = " ".join(unicodedata.normalize("NFC", text).split())
+    return bool(_DENIAL.search(line) or re.search(
+        r"(?:으나|지만)[,，]?\s*(?:(?:오늘|현재|이후|이미|지금은|어제)\s*)?(?:제출|첨부)(?:을|를)?\s*완료(?:했|하였|되었|함)", line))

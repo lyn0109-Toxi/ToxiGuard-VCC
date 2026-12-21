@@ -16,7 +16,7 @@ from ctd_review import MAX_GAP_RISKS
 
 from evidence_clauses import denied, statements
 
-BUILD = "document-alerts-2.2"
+BUILD = "document-alerts-2.3"
 PURPOSE = "locate_unresolved_evidence_and_trend_statements_for_review"
 MAX_EXAMPLES = 30  # Per category. Keep counting and screening after this limit.
 MIN_SIMILARITY = 0.43
@@ -70,6 +70,10 @@ EXAMPLES = {
     ),
     "evidence": (
         "안정성 자료가 누락되었다",
+        "서명된 출하 성적서 제출을 연기하기로 결정했다",
+        "품질 관련 증빙 제출을 보류한 상태이다",
+        "시험 성적서가 첨부 목록에서 빠졌다",
+        "나머지 시험 기록은 차기 제출본에 반영할 예정이다",
         "원자료가 확보되지 않았다",
         "추가 자료 제출이 지연되고 있다",
         "배치 시험 성적서를 추후 제출할 예정이다",
@@ -120,6 +124,39 @@ _EVIDENCE_SUBJECT = re.compile(
     r"files?|attachments?|appendices|appendix|results?|submission|CoA|dossier)\b", re.I)
 
 
+# A second route requires BOTH a subject and explicit state within a short
+# statement and a match to that specific class. Never lower global cutoffs.
+_CONTEXT = {
+    "evidence": (
+        r"자료|성적서|기록|보고서|문서|증빙|제출|첨부|\b(?:data|records?|documents?|reports?|certificates?|coa|submission|analytical package)\b",
+        r"미뤘|미루었|미뤄|연기(?:했|하|되|된|됐)|보류(?:했|하|되|된)|빠졌|누락(?:되|됐)|제출되지\s*않|차기\s*제출본에\s*포함"
+        r"|\b(?:omitted|left out|deferred|postponed|missing|unavailable|not (?:yet )?(?:been )?(?:provided|submitted|attached|included)|(?:subsequent|next) amendment)\b"),
+    "investigation": (
+        r"일탈|원인\s*조사|시정\s*조치|\b(?:oos|deviation|investigations?|root cause|corrective action)\b",
+        r"진행\s*중|미종결|미해결|종결되지\s*않|조사\s*중|결론.{0,12}(?:기다리|나오지\s*않)"
+        r"|\b(?:open|ongoing|in progress|pending|unresolved|no closure|not (?:yet )?(?:been )?closed)\b"),
+    "validation": (
+        r"밸리데이션|(?:분석법|시험법|시험방법)\s*검증|정밀성|정확성|\b(?:(?:re)?validat(?:ion|ed|ing)|accuracy|precision)\b",
+        r"미완료|미실시|끝나지\s*않|완료되지\s*않|완료하지\s*못|미달"
+        r"|\b(?:incomplete|pending|not (?:yet )?(?:been )?(?:completed|validated)|awaits? .{0,18}validation|failed)\b"),
+    "stability": (
+        r"유연물질|불순물|분해물|\b(?:impurit(?:y|ies)|related substances|degradants?)\b",
+        r"높아졌|꾸준히\s*상승|\b(?:rose|risen|rising|climbed)\b"),
+}
+_CONTEXT = {key: (re.compile(subject, re.I), re.compile(state, re.I))
+            for key, (subject, state) in _CONTEXT.items()}
+_STORAGE = re.compile(r"보관|안정성|\b(?:storage|stability|over time)\b", re.I)
+
+
+def _context_match(text):
+    if len(text) > 240:
+        return None
+    matches = [key for key, (subject, state) in _CONTEXT.items()
+               if subject.search(text) and state.search(text)
+               and (key != "stability" or _STORAGE.search(text))]
+    return matches[0] if len(matches) == 1 else None
+
+
 @lru_cache(maxsize=1)
 def _model():
     """One nearest neighbour by cosine distance in character TF-IDF space."""
@@ -137,19 +174,22 @@ def _classify(batch):
     # A sparse dot product of L2-normalised vectors is cosine similarity.
     scores = (vectorizer.transform(texts) @ examples).toarray()
     for row, text, values in zip(batch, texts, scores):
+        if denied(text):
+            continue
         best = int(values.argmax())
         label = labels[best]
-        if label == "neutral" or values[best] < MIN_SIMILARITY:
-            continue
-        if not re.search(_CUES[label], text, re.I) or denied(text):
-            continue
-        if label == "validation" and not re.search(r"밸리데이션|시험법|시험방법|분석법|검증|정확성|정밀성|validat|method|accuracy|precision", text, re.I):
-            continue
-        if label == "evidence" and not _EVIDENCE_SUBJECT.search(text):
-            continue
-        runner_up = max(score for key, score in zip(labels, values) if key != label)
-        if values[best] - runner_up >= MIN_MARGIN:
-            yield label, row, round(float(values[best]), 3)
+        if (label != "neutral" and values[best] >= MIN_SIMILARITY and re.search(_CUES[label], text, re.I)
+                and (label != "validation" or re.search(r"밸리데이션|시험법|시험방법|분석법|검증|정확성|정밀성|validat|method|accuracy|precision", text, re.I))
+                and (label != "evidence" or _EVIDENCE_SUBJECT.search(text))):
+            runner_up = max(score for key, score in zip(labels, values) if key != label)
+            if values[best] - runner_up >= MIN_MARGIN:
+                yield label, row, round(float(values[best]), 3), "similarity"
+                continue
+        key = _context_match(text)
+        if key:
+            score = max(float(s) for k, s in zip(labels, values) if k == key)
+            if score >= .20:
+                yield key, row, round(score, 3), "context"
 
 
 def _passages(text):
@@ -192,10 +232,11 @@ def screen_documents(records, report, metrics, intelligence):
     classified = set()
 
     def flush():
-        for category, (doc, unit, index, offset, passage), score in _classify(pending):
+        for category, (doc, unit, index, offset, passage), score, route in _classify(pending):
             # Keep separate findings in a paragraph. Only merge the same cue
             # encountered twice in overlapping windows of a long statement.
-            match = re.search(_CUES[category], passage, re.I)
+            match = (_CONTEXT[category][1].search(passage) if route == "context"
+                     else re.search(_CUES[category], passage, re.I))
             # Stem matching belongs to the detector. Quote a whole source word.
             cue = ""
             if match:
@@ -211,7 +252,7 @@ def screen_documents(records, report, metrics, intelligence):
             source = {"document_name": doc["name"], "document_id": doc["file_id"],
                       "location": unit.get("location", ""), "source_ref": unit.get("source_ref", {}),
                       "unit_index": index, "offset": offset, "excerpt": passage}
-            add(category, "ml", [source], similarity=score, cue=cue)
+            add(category, "ml", [source], similarity=score, cue=cue, route=route)
         pending.clear()
 
     ml_available = True
