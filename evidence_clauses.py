@@ -5,11 +5,14 @@ import unicodedata
 # Suppress common denials and resolved findings before showing a match.
 _DENIAL = re.compile(
     r"\bno (?:\w+ ){0,5}(?:are|were|is|was|remain) (?:still )?(?:missing|omitted|pending|open|outstanding)\b"
-    r"|\b(?:not|never) (?:been |still |be |yet been )?(?:omitted|left out|deferred|postponed|incomplete|unresolved|open|ongoing|in progress|rise|rose)\b"
+    r"|\b(?:not|never) (?:been |still |be |yet been )?(?:omitted|left out|deferred|postponed|incomplete|unresolved|open|ongoing|in progress|rise|rose|climb)\b"
     r"|\b(?:not applicable|not required|now (?:attached|available|provided)|(?:have|has) (?:now |since )?been (?:attached|submitted|provided|completed|closed))\b"
-    r"|(?:미루|높아지|빠지|연기되|연기하|보류되|보류하|요구되)지\s*않|진행\s*중(?:이|은)?\s*아니"
+    r"|(?:제외되|상승하|미루|높아지|빠지|연기되|연기하|보류되|보류하|요구되)지\s*않|진행\s*중(?:이|은)?\s*아니"
     r"|\bmissing (?:a |an |the )?(?:comma|space|full stop|hyphen|period|punctuation)\b"
     r"|\b(?:validation report|certificate) (?:is |remains )?pending (?:approval|signature)\b"
+    r"|\bneither (?:omitted|deferred|missing|pending|open|delayed) nor (?:omitted|deferred|missing|pending|open|delayed)\b"
+    r"|\b(?:describe[sd]?|explain[sd]?|outlines?) how to\b"
+    r"|(?:조사|검토|진행)\s*중인\s*경우|미완료(?:된)?\s*(?:시험법|분석법|시험방법)?\s*검증(?:이|은)?\s*없"
     r"|미완료\s*(?:상태)?(?:가|는)?\s*아니"
     r"|사실이\s*아니|(?:누락|미완료|조사|진행\s*중|제출|제공)(?:된|인|하는|하는지|된다는)?\s*(?:경우|여부|이라면|라면|되면|한다면)"
     r"|\b(?:if|unless|whether|hypothetical|example only)\b.{0,120}\b(?:omitted|missing|open|ongoing|incomplete|delayed|pending|unavailable|not submitted)\b"

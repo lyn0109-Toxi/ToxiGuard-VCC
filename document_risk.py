@@ -129,18 +129,18 @@ _EVIDENCE_SUBJECT = re.compile(
 _CONTEXT = {
     "evidence": (
         r"자료|성적서|기록|보고서|문서|증빙|제출|첨부|\b(?:data|records?|documents?|reports?|certificates?|coa|submission|analytical package)\b",
-        r"미뤘|미루었|미뤄|연기(?:했|하|되|된|됐)|보류(?:했|하|되|된)|빠졌|누락(?:되|됐)|제출되지\s*않|차기\s*제출본에\s*포함"
+        r"미뤘|미루었|미뤄|연기(?:했|하|되|된|됐)|보류(?:했|하|되|된)|빠졌|누락(?:되|됐)|(?:제출본|신청서|제출자료)에서\s*제외(?:되|됐)|제출되지\s*않|차기\s*제출본에\s*포함"
         r"|\b(?:omitted|left out|deferred|postponed|missing|unavailable|not (?:yet )?(?:been )?(?:provided|submitted|attached|included)|(?:subsequent|next) amendment)\b"),
     "investigation": (
-        r"일탈|원인\s*조사|시정\s*조치|\b(?:oos|deviation|investigations?|root cause|corrective action)\b",
-        r"진행\s*중|미종결|미해결|종결되지\s*않|조사\s*중|결론.{0,12}(?:기다리|나오지\s*않)"
-        r"|\b(?:open|ongoing|in progress|pending|unresolved|no closure|not (?:yet )?(?:been )?closed)\b"),
+        r"일탈|편차|근본\s*원인|원인\s*조사|시정\s*조치|\b(?:oos|deviation|investigations?|root cause|corrective action)\b",
+        r"진행\s*중|미종결|미해결|종결되지\s*않|원인.{0,14}밝혀지지\s*않|조사\s*중|결론.{0,12}(?:기다리|나오지\s*않)"
+        r"|\b(?:open|ongoing|in progress|pending|unresolved|no closure|yet to close|not (?:yet )?(?:been )?closed)\b"),
     "validation": (
-        r"밸리데이션|(?:분석법|시험법|시험방법)\s*검증|정밀성|정확성|\b(?:(?:re)?validat(?:ion|ed|ing)|accuracy|precision)\b",
+        r"밸리데이션|(?:분석법|시험법|시험방법)(?:의)?\s*검증|정밀성|정확성|\b(?:(?:re)?validat(?:ion|ed|ing)|accuracy|precision)\b",
         r"미완료|미실시|끝나지\s*않|완료되지\s*않|완료하지\s*못|미달"
         r"|\b(?:incomplete|pending|not (?:yet )?(?:been )?(?:completed|validated)|awaits? .{0,18}validation|failed)\b"),
     "stability": (
-        r"유연물질|불순물|분해물|\b(?:impurit(?:y|ies)|related substances|degradants?)\b",
+        r"유연물질|관련\s*물질|불순물|분해물|\b(?:impurit(?:y|ies)|related substances|degradants?)\b",
         r"높아졌|꾸준히\s*상승|\b(?:rose|risen|rising|climbed)\b"),
 }
 _CONTEXT = {key: (re.compile(subject, re.I), re.compile(state, re.I))

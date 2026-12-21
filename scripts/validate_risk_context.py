@@ -25,10 +25,22 @@ class ContextTest(unittest.TestCase):
             self.assertEqual(counts["fp"], 0)
             self.assertGreaterEqual(counts["tp"], 12)
 
+    def test_follow_up_language_probes(self):
+        # Regressions discovered during review, not an independent performance estimate.
+        path = Path(__file__).with_name("triage_language_probes.tsv")
+        with path.open(encoding="utf8") as f:
+            cases = [(r["language"], None if r["category"] == "neutral" else r["category"], r["text"])
+                     for r in csv.DictReader(f, delimiter="\t")]
+        self.assertEqual(len(cases), 32)
+        for counts in assess(cases).values():
+            self.assertEqual(counts["exact"], counts["examples"])
+
     def test_counterexamples_and_scope(self):
         for text in (
             "No release certificates were omitted from the filing.",
             "The report is missing a comma.",
+            "필수 품질 보고서는 제출본에서 제외되지 않았다.",
+            "보관 중 관련 물질이 상승하지 않았다.",
             "Documents will not be deferred.",
             "시험법 검증은 미완료 상태가 아니다.",
             "The certificate was not left out.",
