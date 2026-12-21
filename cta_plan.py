@@ -14,7 +14,7 @@ import unicodedata
 from clinical_document import _PLAN_BACKGROUND, _PLAN_RESULTS, _TOC_SECTION
 from ctd_outcomes import _ocr
 
-BUILD = "cta-plan-2026-12-15.1"
+BUILD = "cta-plan-2026-12-20.1"
 # Only exact, explicitly prospective columns qualify. A plain N in an
 # outcomes table, or an actual enrolment column, must never become a target.
 _GROUP = re.compile(r"순서군|투여순서|배정군|시험군|군|코호트|sequence(?:group)?|arm|treatmentarm|group|cohort")
@@ -26,7 +26,7 @@ _ANALYSIS = re.compile(r"예정분석표|분석항목|평가변수|plannedanalys
 _METHOD = re.compile(r"요약방법|분석방법|통계방법|summarymethod|statisticalmethod|analysismethod|method")
 _STATUS = re.compile(r"(?:현재)?상태|(?:current)?status")
 _OBSERVED = re.compile(r"실제|실측|관찰값|등록완료|등록되었|분석완료|결과보고|무작위배정된|"
-                       r"actual|observed|were(?:enrolled|recruited|randomi[sz]ed)|completed|previous|historical|priorstudy|기존연구|이전시험")
+                       r"actual|observed|were(?:enrolled|recruited|randomi[sz]ed)|completed|previous|historical|prior(?:study|trial)|(?:기존|이전|과거|선행)(?:연구|시험|임상)")
 _REVIEW = (
     ("size_basis", r"표본\s*수\s*(?:산출|산정|근거)|대상자\s*수\s*(?:산출|산정|근거)|검정력|sample size (?:calculation|justification|rationale)|statistical power|power of"),
     ("population_set", r"분석\s*(?:대상군|집단|대상자\s*선정)|analysis (?:population|set)|intention.to.treat|per.protocol (?:set|population)"),
@@ -207,12 +207,17 @@ def _document(doc,sections):
                 if key not in excerpts and pattern.search(s):
                     excerpts[key]={"text":s,"source":_ref(ln)}
     tables, withheld={},[]
+    mixed_allocation = []
     for key, blocks in candidates.items():
         if not blocks:
             continue
         block=blocks[0]
         names=[_norm(r["cells"][0]) for r in block["rows"]]
+        if key == "allocation":
+            mixed_allocation = [row for b in blocks for row in b["rows"]
+                                if _OBSERVED.search(_norm(" ".join(row["cells"])))][:10]
         if (len(blocks)!=1 or block["invalid"] or not names or len(names)!=len(set(names))
+                or (key == "allocation" and mixed_allocation)
                 or (key=="analysis" and any(_OBSERVED.search(_norm(" ".join(r["cells"]))) for r in block["rows"]))):
             withheld.append(key)
         else:
@@ -245,7 +250,7 @@ def _document(doc,sections):
         withheld.append("confidence")
     withheld_refs={key:[b["source"] for b in blocks[:10]] for key,blocks in candidates.items() if key in withheld}
     return {"document_id":uid,"name":doc["document_name"],"fields":fields,"tables":tables,"allocation":alloc,
-            "withheld_refs":withheld_refs,
+            "withheld_refs":withheld_refs, "mixed_allocation":mixed_allocation,
             "target_n":target, "planned_ci_pct":next(iter(ci)) if len(ci)==1 else None,
             "excerpts":excerpts,"withheld":withheld,"excluded_facts":len(excluded),"multiple_versions":ambiguous,
             "partial":partial,"marked_fictional":demo}

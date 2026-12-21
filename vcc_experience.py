@@ -7,19 +7,19 @@ import streamlit as st
 
 COPY = {
     "ko": {
-        "title": "문서를 읽고,\n근거를 연결하세요.",
-        "description": "CTD·CTA·IB부터 시험법·밸리데이션까지. 노라와 함께 검토할 업무를 선택하세요.",
+        "title": "시험 기준을 찾고\n위험을 미리 보세요",
+        "description": "물질별 기준과 시험방법을 찾고 밸리데이션 결과를 분석합니다. CTD 등 문서 전반에서 위험 신호를 찾아 원문 근거와 확인할 사항을 알려드립니다.",
         "reference_label": "성분명 또는 제품명",
         "reference_example": "예: 텔미사르탄, 트윈스타 40/5",
         "reference_action": "기시법·기준 비교",
         "extract": "문서 추출",
-        "flow": ("자료 입력", "근거 검토", "검토 메모"),
+        "flow": ("물질별 기준·시험방법", "밸리데이션 분석", "문서 검증·위험 사전 경고"),
         "start": "문서 검토 시작",
-        "validation_start": "계산·밸리데이션",
+        "validation_start": "밸리데이션 분석하기",
         "method": "분석법 작업공간",
         "preview": "검토 메모 보기",
         "case": "Telmisartan · NORA 연계 사례",
-        "sample_note": "문서·계산 화면은 예시로, 분석법·근거 추적은 빈 작업공간으로 시작합니다.",
+        "sample_note": "계산과 접수 검토표에는 예시가 들어 있습니다. 문서 사전 경고에는 직접 가져온 파일만 사용합니다.",
         "example": "결과물 예시",
         "example_rows": (
             ("근거 공백", "최신 DMF 버전과 참조 권한 확인 필요"),
@@ -27,25 +27,25 @@ COPY = {
             ("CTD 보완", "3.2.S에 DMF 참조 근거 추가"),
         ),
         "scope": "도구 사용 범위",
-        "scope_text": "시료 제조값으로 농도를 계산하고, 편집 가능한 판정 기준으로 시험 결과를 점검합니다. 원문·확인값, 고객 질문과 CTD 보완사항을 한 메모로 저장할 수 있습니다.",
+        "scope_text": "공개 근거가 부족하면 보유한 규격서와 시험방법을 가져와 검토하세요. 검색한 기준은 밸리데이션에 자동 적용되지 않습니다. 문서 사전 경고는 추출한 범위에서 다시 확인할 문구와 수치를 찾습니다. 경고가 없어도 원문 검토가 필요합니다.",
         "session": "작업 내용은 현재 접속 세션에 유지됩니다. 새로고침이나 접속 종료 전에 검토 메모를 내려받으세요.",
         "sample_banner": "예시에서 시작한 검토 초안 · 기본 제품·문서 상태·시험 수치는 예시입니다. 실제 자료로 수정하고 출처를 확인하세요.",
         "score_note": "준비도와 검토 상태는 입력값을 요약한 내부 점검 지표입니다. 규제기관의 평가나 허가 가능성을 뜻하지 않습니다.",
     },
     "en": {
-        "title": "Read the documents.\nConnect the evidence.",
-        "description": "From CTD, CTA and IB to methods and validation. Choose your work with NORA.",
+        "title": "Find test criteria.\nSpot risks early.",
+        "description": "Look up methods by substance, analyse validation results and review your CTD or other documents. See where risks appear and what to check before submission.",
         "reference_label": "Active ingredient or product name",
         "reference_example": "e.g. telmisartan, Twynsta 40/5",
         "reference_action": "Compare methods and criteria",
         "extract": "Document extraction",
-        "flow": ("Add inputs", "Review evidence", "Build a memo"),
+        "flow": ("Criteria and methods", "Validation analysis", "Document risk alerts"),
         "start": "Start document review",
-        "validation_start": "Calculation and validation",
+        "validation_start": "Analyse validation data",
         "method": "Analytical methods",
         "preview": "View the review memo",
         "case": "Telmisartan · NORA linked case",
-        "sample_note": "Documents and calculations start with examples; methods and evidence trace start blank.",
+        "sample_note": "Calculations and intake forms start with examples. Document alerts use only the files you import.",
         "example": "Example output",
         "example_rows": (
             ("Evidence gap", "Current DMF version and right of reference need confirmation"),
@@ -53,22 +53,14 @@ COPY = {
             ("CTD action", "Add the DMF reference evidence to 3.2.S"),
         ),
         "scope": "What VCC covers",
-        "scope_text": "Calculate concentrations from sample preparations and check results against editable criteria. Save sources, confirmed values, client questions, and CTD actions in one memo.",
+        "scope_text": "When public references are incomplete, review your own specifications and methods. Search results are never applied automatically to validation. Alerts flag text and values in the extracted material. Review the original even when no alerts appear.",
         "session": "Work is kept in this browser session. Download your memo before refreshing or ending the session.",
         "sample_banner": "Review draft started from examples · Default product details, document statuses, and test values are examples. Replace them with your evidence and verify the sources.",
         "score_note": "Readiness and review states summarize your inputs for internal review. They are not regulatory assessments or approval probabilities.",
     },
 }
 
-from vcc_design import SHELL_STYLE as STYLE, LANDING_STYLE, line_icon
-
-
-LANDING_ACTIONS = (
-    ("start", "landing_enter_button", "intake"),
-    ("validation_start", "landing_validation_button", "validation"),
-    ("method", "landing_method_button", "method"),
-    ("preview", "landing_preview_button", "response"),
-)
+from vcc_design import SHELL_STYLE as STYLE, LANDING_STYLE
 
 
 def landing_hero_image(lang: str = "en") -> str:
@@ -96,28 +88,46 @@ def render_landing(lang: str, go_to_page: Callable, language_selector: Callable)
         st.button('근거 흐름 재생' if lang=='ko' else 'Replay evidence flow',key='landing_replay_button',icon=':material/replay:',
                   disabled=not st.session_state.get('vcc_motion_preference',True),on_click=replay_scene,width='stretch')
 
-    steps = "".join(
-        f'<li style="--delay:{120+index*110}ms"><span class="vcc-flow-number" aria-hidden="true">{index+1:02}</span><span>{escape(label)}</span></li>'
-        for index, label in enumerate(c["flow"])
-    )
     st.html(
-        f'<section class="vcc-hero"><div><div class="vcc-hero-eyebrow">NORA × VCC / VISUAL EVIDENCE WORKSPACE</div><h1>{escape(c["title"])}</h1>'
+        f'<section class="vcc-hero"><div><div class="vcc-hero-eyebrow">NORA × VCC / VALIDATION &amp; CMC REVIEW</div><h1>{escape(c["title"])}</h1>'
         f'<p>{escape(c["description"])}</p></div>'
         f'<div class="vcc-hero-visual">{landing_hero_image(lang)}</div></section>'
     )
     ko = lang == "ko"
-    actions = (("문서 검토", "Review documents", "제품·품질·독성 요약과 문서 비교", "Product, quality, toxicology and comparison", "landing_ctd_button", "ctd", ":material/auto_stories:"),
-               ("분석법·계산", "Methods and calculations", "시험법 설정과 조제·밸리데이션", "Method setup, preparation and validation", "landing_method_button", "method", ":material/science:"),
-               ("차이·원인 조사", "Investigate differences", "근거 → 가설 → 검증 → 영향", "Evidence → hypothesis → checks → impact", "landing_studio_button", "studio", ":material/account_tree:"))
-    with st.container(key="vcc_landing_actions"):
-        for column, (kr, en, kr_detail, en_detail, key, target, icon) in zip(st.columns(3), actions):
+    details = (
+        "성분명이나 제품명으로 원료와 완제의 기준·시험방법을 출처별로 비교하세요." if ko else
+        "Compare substance and product specifications and test methods by source.",
+        "Excel 원자료나 직접 입력한 값으로 직선성·정확성·정밀성을 확인하세요." if ko else
+        "Check linearity, accuracy and precision with Excel data or manual entries.",
+        "본문과 표에서 ML로 위험 문구를 찾고 기준 이탈과 문서 간 차이를 확인하세요." if ko else
+        "Scan text and tables with ML, check numerical limits and compare documents.",
+    )
+    with st.container(key="vcc_paths"):
+        for index, (column, title, detail) in enumerate(zip(st.columns(3), c["flow"], details)):
             with column:
-                st.button(kr if ko else en, key=key, icon=icon, width="stretch", type="primary" if target == "ctd" else "secondary",
-                          on_click=go_to_page, args=(target,))
-                st.caption(kr_detail if ko else en_detail)
-    st.markdown(f'<ol class="vcc-flow" role="list">{steps}</ol>', unsafe_allow_html=True)
+                st.html(f'<div class="vcc-path"><h2><span>0{index+1}</span>{escape(title)}</h2><p>{escape(detail)}</p></div>')
+                if index == 0:
+                    with st.form("vcc_reference_lookup_form", border=False):
+                        st.text_input(c["reference_label"], value=st.session_state.get("reference_query", ""),
+                                      placeholder=c["reference_example"], max_chars=150, key="landing_reference_query",
+                                      label_visibility="collapsed")
+                        st.form_submit_button(c["reference_action"], type="primary", width="stretch",
+                                              icon=":material/search:", on_click=open_reference)
+                elif index == 1:
+                    st.html('<div class="vcc-path-input">XLSX &nbsp; / &nbsp; XLS &nbsp; / &nbsp; ' + ('직접 입력' if ko else 'Manual entry') + '</div>')
+                    st.button(c["validation_start"], key="landing_validation_button", icon=":material/analytics:",
+                              width="stretch", on_click=go_to_page, args=("validation",))
+                else:
+                    st.html('<div class="vcc-path-input">PDF &nbsp; / &nbsp; DOCX &nbsp; / &nbsp; XLSX &nbsp; / &nbsp; TXT</div>')
+                    st.button("문서 검토·위험 확인" if ko else "Review documents and risks", key="landing_ctd_button",
+                              icon=":material/policy:", width="stretch", on_click=go_to_page, args=("ctd",))
+    st.caption("공개 조회 시 검색어가 외부 기관에 전달될 수 있습니다. 비공개 물질은 문서 검토에서 보유 자료를 사용하세요." if ko else
+               "Public searches may send your query to external registries. For confidential substances, use your own files in document review.")
     from vcc_session_visuals import session_snapshot, session_board_html
     snapshot=session_snapshot(st.session_state.get('ctd_reading_documents',[]),st.session_state.get('_ctd_analysis_cache'))
+    if not snapshot["documents"]:
+        from document_risk_ui import render_demo
+        render_demo(lang)
     st.html(session_board_html(snapshot,lang))
     with st.expander("VCC Functional diagram · 전체 업무 흐름" if ko else "VCC Functional diagram · complete workflow", expanded=False):
         from vcc_functional_diagram import diagram_html, diagram_svg
@@ -127,15 +137,10 @@ def render_landing(lang: str, go_to_page: Callable, language_selector: Callable)
     with st.expander("VCC 기능 안내 · 입력에서 결과까지" if ko else "VCC feature guide · input to output", expanded=False):
         from vcc_feature_guide import render as render_feature_guide
         render_feature_guide(lang, go_to_page)
-    with st.expander("기준 조회·문서 접수·기타 도구" if ko else "References, document intake and other tools", expanded=False):
-        with st.container(key="vcc_reference_lookup"), st.form("vcc_reference_lookup_form", border=False):
-            query, compare = st.columns([3, 1], vertical_alignment="bottom")
-            query.text_input(c["reference_label"], value=st.session_state.get("reference_query", ""),
-                             placeholder=c["reference_example"], max_chars=150, key="landing_reference_query")
-            compare.form_submit_button(c["reference_action"], type="primary", width="stretch",
-                                       icon=":material/compare_arrows:", on_click=open_reference)
-        secondary = ((c["start"], "landing_enter_button", "intake"),
-                     (c["validation_start"], "landing_validation_button", "validation"),
+    with st.expander("분석법 설정·원인 조사·기타 도구" if ko else "Method setup, investigations and other tools", expanded=False):
+        secondary = ((c["method"], "landing_method_button", "method"),
+                     ("차이·원인 조사" if ko else "Investigate differences", "landing_studio_button", "studio"),
+                     (c["start"], "landing_enter_button", "intake"),
                      (c["preview"], "landing_preview_button", "response"),
                      (c["extract"], "landing_extract_button", "extract"),
                      ("근거·변경 추적" if ko else "Evidence trace", "landing_trace_button", "trace"),

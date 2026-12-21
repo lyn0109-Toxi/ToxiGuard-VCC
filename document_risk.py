@@ -14,7 +14,10 @@ from ctd_metrics import MAX_ENTRIES
 from ctd_outcomes import _ocr
 from ctd_review import MAX_GAP_RISKS
 
-BUILD = "document-alerts-1"
+from evidence_clauses import denied, statements
+
+BUILD = "document-alerts-2.2"
+PURPOSE = "locate_unresolved_evidence_and_trend_statements_for_review"
 MAX_EXAMPLES = 30  # Per category. Keep counting and screening after this limit.
 MIN_SIMILARITY = 0.43
 MIN_MARGIN = 0.08
@@ -33,6 +36,8 @@ EXAMPLES = {
         "Revalidation is pending after the method change",
         "Method validation remains incomplete",
         "The validation report is missing",
+        "This procedure lacks a validation report",
+        "The method lacks validation evidence",
         "Precision failed the acceptance criteria",
         "Accuracy did not meet acceptance criteria",
     ),
@@ -59,6 +64,7 @@ EXAMPLES = {
         "The deviation investigation is ongoing",
         "The out of specification investigation is ongoing",
         "OOS root cause has not been identified",
+        "일탈의 근본 원인을 규명하지 못하였다",
         "Corrective action is overdue",
         "Retest results differ from the original test results",
     ),
@@ -68,6 +74,10 @@ EXAMPLES = {
         "추가 자료 제출이 지연되고 있다",
         "배치 시험 성적서를 추후 제출할 예정이다",
         "제조기록서가 첨부되지 않았다",
+        "추가 자료를 기한 내 제출하지 못했다",
+        "안정성 자료를 제출하지 못했습니다",
+        "The analytical records are yet to be supplied",
+        "The test records have yet to be submitted",
         "Supporting data are missing",
         "Stability data have not been submitted",
         "The raw data are unavailable",
@@ -80,6 +90,8 @@ EXAMPLES = {
         "정밀성 시험이 허용기준을 충족하였다", "시험 결과가 허용기준을 벗어나지 않았다",
         "안정성 시험에서 함량이 감소하지 않았다", "유연물질이 증가하지 않았다",
         "일탈 조사가 종결되었다", "기준 일탈은 없었다", "자료 제출을 완료하였다",
+        "The procedure has a validation report", "The records have been supplied",
+        "일탈의 근본 원인을 규명했다", "안정성 자료를 이미 제출했다",
         "Method validation", "Acceptance criteria", "Stability study", "Impurity levels",
         "Deviation investigation", "Corrective action", "Method change", "Test results",
         "The revised method has been validated", "Precision met the acceptance criteria",
@@ -94,23 +106,18 @@ EXAMPLES = {
 
 # A shared technical noun or heading alone is insufficient for an alert.
 _CUES = {
-    "validation": r"미완료|누락|하지\s*않|되지\s*않|못했|못하|벗어|미실시|미수행|\b(?:not|pending|incomplete|missing|failed)\b",
+    "validation": r"미완료|누락|하지\s*않|되지\s*않|못했|못하|벗어|미실시|미수행|\b(?:not|pending|incomplete|missing|failed|lacks?)\b",
     "stability": r"증가|감소|근접|상승|저하|하락|\b(?:increas|decreas|approach|declin|ris[ei]|fell)",
-    "investigation": r"진행\s*중|미완료|미해결|않|지연|미종결|\b(?:ongoing|open|not|overdue|differ|pending|unresolved)\b",
-    "evidence": r"누락|않|지연|추후|미제출|미확보|\b(?:missing|not|unavailable|later|delayed)\b",
+    "investigation": r"진행\s*중|미완료|미해결|않|지연|미종결|규명하지\s*못|\b(?:ongoing|open|not|overdue|differ|pending|unresolved)\b",
+    "evidence": r"누락|않|지연|추후|미제출|미확보|제출하지\s*못|\b(?:missing|not|unavailable|later|delayed|yet to be)\b",
 }
 
-# Suppress common denials and resolved findings before showing a match.
-_DENIAL = re.compile(
-    r"\b(?:no (?:evidence of |significant |further )?(?:increase|decrease|missing|pending|unresolved|deviations?|change|trend|action|OOS|incomplete)"
-    r"|(?:not|never) (?:significantly )?(?:increase[ds]?|decrease[ds]?|decline[ds]?|approach(?:ed)?|missing|delayed|pending|overdue|observed|required|applicable)"
-    r"|(?:has been|was|is) (?:closed|resolved|completed)|no longer)\b"
-    r"|(?:증가|감소|누락|해당|근접|지연|실패|벗어나|일탈)(?:하|되|되었|하였)?지\s*않"
-    r"|(?:미완료|미제출|일탈|누락|미해결|증가|감소|지연)(?:된)?\s*(?:항목|사례|사항|자료|경향|추세)?\s*(?:은|는|이|가)?\s*없"
-    r"|필요(?:하)?지\s*않|불필요"
-    r"|(?:조사|검증|재밸리데이션|조치)(?:를|가|는)?\s*(?:완료|종결)(?:했다|하였다|되었|됐다|함)",
-    re.I,
-)
+# Negation alone ("probabilities have not been estimated") does not
+# identify a deliverable. Require a reference to material to be supplied.
+_EVIDENCE_SUBJECT = re.compile(
+    r"자료|성적서|기록|보고서|근거|문서|데이터|증빙|첨부|제출|증명서|시험결과"
+    r"|\b(?:data|evidence|records?|documents?|documentation|certificates?|reports?|"
+    r"files?|attachments?|appendices|appendix|results?|submission|CoA|dossier)\b", re.I)
 
 
 @lru_cache(maxsize=1)
@@ -134,9 +141,11 @@ def _classify(batch):
         label = labels[best]
         if label == "neutral" or values[best] < MIN_SIMILARITY:
             continue
-        if not re.search(_CUES[label], text, re.I) or _DENIAL.search(text):
+        if not re.search(_CUES[label], text, re.I) or denied(text):
             continue
         if label == "validation" and not re.search(r"밸리데이션|시험법|시험방법|분석법|검증|정확성|정밀성|validat|method|accuracy|precision", text, re.I):
+            continue
+        if label == "evidence" and not _EVIDENCE_SUBJECT.search(text):
             continue
         runner_up = max(score for key, score in zip(labels, values) if key != label)
         if values[best] - runner_up >= MIN_MARGIN:
@@ -145,16 +154,12 @@ def _classify(batch):
 
 def _passages(text):
     """Keep offsets into unnormalised units, including long single-line sources."""
-    for part in re.finditer(r"[^\r\n]+", text):
-        start = part.start()
-        for boundary in re.finditer(r"(?<=[.!?。])\s+|$", part.group()):
-            end = part.start() + boundary.start()
-            while end - start > 420:
-                yield start, text[start:start + 420]
-                start += 340
-            if end > start and text[start:end].strip():
-                yield start, text[start:end]
-            start = part.start() + boundary.end()
+    for start, part in statements(text):
+        end = start + len(part)
+        while end - start > 420:
+            yield start, text[start:start + 420]
+            start += 340
+        yield start, text[start:end]
 
 
 def _source(item):
@@ -172,7 +177,7 @@ def screen_documents(records, report, metrics, intelligence):
         counts[category] += 1
         if counts[category] <= MAX_EXAMPLES:
             signals.append({"category": category, "method": method, "sources": sources,
-                            "ocr_unverified": any(_ocr(source) for source in sources), **details})
+                            "status": "review_required", "ocr_unverified": any(_ocr(source) for source in sources), **details})
 
     for metric in metrics:
         if metric.get("comparison") == "outside" and not _ocr(metric):
@@ -188,7 +193,17 @@ def screen_documents(records, report, metrics, intelligence):
 
     def flush():
         for category, (doc, unit, index, offset, passage), score in _classify(pending):
-            token = (doc["file_id"], index, category)
+            # Keep separate findings in a paragraph. Only merge the same cue
+            # encountered twice in overlapping windows of a long statement.
+            match = re.search(_CUES[category], passage, re.I)
+            # Stem matching belongs to the detector. Quote a whole source word.
+            cue = ""
+            if match:
+                end = match.end()
+                while end < len(passage) and passage[end].isalpha():
+                    end += 1
+                cue = passage[match.start():end]
+            token = (doc["file_id"], index, offset + (match.start() if match else 0), category)
             if token in seen:
                 continue
             seen.add(token)
@@ -196,7 +211,7 @@ def screen_documents(records, report, metrics, intelligence):
             source = {"document_name": doc["name"], "document_id": doc["file_id"],
                       "location": unit.get("location", ""), "source_ref": unit.get("source_ref", {}),
                       "unit_index": index, "offset": offset, "excerpt": passage}
-            add(category, "ml", [source], similarity=score)
+            add(category, "ml", [source], similarity=score, cue=cue)
         pending.clear()
 
     ml_available = True
@@ -234,9 +249,10 @@ def screen_documents(records, report, metrics, intelligence):
     # Avoid counting the same evidence twice when ML located it as well.
     gaps = [r for r in report.get("risks", []) if r["id"].startswith("reported_gap_")]
     for gap in gaps:
-        if not _DENIAL.search(gap["excerpt"]) and (gap["document_id"], gap["location"], gap["excerpt"].strip()) not in classified:
+        if not denied(gap["excerpt"]) and (gap["document_id"], gap["location"], gap["excerpt"].strip()) not in classified:
             add("gap", "rule", [_source(gap)])
     return {"build": BUILD, "status": "review_required", "ml_available": ml_available,
+            "ml_purpose": PURPOSE, "score_type": "text_similarity",
             "model": "TF-IDF / 1-NN", "training": "synthetic_ko_en", "scope": report.get("scope"),
             "coverage": coverage, "limited": limited or len(gaps) >= MAX_GAP_RISKS,
             "counts": dict(counts), "signals": signals, "max_examples_per_category": MAX_EXAMPLES}

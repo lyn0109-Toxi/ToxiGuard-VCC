@@ -102,6 +102,11 @@ def render_lookup(query, catalog, lang="ko", go_to_page=None, *, prefix="referen
         if not references:
             st.info("연결 가능한 시험 근거가 아직 없습니다. 제품의 성분·제형과 해당 각조 원문을 확인하거나 공식 자료를 추가해 주세요."
                     if ko else "No analytical source is connected yet. Check the ingredients, dosage form and monograph, or add an official reference.")
+            if go_to_page:
+                st.button("보유 문서에서 기준·시험방법 찾기" if ko else "Find criteria and methods in your files",
+                          key=prefix + "_own_documents", icon=":material/auto_stories:", on_click=go_to_page, args=("ctd",))
+                st.caption("규격서·기시법을 가져온 후 ‘시험항목·기준’에서 물질과 적용 범위를 확인하세요." if ko else
+                           "Import your specification or method, then verify the substance and scope in Tests and criteria.")
             return lookup
         selected = []
         for column, kind, suffix, title in zip(st.columns(2), ("api", "finished_product"), ("api", "product"),

@@ -5297,6 +5297,10 @@ def main() -> None:
         st.button(tr(lang, "reference_compare"), key="reference_from_method", icon=":material/search:",
                   on_click=go_to_page, args=("reference",))
     render_selected_page(page_key, lang, profile)
+    if page_key == "validation":
+        st.button("문서 검증·위험 사전 경고" if lang == "ko" else "Review documents and risk alerts",
+                  key="validation_to_ctd", icon=":material/policy:", on_click=go_to_page, args=("ctd",),
+                  help="문서 검토에 가져온 자료만 분석합니다." if lang == "ko" else "Only files imported in document review are screened.")
     if page_key != "response":
         st.divider()
         if page_key == "intake":

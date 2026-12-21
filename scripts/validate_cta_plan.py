@@ -83,6 +83,18 @@ class StudyPlanTests(unittest.TestCase):
             self.assertFalse(doc["tables"])
             self.assertIsNone(doc["target_n"])
 
+    def test_mixed_study_rows_hold_only_allocation_and_keep_source(self):
+        for label in ("Previous study", "Historical control", "이전 시험", "과거 연구", "Prior trial"):
+            with self.subTest(label=label):
+                d = self.one(self.lines[:2] + ["Arm\tPlanned N", label+"\t20", "Current study\t30"])
+                self.assertEqual(d["target_n"], 30)
+                self.assertIsNone(d["allocation"])
+                self.assertIn("allocation", d["withheld"])
+                self.assertNotIn("allocation", d["tables"])
+                self.assertEqual(d["mixed_allocation"][0]["source"]["ref"]["row"], 4)
+                self.assertIn(label, offline_report(d, "en"))
+                self.assertIn("계획 인원", offline_report(d, "ko"))
+
     def test_excludes_amendment_template_ib_and_ctd(self):
         for fam in ["ctd","ib","amendment","quality_document","template"]:
             self.assertFalse(summary([trial(family=fam)],[section(lines=self.lines)]))

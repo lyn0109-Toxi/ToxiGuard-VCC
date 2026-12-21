@@ -192,6 +192,11 @@ class _Plan:
         if self.doc["partial"] or self.doc["multiple_versions"]:
             out+=_cue(t("일부 추출이 제한되었거나 시험 번호·판본이 여러 개입니다. 표 합산을 보류했습니다.",
                         "Partial extraction or multiple identifiers/versions. Table totals withheld."),True)
+        if self.doc.get("mixed_allocation"):
+            rows = " · ".join(_e(" / ".join(row["cells"])) + " (" + self.loc(row["source"]) + ")"
+                              for row in self.doc["mixed_allocation"])
+            out += _cue(t("다른 시험이나 실적이 포함됐을 수 있습니다. 현재 시험의 계획 인원을 확인할 때까지 배정 합계와 비율을 보류합니다. ",
+                          "Check for historical or observed counts. Allocation totals and ratios are on hold until the planned population is verified. ") + rows, True)
         if self.doc["withheld"]:
             labels={"allocation":t("배정표","Allocation"),"sample_size":t("등록 목표","Target"),
                     "visits":t("방문표","Visits"),"analysis":t("분석표","Analysis table"),"confidence":t("신뢰수준","Confidence level")}

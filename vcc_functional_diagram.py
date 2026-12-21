@@ -11,14 +11,14 @@ def diagram_svg(lang: str = "ko", animated: bool = True) -> str:
         ("CTD · 기시법 · IB", "PDF · DOCX · TXT", "Excel 셀 블록", "성분·제품명 / 직접 입력"),
         ("제품·성분 식별", "문서 순서·섹션 요약", "기준·결과·시험 정보", "독성·보완 근거 정리"),
         ("원료 ↔ 완제품 기준", "배치·시점 결과", "분석법·밸리데이션", "전임상 독성·해결 근거"),
-        ("두 문서의 차이 비교", "원문 위치·조건 확인", "가설 → 검증 → 영향", "검토자 확인·기록"),
-        ("요약·비주얼 데이터", "RA 검토 메모", "JSON · Excel 내보내기", "누락·추가자료 요청"),
+        ("두 문서의 차이 비교", "ML 위험 문구 선별", "가설 → 검증 → 영향", "원문 위치·조건 확인"),
+        ("위험 사전 경고", "RA 검토 메모", "JSON · Excel 내보내기", "누락·추가자료 요청"),
     ) if ko else (
         ("CTD / methods / IB", "PDF / DOCX / TXT", "Excel cell ranges", "Names / direct input"),
         ("Product / ingredient", "Sections in source order", "Criteria / results / studies", "Toxicology / issues"),
         ("API / product criteria", "Batches / time points", "Methods / validation", "Toxicology / issues"),
-        ("Compare documents", "Source / context check", "Hypotheses / checks", "Impact / review record"),
-        ("Summaries / visual data", "RA review memo", "JSON / Excel exports", "Gaps / information requests"),
+        ("Compare documents", "ML text screening", "Hypotheses / checks", "Source / context check"),
+        ("Early risk alerts", "RA review memo", "JSON / Excel exports", "Gaps / information requests"),
     )
     groups = []
     for index, (title, lines) in enumerate(zip(titles, details)):
