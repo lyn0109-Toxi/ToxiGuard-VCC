@@ -458,6 +458,8 @@ def render(lang: str = "ko") -> None:
             return
         header.html(STYLE + empty_review_header(lang,animate=st.session_state.get('vcc_motion_preference',True)))
         _import_panel(lang, expanded=True)
+        from request_risk_ui import render as render_requests_d7
+        render_requests_d7(lang)
     records = st.session_state.get(STATE_KEY, [])
     if not records:
         st.info(bi("CTD·CTA·IB에서 제품·성분, 시험항목·기준, 독성·임상·안전성 정보를 정리합니다. 본문·변경표·계획은 구분해서 보여줍니다.",
@@ -504,6 +506,8 @@ def render(lang: str = "ko") -> None:
         reviewed_pair = render_qos(analysis["quality_summary"], lang, analysis["signature"],
                                    protocols=analysis["protocol_summary"]["documents"], records=records)
     render_alerts(analysis["risk_screen"], lang, "ctd_signal_" + analysis["signature"][:16])
+    from request_risk_ui import render as render_requests_d7
+    render_requests_d7(lang, analysis["risk_screen"])
     display_report = {**report, "conflicts": intelligence["profile_conflicts"],
                       "risks": [risk for risk in report.get("risks", []) if risk.get("id") not in intelligence["excluded_identity_conflict_ids"]]}
     first_tabs=[bi("시험항목·기준", "Tests and criteria"),bi("문서 요약", "Document summary")]

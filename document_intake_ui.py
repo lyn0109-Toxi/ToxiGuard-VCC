@@ -212,6 +212,9 @@ def render_requests(lang: str, product: str = "", editable: bool = True) -> None
                 st.rerun()
             except ValueError as exc:
                 st.error(str(exc))
+        from request_risk_ui import render as render_requests_d7
+        render_requests_d7(lang, section=section,
+                           due_date=date.fromisoformat(current["due_date"]) if current.get("due_date") else None)
     frame = request_frame(state, lang)
     if frame.empty:
         st.success(bi(lang, "현재 요청 목록에 남은 항목이 없습니다. 내용 검토 완료를 의미하지는 않습니다.",

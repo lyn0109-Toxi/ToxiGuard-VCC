@@ -1,0 +1,33 @@
+language	category	text
+ko	evidence	필수 안정성 시험 보고서는 최종 제출본에서 제외되었다.
+ko	investigation	이번 편차의 근본 원인은 아직 밝혀지지 않았다.
+ko	validation	변경 분석법의 검증 절차가 아직 끝나지 않았다.
+ko	stability	장기 보관 시험에서 분해물 농도가 꾸준히 상승했다.
+ko	evidence	출하 성적서 첨부를 다음 분기로 미뤘습니다.
+ko	investigation	공정 일탈의 원인 조사는 아직도 진행 중이다.
+ko	validation	현재 분석법 검증을 완료하지 못했습니다.
+ko	stability	관련 물질 함량이 안정성 시험 중 높아졌다.
+ko	neutral	신청 자료 제출을 연기하지 않았다.
+ko	neutral	일탈 조사 중인 경우 담당자에게 보고한다.
+ko	neutral	유연물질 증가가 관찰되지 않았다.
+ko	neutral	후속 개정에서 누락했던 성적서를 첨부했다.
+ko	neutral	미완료된 시험법 검증은 없다.
+ko	neutral	성적서는 이번 주에 발송하였다.
+ko	neutral	보고서 발행을 연기한 사실은 없다.
+ko	neutral	분해물 농도가 보관 중 높아지지 않았음을 확인했다.
+en	evidence	The signed test certificate was omitted from Appendix 2.
+en	investigation	The quality team has yet to close the investigation of this deviation.
+en	validation	Analytical method revalidation is incomplete for the new strength.
+en	stability	Two degradants rose in the stability study.
+en	evidence	The final release records have not yet been provided.
+en	investigation	The investigation remains open for a second lot.
+en	validation	The method for the new formulation still has not been validated.
+en	stability	Total impurities climbed during long-term storage.
+en	neutral	No signed certificates were omitted from the package.
+en	neutral	The study describes how to handle an open investigation.
+en	neutral	Impurity levels did not climb during storage.
+en	neutral	The missing certificate has since been provided.
+en	neutral	The validation procedure is not incomplete.
+en	neutral	Supporting data were neither omitted nor deferred.
+en	neutral	No validation report remains outstanding.
+en	neutral	The OOS investigation was closed yesterday.

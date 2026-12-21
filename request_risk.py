@@ -1,0 +1,238 @@
+"""D-7 request evidence. Pure functions, no persistent storage or per-case predictions."""
+from datetime import datetime, timedelta, timezone
+import csv
+from io import StringIO
+import re
+
+from document_risk import BUILD
+from document_intake import SECTION_CATALOG
+
+SECTIONS = tuple(item['id'] for item in SECTION_CATALOG)
+MAX_ROWS = 5000
+ID = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}")
+
+COLUMNS = ("request_id","project_key","snapshot_at","original_due_at",
+           "required_open_at_snapshot","ctd_section","days_open","n_missing",
+           "evidence_candidate","detector_build","first_complete_receipt_at",
+           "cancelled_at","extended_due_at","complete_followup_through",
+           "adjudicated_at","data_lock_at","first_action_at")
+
+def stamp(value):
+    x = datetime.fromisoformat(value)
+    if x.utcoffset() is None:
+        raise ValueError("Each timestamp needs an explicit UTC offset.")
+    return x.astimezone(timezone.utc)
+
+def outcome(row):
+    """Label a verified request record, treating incomplete histories as unknown.
+    Outcome fields are for endpoint construction only. Do not use them as inputs.
+    """
+    if not row.get('request_id') or not row.get('project_key'):
+        raise ValueError("Missing key")
+    if not all(row.get(k) for k in ("snapshot_at","original_due_at","data_lock_at")):
+        return "unknown"
+    due, t0, lock = (stamp(row[k]) for k in ("original_due_at","snapshot_at","data_lock_at"))
+    if due - t0 != timedelta(days=7):
+        return "excluded_window"
+    if t0 > lock:
+        return "unknown"
+    status = row.get("required_open_at_snapshot")
+    if status=="no":
+        return "excluded_ineligible"
+    if status!="yes" or lock < due:
+        return "unknown"
+    if not row.get("adjudicated_at") or not row.get("complete_followup_through"):
+        return "unknown"
+    checked, through = (stamp(row[k]) for k in ("adjudicated_at","complete_followup_through"))
+    if not due <= through <= checked <= lock:
+        return "unknown"
+    cancellation = stamp(row["cancelled_at"]) if row.get("cancelled_at") else None
+    receipt = stamp(row["first_complete_receipt_at"]) if row.get("first_complete_receipt_at") else None
+    if any(x and (x<=t0 or x>through) for x in [receipt,cancellation]):
+        return "review_conflict"
+    if cancellation and receipt:
+        return "review_conflict"
+    if cancellation and cancellation<=due:
+        return "excluded_cancelled"
+    # Original agreed deadline remains fixed even if a later extension is granted.
+    if receipt and receipt<=due:
+        return "on_time"
+    return "missed"
+
+
+def evidence_hint(screen):
+    """A human must verify the source and timestamp before recording a value."""
+    if not screen or not screen.get("ml_available"):
+        return "unknown"
+    if screen["counts"].get("evidence"):
+        return "yes"
+    return "unknown" if screen.get("limited") else "no"
+
+
+def validate(r, now):
+    if any(not isinstance(r.get(k),str) for k in COLUMNS):
+        raise ValueError("Incomplete row")
+    if any(not ID.fullmatch(r[k]) for k in ("project_key", "request_id", "detector_build")):
+        raise ValueError("Invalid identifier")
+    if r["ctd_section"] not in SECTIONS:
+        raise ValueError("Unknown section")
+    if any(r[k] not in ("yes","no","unknown") for k in ("required_open_at_snapshot","evidence_candidate")):
+        raise ValueError("Unknown status")
+    for k in ("n_missing","days_open"):
+        if r[k] and not re.fullmatch("[0-9]{1,5}",r[k]):
+            raise ValueError("Invalid count")
+    for key in COLUMNS:
+        if key.endswith(("_at","_through")) and r[key]:
+            if len(r[key]) > 40 or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9:.]+(?:Z|[+-][0-9]{2}:[0-9]{2})",r[key]):
+                raise ValueError("Use an ISO timestamp with timezone")
+            try:
+                when=stamp(r[key])
+            except OverflowError as exc:
+                raise ValueError("Invalid timestamp") from exc
+            if key not in ("original_due_at","extended_due_at") and when > now:
+                raise ValueError("Observation from the future")
+    start, due = stamp(r["snapshot_at"]), stamp(r["original_due_at"])
+    if due-start != timedelta(days=7):
+        raise ValueError("Not D-7")
+    if r["extended_due_at"] and stamp(r["extended_due_at"])<=due:
+        raise ValueError("Extension must follow the original deadline")
+    for key in ("first_action_at","cancelled_at","first_complete_receipt_at","complete_followup_through",
+                "adjudicated_at","data_lock_at"):
+        if r[key] and stamp(r[key]) < start:
+            raise ValueError("Event before snapshot")
+        if r[key] and r["data_lock_at"] and stamp(r[key])>stamp(r["data_lock_at"]):
+            raise ValueError("Event after data lock")
+    return r
+
+
+def snapshot(project, request, due, section, days, missing, alert, now):
+    r=dict.fromkeys(COLUMNS,"")
+    r.update(project_key=project.strip(), request_id=request.strip(), original_due_at=due.isoformat(),
+             snapshot_at=(due-timedelta(days=7)).isoformat(), required_open_at_snapshot="yes",
+             ctd_section=section, days_open=str(days), n_missing=str(missing), evidence_candidate=alert,
+             detector_build=BUILD, data_lock_at=now.isoformat())
+    return validate(r,now)
+
+
+def append(rows, r):
+    if len(rows)>=MAX_ROWS or any((x["project_key"],x["request_id"])==(r["project_key"],r["request_id"]) for x in rows):
+        raise ValueError("Duplicate request or full register")
+    return [*rows, r]
+
+
+def follow_up(row, event, at, now):
+    """Explicit outcome acknowledgement. A reminder or extension never closes a request."""
+    if outcome(row)!="unknown" or row["required_open_at_snapshot"]!="yes":
+        raise ValueError("Closed or excluded request")
+    due = stamp(row["original_due_at"])
+    if at <= stamp(row["snapshot_at"]) or (event!="extended" and at>now):
+        raise ValueError("Check the event time")
+    r = dict(row, data_lock_at=now.isoformat())
+    if event in ("action","extended"):
+        key = "first_action_at" if event=="action" else "extended_due_at"
+        if r[key]:
+            raise ValueError("Already recorded")
+        r[key]=at.isoformat()
+    elif event in ("received","cancelled","missing","confirm"):
+        if event in ("received","cancelled"):
+            key="first_complete_receipt_at" if event=="received" else "cancelled_at"
+            if r["first_complete_receipt_at"] or r["cancelled_at"]:
+                raise ValueError("Outcome already recorded")
+            r[key]=at.isoformat()
+        else:
+            if now<due or (event=="missing" and (r["first_complete_receipt_at"] or r["cancelled_at"])):
+                raise ValueError("Verify at or after deadline")
+            if event=="confirm" and not (r["first_complete_receipt_at"] or r["cancelled_at"]):
+                raise ValueError("No previous event")
+        r.update(complete_followup_through=now.isoformat(), adjudicated_at=now.isoformat())
+    else:
+        raise ValueError("Unknown follow-up")
+    return validate(r,now)
+
+
+def status(r,now):
+    result=outcome(r)
+    if result!="unknown" or r["required_open_at_snapshot"]!="yes":
+        return result
+    if r["cancelled_at"] or r["first_complete_receipt_at"]:
+        return "confirm"
+    return "due" if stamp(r["original_due_at"])>=now else "verify"
+
+
+def history_csv(rows):
+    out=StringIO(newline="")
+    writer=csv.DictWriter(out,fieldnames=COLUMNS)
+    writer.writeheader()
+    writer.writerows(rows)
+    return out.getvalue().encode("utf-8-sig")
+
+
+def load_history(raw,now):
+    if len(raw)>2_000_000:
+        raise ValueError("Too large")
+    try:
+        reader=csv.DictReader(StringIO(raw.decode("utf-8-sig")),strict=True)
+        if tuple(reader.fieldnames or ()) not in (COLUMNS, COLUMNS[:-1]):
+            raise ValueError("Unexpected columns")
+        rows=[]
+        seen=set()
+        for row in reader:
+            row.setdefault("first_action_at","")
+            key=(row["project_key"],row["request_id"])
+            if None in row or len(rows)>=MAX_ROWS or key in seen:
+                raise ValueError("Check row count and duplicates")
+            seen.add(key)
+            rows.append(validate(row,now))
+        return rows
+    except csv.Error as exc:
+        raise ValueError("Invalid CSV") from exc
+
+
+def evaluate(rows):
+    """Retrospective diagnostics only. No parameters or predictions leave this call."""
+    # Do not mix versions of the detector or impute unknown outcomes as successes.
+    pool=sorted((r for r in rows if outcome(r) in ("on_time","missed") and
+                 r["days_open"] and r["n_missing"] and r["detector_build"]==BUILD),
+                key=lambda r:(stamp(r["snapshot_at"]),r["project_key"],r["request_id"]))
+    if not pool:
+        return None
+    # Blocks of strictly later snapshots. Earlier labels must already be available.
+    a,b = [stamp(pool[len(pool)*i//5]["snapshot_at"]) for i in (3,4)]
+    test=[r for r in pool if stamp(r["snapshot_at"])>=b]
+    used={r["project_key"] for r in test}
+    cal=[r for r in pool if r["project_key"] not in used and a<=stamp(r["snapshot_at"])<b
+         and stamp(r["data_lock_at"])<b]
+    used.update(r["project_key"] for r in cal)
+    train=[r for r in pool if r["project_key"] not in used and stamp(r["snapshot_at"])<a
+           and stamp(r["data_lock_at"])<a]
+    groups=(train,cal,test)
+    # Minimum for a descriptive pilot, never a criterion for customer release.
+    if any(len({r["project_key"] for r in g})<2 or
+           min(sum(outcome(r)==label for r in g) for label in ("on_time","missed"))<5 for g in groups):
+        return None
+    import numpy as np
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.metrics import brier_score_loss, average_precision_score
+    from sklearn.preprocessing import StandardScaler
+    from sklearn.pipeline import make_pipeline
+    y, yc, yt = [np.array([int(outcome(r)=="missed") for r in g]) for g in groups]
+    def fit(use_signal):
+        def features(r):
+            x=[int(r["days_open"]),int(r["n_missing"])]
+            if use_signal:
+                x.extend([int(r["evidence_candidate"]==k) for k in ("yes","unknown")])
+            return x
+        x,xc,xt=([features(r) for r in g] for g in groups)
+        model=make_pipeline(StandardScaler(),LogisticRegression(max_iter=500)).fit(x,y)
+        curve=LogisticRegression().fit(model.decision_function(xc).reshape(-1,1),yc)
+        return curve.predict_proba(model.decision_function(xt).reshape(-1,1))[:,1]
+    p=fit(True)
+    bins=[]
+    for i in range(5):
+        mask=(np.minimum((p*5).astype(int),4)==i)
+        if mask.any():
+            bins.append(dict(n=int(mask.sum()), predicted=float(p[mask].mean()), observed=float(yt[mask].mean())))
+    return dict(train=len(train),calibration=len(cal),test=len(test),unused=len(rows)-sum(map(len,groups)),
+                baseline=float(brier_score_loss(yt,np.full(len(test),y.mean()))),
+                workflow=float(brier_score_loss(yt,fit(False))),brier=float(brier_score_loss(yt,p)),
+                average_precision=float(average_precision_score(yt,p)),bins=bins)

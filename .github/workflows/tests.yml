@@ -107,6 +107,9 @@ jobs:
       - run: python scripts/validate_stability_ctd_link.py
       - run: python scripts/validate_ctd_review_ui.py
       - run: python scripts/validate_document_risk.py
+      - run: python scripts/validate_risk_context.py
+      - run: python scripts/validate_request_risk.py
+      - run: python scripts/validate_request_risk_ui.py
       - run: python scripts/evaluate_document_triage.py
       - run: python scripts/evaluate_document_triage.py --challenge
       - run: python scripts/validate_nora_evidence.py

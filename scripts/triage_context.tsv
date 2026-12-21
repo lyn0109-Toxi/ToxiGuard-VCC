@@ -1,0 +1,65 @@
+language	category	text
+ko	evidence	시험 성적서 제출은 후속 개정 시점으로 연기되었다.
+ko	evidence	제조기록서 첨부 일정을 다음 판으로 미루었다.
+ko	evidence	이번 신청 자료에서 원료 성적서가 빠졌다.
+ko	evidence	안정성 보고서는 아직 제출되지 않았다.
+ko	evidence	서명본을 확보하지 못해 배치 관련 증빙 제출을 보류했다.
+ko	evidence	보관 기록은 차기 제출본에 포함하기로 했다.
+ko	investigation	해당 배치의 일탈 원인 조사는 현재도 진행 중이다.
+ko	investigation	일탈 조사는 여전히 진행 중이며 원인 검토가 필요하다.
+ko	investigation	기준 일탈 조사가 아직 종결되지 않았다.
+ko	investigation	생산 일탈 조사의 최종 결론은 아직 나오지 않았다.
+ko	validation	수정된 분석법의 밸리데이션은 여전히 미완료 상태다.
+ko	validation	시험법 검증을 아직 완료하지 못했다.
+ko	validation	방법 변경 후 재밸리데이션이 끝나지 않았다.
+ko	validation	새 분석법에 대한 정밀성 평가가 허용기준에 미달했다.
+ko	stability	장기 보관 중 유연물질이 계속 증가했다.
+ko	stability	보관 기간에 따라 개별 불순물의 농도가 꾸준히 높아졌다.
+ko	neutral	시험 성적서 제출은 연기되지 않았다.
+ko	neutral	배치 성적서를 다음 개정으로 미루지 않았다.
+ko	neutral	배치 성적서 첨부를 연기했으나 오늘 제출을 완료했다.
+ko	neutral	보고서가 누락되면 즉시 담당자에게 알려야 한다.
+ko	neutral	별도 성적서 첨부는 요구되지 않는다.
+ko	neutral	기존 시험 기록이 누락되었다는 주장은 사실이 아니다.
+ko	neutral	일탈 조사는 더 이상 진행 중이 아니다.
+ko	neutral	해당 일탈의 원인 조사는 지난달 종결되었다.
+ko	neutral	일탈 조사가 진행 중인 경우에만 적용한다.
+ko	neutral	일탈 조사 진행 중 여부를 확인하는 절차
+ko	neutral	변경 시험법의 밸리데이션은 이미 완료되었다.
+ko	neutral	밸리데이션 미완료 항목은 없었다.
+ko	neutral	분석법 검증이 미완료라면 담당자를 지정한다.
+ko	neutral	기한을 넘길 확률은 아직 추정하지 않았다.
+ko	neutral	장기 보관 중 유연물질은 증가하지 않았다.
+ko	neutral	정량 시험법의 밸리데이션 계획서
+en	evidence	The certificate of analysis was omitted from the submission dossier.
+en	evidence	A signed certificate was left out of the filing.
+en	evidence	Delivery of the raw data has been postponed until the next update.
+en	evidence	The batch release report is still missing from the annex.
+en	evidence	The applicant deferred submission of the supporting records.
+en	evidence	We will supply the analytical package with a subsequent amendment.
+en	investigation	The investigation of this deviation is still in progress.
+en	investigation	An OOS investigation is ongoing for lot 18.
+en	investigation	Our investigation into the deviation remains unresolved.
+en	investigation	There has been no closure of the deviation case.
+en	validation	Validation of our updated analytical method remains incomplete.
+en	validation	The new method has not yet been validated.
+en	validation	The revalidation of procedure B is pending.
+en	validation	The amended method still awaits final validation.
+en	stability	Dissolution declined during storage of the second batch.
+en	stability	The level of the degradant rose steadily with time in storage.
+en	neutral	The certificate was not omitted from the dossier.
+en	neutral	The certificate was omitted from an earlier draft but is now attached.
+en	neutral	If the certificate is omitted, contact the reviewer.
+en	neutral	The report was deliberately omitted because it was not applicable.
+en	neutral	The batch records were submitted on time.
+en	neutral	No supporting records are missing from the revised package.
+en	neutral	The deviation investigation is no longer in progress.
+en	neutral	An investigation of the deviation was completed last month.
+en	neutral	The policy describes how to document an ongoing investigation.
+en	neutral	Is the investigation still open?
+en	neutral	Validation of the revised method is now complete.
+en	neutral	Validation of the new procedure is not incomplete.
+en	neutral	If method validation remains incomplete, issue a reminder.
+en	neutral	The method validation report has been filed.
+en	neutral	Probabilities of these events have not been estimated.
+en	neutral	Impurity levels did not increase during the last storage interval.
