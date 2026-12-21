@@ -1,9 +1,11 @@
-"""Bilingual early warnings for the reading desk."""
+"""Bilingual early warnings for the reading desk and isolated demonstration."""
 from __future__ import annotations
 
 from html import escape
 
 import streamlit as st
+
+from document_risk import screen_documents
 
 
 # Name, potential consequence and a question for the owner of the evidence.
@@ -46,6 +48,15 @@ QUESTIONS = {
 }
 
 
+# Display the review task separately from the machine's similarity score.
+ACTIONS = {
+    "validation": ("현재 시험법의 검증 기록 확보", "Obtain validation records for the current method"),
+    "evidence": ("누락 자료의 담당자와 제출일 확인", "Confirm the owner and due date of missing evidence"),
+    "investigation": ("조사 종결 근거 확인", "Verify investigation closure"),
+    "stability": ("원문 추세와 시점별 측정값 대조", "Reconcile the reported trend with the measurements"),
+}
+
+
 def _copy(category, lang):
     return QUESTIONS[category][lang != "ko"]
 
@@ -58,14 +69,21 @@ def _summary(screen, lang):
     units = sum(doc["units"] for doc in screen["coverage"])
     ocr = sum(doc["ocr_units"] for doc in screen["coverage"])
     parts = [f"추출 구간 {units:,}개" if ko else f"{units:,} extracted units",
-             (f"ML 후보 {ml:,}건" if ko else f"{ml:,} ML matches") if screen["ml_available"] and units else
+             (f"ML 후보 {ml:,}건" if ko else f"{ml:,} ML " + ("match" if ml == 1 else "matches")) if screen["ml_available"] and units else
              ("ML 미실행" if ko else "ML unavailable"),
-             f"규칙 대조 {rules:,}건" if ko else f"{rules:,} rule flags"]
+             f"규칙 대조 {rules:,}건" if ko else f"{rules:,} rule " + ("flag" if rules == 1 else "flags")]
     if ocr:
         parts.append(f"OCR 원문 확인 {ocr:,}개" if ko else f"{ocr:,} OCR units to verify")
     if screen["limited"]:
         parts.append("일부 범위 제한" if ko else "Partial coverage")
     return "  ·  ".join(parts)
+
+
+def purpose(lang):
+    return ("Nora · ML은 밸리데이션 미완료, 자료 누락, 열린 조사와 안정성 추세를 언급한 구절을 찾습니다. "
+            "원문과 후속 조치 기록으로 현재 상태를 확인하세요." if lang == "ko" else
+            "Nora · ML locates wording about incomplete validation, missing evidence, open investigations and stability trends. "
+            "Check the source and follow-up records to determine the current status.")
 
 
 def _scope(screen, lang):
@@ -121,14 +139,21 @@ def alert_memo(screen, lang):
     """Keep untrusted locators and values in indented Markdown code blocks."""
     ko = lang == "ko"
     lines = ["## " + ("위험 사전 경고 · 확인 전" if ko else "Early warnings · unconfirmed"),
-             "", _summary(screen, lang), "", *_scope(screen, lang)]
+             "", purpose(lang), "", _summary(screen, lang), "", *_scope(screen, lang)]
     for index, s in enumerate(screen["signals"], 1):
         title, impact, question = _copy(s["category"], lang)
         lines += ["", f"### {index}. {title} · {_origin(s, lang)}", "", impact, "", question, ""]
+        if s["method"] == "ml":
+            lines += ["Nora · " + ACTIONS[s["category"]][not ko], ""]
         if s["ocr_unverified"]:
             lines.append("OCR 원문 확인 필요\n" if ko else "Verify against the original OCR source\n")
-        for value in [_details(s, lang), *map(_locator, s["sources"])]:
-            lines.extend("    " + line for line in value.splitlines())
+        # Keep each quotation adjacent to its own locator.
+        if s.get("cue"):
+            lines.extend(["    " + ("검토 단서 · " if ko else "Wording to check · ") + s["cue"]])
+        lines.extend("    " + line for line in _details(s,lang).splitlines())
+        for src in s["sources"]:
+            for value in (_locator(src), src.get("excerpt", "")):
+                lines.extend("    " + line for line in value.splitlines())
     return "\n".join(lines)
 
 
@@ -148,8 +173,17 @@ def render_alerts(screen, lang, key, *, demo=False):
     st.html(f'<section style="background:{background};border-left:4px solid {tone};padding:13px 18px;border-radius:10px;line-height:1.6">'
             f'<strong style="color:{tone}">{heading}</strong> &nbsp; <small>{_summary(screen, lang)}</small>'
             f'<div style="font-size:.87rem;color:#314e53">{escape(note)}</div></section>')
+    st.caption(purpose(lang))
     with st.expander("위험 근거·예상 영향·확인 질문" if ko else "Evidence, potential impact and follow-up questions", expanded=demo):
         if signals:
+            if not demo and len({s["method"] for s in signals}) > 1:
+                mode = st.radio("검토 범위" if ko else "Review focus", ["all","ml","rule"], horizontal=True,
+                                format_func=lambda v: {"all":("전체","All"), "ml":("ML 검토 후보","ML candidates"),
+                                    "rule":("규칙 대조","Rule checks")}[v][not ko], key=key+"_mode")
+                if mode != "all":
+                    signals = [s for s in signals if s["method"] == mode]
+                    key += "_" + mode
+                    st.caption("메모는 모든 검토 항목을 포함합니다." if ko else "The memo includes every review category.")
             def label(i):
                 item = signals[i]
                 return f"{i+1:02d} · {_copy(item['category'], lang)[0]} · {_origin(item, lang)} · {_locator(item['sources'][0])}"
@@ -158,6 +192,8 @@ def render_alerts(screen, lang, key, *, demo=False):
                                     index=initial, key=key, format_func=label)
             signal = signals[selected]
             _, impact, question = _copy(signal["category"], lang)
+            if signal["method"] == "ml":
+                st.markdown("**Nora · " + ACTIONS[signal["category"]][not ko] + "**")
             if detail := _details(signal, lang):
                 st.text(detail)
             st.markdown(("**예상 영향**  \n" if ko else "**Potential impact**  \n") + impact)
@@ -165,6 +201,8 @@ def render_alerts(screen, lang, key, *, demo=False):
             if signal["ocr_unverified"]:
                 st.warning("OCR로 읽은 문구입니다. 원본을 대조하세요." if ko else "OCR text requires verification against the original.")
             if signal["method"] == "ml":
+                if signal.get("cue"):
+                    st.text(("검토 단서 · " if ko else "Wording to check · ") + signal["cue"])
                 st.caption("가상 위험 예문과 표현이 유사합니다. 앞뒤 문장과 해결 여부를 확인하세요." if ko else
                            "The wording resembles a synthetic example. Check surrounding text and whether the issue was resolved.")
             for source in signal["sources"]:
@@ -179,3 +217,42 @@ def render_alerts(screen, lang, key, *, demo=False):
         for doc in screen["coverage"]:
             suffix = (" · 부분 추출" if ko else " · partial") if doc["partial"] else ""
             st.text(f"{doc['name']} · {doc['units']:,} " + ("구간" if ko else "units") + suffix)
+
+
+def render_demo(lang):
+    """Exercise the same screen without loading a case into a user's workspace."""
+    ko = lang == "ko"
+    if not st.toggle("가상 문서로 사전 경고 체험하기" if ko else "Try early warnings on a synthetic document",
+                     key="vcc_alert_demo"):
+        return
+    from ctd_metrics import extract_ctd_metrics
+    from ctd_review import build_ctd_review
+    from document_insights import analyse_units
+    from document_intelligence import build_document_intelligence
+
+    st.caption("가상 사례의 두 판본을 비교해 보세요. 실제 문서와 검토 메모는 바뀌지 않습니다." if ko else
+               "Compare two fictional versions. Your documents and review memo stay unchanged.")
+    version = st.radio("예시 판본" if ko else "Example version", ["first", "revised"], horizontal=True,
+                       format_func=lambda v: (("초안" if ko else "Draft") if v == "first" else
+                                              ("근거 보완 후" if ko else "With follow-up evidence")), key="vcc_demo_version")
+    first = version == "first"
+    change = (("시험방법 변경 후 재밸리데이션이 아직 완료되지 않았습니다." if ko else
+               "The revised method has not yet been validated.") if first else
+              ("시험법 변경 후 재밸리데이션을 완료했습니다." if ko else "The revised method has been validated."))
+    trend = ("장기 안정성 시험에서 유연물질이 지속적으로 증가하고 있습니다." if ko else
+             "Impurity levels increased during long term storage.")
+    lines = ["3.2.P.5.3 Validation", change, "3.2.P.5.4 Batch analyses",
+             "Test\tAcceptance criteria (% label claim)\tResult (% label claim)\tBatch",
+             "Assay\t95.0–105.0\t94.6\tDEMO-01", "3.2.P.8.1 Stability summary", trend]
+    units = [{"text": line, "location": f"Line {n}", "source_ref": {"format": "txt", "line": n}}
+             for n, line in enumerate(lines, 1)]
+    records = [{"file_id": "demo-" + version, "name": f"DEMO-{version}.txt", "result": analyse_units(units)}]
+    report = build_ctd_review(records)
+    metrics = extract_ctd_metrics(report["sections"])
+    screen = screen_documents(records, report, metrics, build_document_intelligence(report, metrics))
+    if not first:
+        st.info("보완본에는 재밸리데이션을 마쳤다고 기재돼 있습니다. 실제 완료 여부는 보고서로 확인하세요. 함량 수치와 안정성 추세는 그대로입니다." if ko else
+                "The revision states that revalidation is complete. Verify it against the report. The assay result and stability trend are unchanged.")
+    render_alerts(screen, lang, "vcc_example_signal_" + version, demo=True)
+    with st.expander("가상 문서 원문" if ko else "Synthetic source"):
+        st.code("\n".join(lines), language=None, wrap_lines=True)

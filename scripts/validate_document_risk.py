@@ -1,4 +1,4 @@
-"""Synthetic, offline tests for CTD review and risk triage."""
+"""Synthetic, offline tests for the three entry points and risk triage."""
 from copy import deepcopy
 from hashlib import sha256
 import json
@@ -46,6 +46,46 @@ def clean(page):
 
 
 class RiskScreen(unittest.TestCase):
+    def test_unrelated_resolution_does_not_cancel_a_finding(self):
+        for lead, issue, kind in (
+            ("The deviation investigation is closed, but ", "the validation report is missing.", "validation"),
+            ("The deviation investigation is closed; ", "the raw data are unavailable.", "evidence"),
+            ("일탈 조사는 종결되었지만 ", "안정성 자료가 누락되었다.", "evidence"),
+            ("일탈 조사가 종결되었으나 ", "시험법 밸리데이션 자료가 누락되었다.", "validation"),
+        ):
+            with self.subTest(issue=issue):
+                result = screen(record(lead + issue))
+                self.assertEqual(result["counts"], {kind: 1})
+                signal, = result["signals"]
+                source, = signal["sources"]
+                self.assertEqual((source["offset"], source["excerpt"]), (len(lead), issue))
+                self.assertEqual(signal["status"], "review_required")
+                self.assertTrue(signal["cue"] in issue)
+                self.assertIn(issue, alert_memo(result, "en"))
+                self.assertIn("Nora", alert_memo(result, "ko"))
+
+    def test_negations_and_resolved_subject_are_not_active(self):
+        for sentence in ("미제출 자료가 없습니다.", "No validation report is missing.",
+                         "The validation report was missing but is now available.",
+                         "The deviation investigation is no longer open.",
+                         "No data are pending.", "No supporting data are missing."):
+            with self.subTest(sentence=sentence):
+                doc = record("3.2.P.8.1 Stability summary\n" + sentence)
+                self.assertFalse(screen(doc)["signals"])
+                self.assertFalse([r for r in build_ctd_review([doc], "product")["risks"]
+                                  if r["id"].startswith("reported_gap_")])
+
+    def test_one_unit_keeps_distinct_evidence_and_deduplicates_a_rule_match(self):
+        a = "Impurity levels increased during storage."
+        b = "Assay decreased over time in the stability study."
+        result = screen(record(a + " " + b))
+        self.assertEqual(result["counts"], {"stability": 2})
+        self.assertEqual([s["sources"][0]["offset"] for s in result["signals"]], [0, len(a)+1])
+        doc = record("3.2.P.8.1 Stability summary\nThe deviation investigation is closed, but stability data have not been submitted.")
+        self.assertEqual(screen(doc)["counts"], {"evidence": 1})
+        risks = [r for r in build_ctd_review([doc], "product")["risks"] if r["id"].startswith("reported_gap_")]
+        self.assertEqual([r["excerpt"] for r in risks], ["stability data have not been submitted."])
+
     def test_scans_text_outside_ctd_scope_and_preserves_exact_source_and_method(self):
         docs = [record(ASSAY), record("5.3.1.2 Appendix\n" + TREND + "\n" + MISSING, "annex.txt")]
         before = deepcopy(docs)
@@ -79,6 +119,12 @@ No OOS investigation is open.
 Method validation protocol
 """
         self.assertFalse(screen(record(text + ASSAY.replace("94.6", "ND")))["signals"])
+
+    def test_negated_probability_estimate_is_not_missing_material(self):
+        result = screen(record("Their probabilities have not been estimated."))
+        self.assertFalse(result["signals"])
+        found = screen(record("Impurity A increased during long-term stability testing in both batches."))
+        self.assertEqual(found["signals"][0]["cue"], "increased")
 
     def test_open_investigation_and_delayed_evidence(self):
         result = screen(record("The deviation investigation is still ongoing.\nThe raw data are currently unavailable."))
@@ -126,9 +172,59 @@ Method validation protocol
 
 
 class RiskScreenApp(unittest.TestCase):
-    def test_replacement_invalidates_alerts_and_exports(self):
+    def home(self, lang):
         page = AppTest.from_file(str(ROOT / "streamlit_app.py"), default_timeout=60)
-        page.query_params.update({"enter": "1", "page": "ctd", "lang": "ko"})
+        page.query_params["lang"] = lang
+        return clean(page)
+
+    def test_focus_only_changes_which_findings_are_visible(self):
+        page = AppTest.from_string(
+            "from scripts.validate_document_risk import screen, record, ASSAY, MISSING\n"
+            "from document_risk_ui import render_alerts\n"
+            "render_alerts(screen(record(ASSAY+'\\n'+MISSING)), 'en', 'inspect')", default_timeout=60)
+        clean(page)
+        self.assertEqual(len(page.selectbox(key="inspect").options), 2)
+        page.radio(key="inspect_mode").set_value("ml")
+        clean(page)
+        self.assertEqual(len(page.selectbox(key="inspect_ml").options), 1)
+        self.assertIn(MISSING,[item.value for item in page.code])
+        self.assertTrue(any("Obtain validation records" in item.value for item in page.markdown))
+        page.radio(key="inspect_mode").set_value("rule")
+        clean(page)
+        self.assertNotIn(MISSING,[item.value for item in page.code])
+        self.assertTrue(any("94.6" in item.value for item in page.text))
+
+    def test_demo_and_separate_routes_in_both_languages(self):
+        for lang in ("ko", "en"):
+            page = self.home(lang)
+            page.toggle(key="vcc_alert_demo").set_value(True)
+            clean(page)
+            self.assertEqual(len(page.selectbox(key="vcc_example_signal_first").options), 3)
+            self.assertIn("ML", page.selectbox(key="vcc_example_signal_first").options[page.selectbox(key="vcc_example_signal_first").value])
+            page.radio(key="vcc_demo_version").set_value("revised")
+            clean(page)
+            self.assertEqual(len(page.selectbox(key="vcc_example_signal_revised").options), 2)
+            self.assertNotIn("ctd_reading_documents", page.session_state)
+            self.assertNotIn("_ctd_analysis_cache", page.session_state)
+            page.text_input(key="landing_reference_query").set_value("telmisartan")
+            next(b for b in page.button if "vcc_reference_lookup_form" in b.key).click()
+            clean(page)
+            self.assertEqual(page.session_state["active_page"], "reference")
+            page.button(key="reference_to_validation").click()
+            clean(page)
+            self.assertEqual(page.session_state["active_page"], "validation")
+            page.button(key="validation_to_ctd").click()
+            clean(page)
+            self.assertEqual(page.session_state["active_page"], "ctd")
+            self.assertNotIn("ctd_reading_documents", page.session_state)
+
+    def test_private_specification_path_and_replacement_invalidate_alerts_and_exports(self):
+        page = self.home("ko")
+        page.text_input(key="landing_reference_query").set_value("가상미등록성분")
+        next(b for b in page.button if "vcc_reference_lookup_form" in b.key).click()
+        with patch("fda_reference_ui._catalog_for_query", side_effect=lambda q, c, *a, **kw: c):
+            clean(page)
+        page.button(key="reference_lookup_own_documents").click()
         clean(page)
         text = "3.2.S.4.1 Drug substance specifications\nTest|Specification|Method\nAssay|98–102% dry basis|SYN-LC\n"
         page.session_state["ctd_reading_documents"] = [record(text + MISSING)]

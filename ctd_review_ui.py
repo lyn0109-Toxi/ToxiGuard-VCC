@@ -25,7 +25,7 @@ from ctd_visual_dashboard import category_cards, review_passport, empty_review_h
 from ctd_outcomes import SCHEMA_VERSION as OUTCOMES_BUILD, build_ctd_outcomes, outcomes_memo
 from ctd_outcomes_ui import render as render_outcomes
 from ctd_qos import BUILD as QOS_BUILD, build_qos
-from ctd_qos_ui import render as render_qos
+from ctd_qos_ui import render as render_qos, review_memo
 from cta_plan import BUILD as CTA_PLAN_BUILD, build_cta
 from cta_plan_ui import render as render_cta
 from clinical_document import BUILD as CLINICAL_BUILD, build_clinical_documents, clinical_memo
@@ -446,8 +446,17 @@ def render(lang: str = "ko") -> None:
     if loaded:
         st.html(STYLE)
     else:
-        st.html(STYLE + empty_review_header(lang,animate=st.session_state.get('vcc_motion_preference',True)))
-    if not loaded:
+        header = st.empty()
+        with st.container(horizontal=True, vertical_alignment="center"):
+            demo = st.toggle(bi("LY-01 · 노라와 유연물질 추세 비교하기", "LY-01 · Compare impurity trends with Nora"),
+                             value=st.query_params.get("demo") == "ly01", key="ctd_qos_demo")
+            quiz = demo and st.toggle(bi("노라와 퀴즈 풀기", "Take Nora’s quiz"), key="ctd_qos_quiz")
+        if demo:
+            from stability_pair_ui import show_example
+            header.html(STYLE + '<div aria-hidden="true" style="height:12px"></div>')
+            show_example(lang, quiz)
+            return
+        header.html(STYLE + empty_review_header(lang,animate=st.session_state.get('vcc_motion_preference',True)))
         _import_panel(lang, expanded=True)
     records = st.session_state.get(STATE_KEY, [])
     if not records:
@@ -488,10 +497,12 @@ def render(lang: str = "ko") -> None:
             bi("분석할 자료", "Review scope"), ["ctd", "cta"], default="ctd",
             format_func=lambda v: bi("CTD 품질", "CTD quality") if v == "ctd" else bi("CTA 시험계획", "CTA protocol"),
             key="cta_plan_scope_"+analysis["signature"][:12]) == "cta"
+    reviewed_pair = None
     if show_plan:
         render_cta(analysis["protocol_summary"], lang, analysis["signature"])
     elif has_quality:
-        render_qos(analysis["quality_summary"], lang, analysis["signature"])
+        reviewed_pair = render_qos(analysis["quality_summary"], lang, analysis["signature"],
+                                   protocols=analysis["protocol_summary"]["documents"], records=records)
     render_alerts(analysis["risk_screen"], lang, "ctd_signal_" + analysis["signature"][:16])
     display_report = {**report, "conflicts": intelligence["profile_conflicts"],
                       "risks": [risk for risk in report.get("risks", []) if risk.get("id") not in intelligence["excluded_identity_conflict_ids"]]}
@@ -564,16 +575,16 @@ def render(lang: str = "ko") -> None:
                           "Only explicitly stated functions are used to identify active ingredients."))
     st.divider()
     download, clear = st.columns([3, 1])
-    projection_signature = sha256(json.dumps(stability_assessment, ensure_ascii=False, sort_keys=True, default=str).encode()).hexdigest()
+    projection_signature = sha256(json.dumps([stability_assessment, reviewed_pair], ensure_ascii=False, sort_keys=True, default=str).encode()).hexdigest()
     if lang not in analysis["exports"] or analysis["exports"][lang].get("projection_signature") != projection_signature:
         snapshot = {**report, "metrics": metrics, "document_intelligence": intelligence, "document_data": analysis["document_data"], "outcomes": analysis["outcomes"], "clinical_documents": clinical,
                     "risk_screen": analysis["risk_screen"], "quality_summary": analysis["quality_summary"],
                     "protocol_summary": analysis["protocol_summary"],
                     "supporting_document_ids": analysis["supporting_document_ids"], "section_digests": list(analysis["digests"][lang].values()),
-                    "stability_assessment": stability_assessment,
+                    "stability_assessment": stability_assessment, "reviewed_stability": reviewed_pair,
                     "document_overview": overview, "summary_method": "source_linked_category_summary", "review_status": "unconfirmed"}
         analysis["exports"][lang] = {"projection_signature": projection_signature,
-                                     "memo":alert_memo(analysis["risk_screen"], lang)+"\n\n"+clinical_memo(clinical, lang)+"\n\n"+outcomes_memo(analysis["outcomes"], lang, stability_assessment=stability_assessment)+"\n\n"+overview_memo(overview)+"\n\n"+summary_memo(display_report, metrics, lang, intelligence=intelligence),
+                                     "memo":review_memo(reviewed_pair, lang)+alert_memo(analysis["risk_screen"], lang)+"\n\n"+clinical_memo(clinical, lang)+"\n\n"+outcomes_memo(analysis["outcomes"], lang, stability_assessment=stability_assessment)+"\n\n"+overview_memo(overview)+"\n\n"+summary_memo(display_report, metrics, lang, intelligence=intelligence),
                                      "json":json.dumps(snapshot, ensure_ascii=False, indent=2)}
     download.download_button(bi("섹션 요약·확인 메모 받기", "Download summaries and review memo"),
                              analysis["exports"][lang]["memo"], file_name="VCC_CTD_summary.md",

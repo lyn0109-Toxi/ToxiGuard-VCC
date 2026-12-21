@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 from base64 import b64encode
-from html import escape
+from html import escape, unescape
 from math import ceil, floor, log10
 import re
+
+from nora_evidence import evidence_candidates, review_panel
 
 INK, GREEN, BLUE, RED = "#163c46", "#007c70", "#3568b1", "#b63a20"
 PALETTE = (GREEN, BLUE, "#93569f", "#b67613", "#4d7053", "#64499d")
@@ -74,7 +76,8 @@ def _unit(g, diff=False):
 def _loc(source, lang):
     ref = source.get("ref", {})
     parts = []
-    for k, ko, en in (("page", "쪽", "p."), ("sheet", "시트", "sheet"), ("table", "표", "table"), ("row", "행", "row")):
+    for k, ko, en in (("page", "쪽", "p."), ("sheet", "시트", "sheet"), ("table", "표", "table"), ("row", "행", "row"),
+                      ("cell","셀","cell"), ("result_cell","결과 셀","result cell")):
         if ref.get(k) is not None:
             parts.append(_t(lang, ko, en) + " " + _e(ref[k]))
     return " · ".join(parts) or _e(source.get("location", ""))
@@ -325,11 +328,145 @@ def _batches(doc,lang):
               "Statistics use like-for-like batches in one source table. Green shows stated limits and diamonds mark outside values. SD is sample SD. RSD is SD divided by the mean as a percentage. Check absolute ranges for small means. Between-batch variation is separate from method repeatability.")+'</div>')
 
 
-def _trends(doc,lang):
+def _trend_heading(g,lang):
+    return " · ".join(filter(None, (unescape(_label(g,lang)), g.get("condition"), g.get("method"))))
+
+
+def _pair_controls(doc,lang,prefix):
+    """A user's comparison stays local to this document, table and selected pair."""
+    import streamlit as st
+    from ctd_qos import _fit
+    from stability_pair import compare_pair
+    from stability_pair_ui import choose_pair, show_pair
+    t = lambda a,b: _t(lang,a,b)
+    choices = [i for i,g in enumerate(doc["trends"]) if len(g["batches"]) >= 2]
+    if not choices:
+        return
+    choices.sort(key=lambda i: not re.search("impurit|유연물질|분해물",doc["trends"][i]["test"] or "",re.I))
+    def label(i):
+        g = doc["trends"][i]
+        # Identify the table here. The selected month's cells are cited separately.
+        first = g["batches"][0]["points"][0]["source"]
+        table = {k:v for k,v in first.get("ref",{}).items() if k in ("table","page","sheet")}
+        loc = unescape(_loc({"ref":table},lang))
+        text = f'{g["section_code"]} · {_trend_heading(g,lang)} ({g["unit"]})'
+        return text + (" · " + loc if loc else "")
+    i = st.selectbox(t("비교할 안정성 시험","Stability test to compare"),choices,
+                     format_func=label,key=prefix+"_test") if len(choices)>1 else choices[0]
+    g = doc["trends"][i]
+    key = prefix+f"_pair_{i}"
+    batches = g["batches"]
+    names = [b["batch"].casefold() for b in batches]
+    if not all(names) or len(set(names)) != len(names) or doc.get("limited"):
+        st.info(t("일부만 읽힌 문서이거나 배치명이 누락·중복되어 비교를 보류했습니다.",
+                  "Comparison withheld for partial documents or missing or duplicate batch names."))
+        return
+    selected = choose_pair(batches,lang,key)
+    key += "_" + "_".join(str(names.index(b["batch"].casefold())) for b in selected)
+    if any(b["held"] or b["duplicated"] for b in selected):
+        st.info(t("누락·중복·미확인 값이 있어 비교를 보류했습니다.","Comparison withheld for missing, duplicate or unverified values."))
+        return
+    if any(not b["fit"] for b in selected):
+        if (g.get("basis") in ("unspecified", None, "") and
+                str(g.get("condition") or "").strip().casefold() not in ("", "unspecified","unknown","ambiguous")
+                and g.get("test") and all(len(b["points"]) >= 3 for b in selected)):
+            if not st.checkbox(t("두 배치의 단위·산출 기준·보관조건이 같은지 원문에서 확인했습니다.",
+                                 "I verified matching units, reporting basis and storage conditions in the source."),
+                               key=key+"_basis"):
+                st.caption(t("안정성 표에 산출 기준이 없어 확인 후 두 배치를 비교합니다.",
+                             "Confirm the reporting basis before comparing these batches. It was absent from the table."))
+                return
+            selected = [dict(b,fit=_fit(b["points"])) for b in selected]
+        else:
+            st.info(t("시험조건과 배치별 실측 시점 3개 이상을 확인하세요.",
+                      "Check the test conditions and at least three observed times per batch."))
+            return
+    limit, direction = g.get("example_limit"), 1
+    source = doc["name"] + " · " + label(i)
+    if limit is not None:
+        text = t("LY-01 가상 예시 · 3.2.P.8.3 · 유연물질 A 시연용 상한",
+                 "LY-01 simulated example · 3.2.P.8.3 · Impurity A example limit") + f" ≤ {limit:.2f}%"
+        st.caption(text)
+        source += " · " + text
+    else:
+        with st.expander(t("안정성 기준과 대조하기","Compare with a stability limit")):
+            left, right = st.columns(2)
+            direction = left.selectbox(t("기준 방향","Limit direction"),[1,-1],
+                format_func=lambda d:t("상한 ≤","Upper ≤") if d==1 else t("하한 ≥","Lower ≥"),key=key+"_dir")
+            entered = right.number_input(t("안정성 기준","Stability limit")+f' ({g["unit"]})',
+                                         min_value=0.,value=None,format="%.6f",key=key+"_limit")
+            ref = st.text_input(t("안정성 기준 출처 (문서·버전·쪽)","Stability limit source (document, version, page)"),key=key+"_ref")
+            if entered and ref.strip():
+                limit = entered
+                source += t(" · 사용자 입력 기준 · "," · User-entered limit · ") + ref.strip()
+            else:
+                st.caption(t("양수 기준값과 출처를 모두 입력하면 선택한 두 배치에만 적용합니다.",
+                             "Enter a positive limit and its source to check only these two batches."))
+    result = compare_pair(*selected,limit=limit,direction=direction)
+    focus = show_pair(result,lang,key,_trend_heading(g,lang),g["unit"],source)
+    if not result or focus is None:
+        return None
+    pos = result["months"].index(focus)
+    return {"document_id":doc["document_id"], "trend_index":i, "comparison":result, "focus":focus,
+            "source":source, "unit":g["unit"], "title":_trend_heading(g,lang),
+            "basis_confirmed":bool(st.session_state.get(key+"_basis")),
+            "locations":[b["points"][pos]["source"] for b in selected],
+            "status":"review_only"}
+
+
+def review_memo(review, lang):
+    if not review:
+        return ""
+    pair = review["comparison"]
+    ko = lang == "ko"
+    header = "사용자 검토본 · 안정성" if ko else "Reviewed stability comparison"
+    idx = pair["months"].index(review["focus"])
+    lines = [review["source"], review["title"],
+             (f'{review["focus"]:g}개월' if ko else f'Month {review["focus"]:g}')]
+    for name, series, loc in zip(pair["names"],pair["values"],review["locations"]):
+        lines.append(f'{name} · {series[idx]:g} {review["unit"]} · {unescape(_loc(loc,lang))}')
+    if pair["limit"] is not None:
+        op = "≤" if pair["direction"] == 1 else "≥"
+        lines.append(f'{op} {pair["limit"]} {review["unit"]} · {pair["within"]}/{pair["total"]} ' +
+                     ("기준 이내" if ko else "within limit"))
+    else:
+        lines.append("기준 대조 보류" if ko else "Limit check withheld")
+    links = review.get("candidates", {})
+    for item in links.get("specification", []):
+        lines.append(f'CTD · {item["method"]} · {unescape(_loc(item["source"],lang))}')
+    for item in links.get("method_sheets", []):
+        lines.append(f'Validation · {item["method"]} · {item["document"]} · {item["sheet"]}!{item["cell"]}')
+    for item in links.get("validation", []):
+        lines.append(f'Validation · {item["batch"]} · {item["document"]} · {item["sheet"]}!{item["cell"]}')
+    for item in links.get("reference", []):
+        lines.append(f'Reference · {item["source"]} · {item["version"]} · {item["location"]}')
+    for item in links.get("cta", []):
+        lines.append(f'CTA · {item["document"]} · {unescape(_loc(item["source"],lang))} · {item["text"]}')
+    lines.append("문서 간 대조 후보 · 적용 여부 확인 필요" if ko else "Cross-document candidates require applicability review.")
+    return "## " + header + "\n\n" + "\n".join("    "+line for text in lines for line in text.splitlines()) + "\n\n"
+
+
+def _evidence_html(review, lang):
+    return review_panel(review,lang,lambda source: unescape(_loc(source,lang)))
+
+
+def _trends(doc,lang,offline=False,review=None):
     excerpts = ''.join('<div class="q-c"><b>'+_t(lang,"안정성 요약 원문","Source stability summary")+'　'+
                        _e(r["section_code"])+'　'+_e(r["location"])+'</b><br>'+_e(r["text"])+'</div>'
                        for r in doc["stability_excerpts"])
-    return ('<div class="q-grid">'+''.join(_trend_card(g,lang) for g in doc["trends"])+'</div>'+excerpts+'<div class="q-note">'+
+    comparison = ""
+    if offline and not doc.get("limited"):
+        from stability_pair_ui import pair_html
+        for i, g in enumerate(doc["trends"]):
+            if review and review["document_id"] == doc["document_id"] and review["trend_index"] == i:
+                comparison += ('<div class="q-c"><b>' + _t(lang,"사용자 검토본","Reviewed comparison") +
+                               '</b>　' + _e(review["source"]) + '</div>')
+                comparison += pair_html(review["comparison"],lang,_trend_heading(g,lang),g["unit"],
+                                        focus=review["focus"],nora=True)
+                comparison += _evidence_html(review,lang)
+            elif g.get("comparison"):
+                comparison += pair_html(g["comparison"],lang,_trend_heading(g,lang),g["unit"])
+    return (comparison+'<div class="q-grid">'+''.join(_trend_card(g,lang) for g in doc["trends"])+'</div>'+excerpts+'<div class="q-note">'+
             _t(lang,"n은 수치로 확인한 시점 수입니다. 기울기는 배치별로 서로 다른 시점 3개 이상에서 구한 단순 선형회귀 결과입니다. R²는 직선이 설명하는 변동의 비율입니다. 출하 규격을 안정성 한도로 자동 적용하지 않습니다. 관찰 범위 밖 예측이나 사용기간 산정에는 별도 평가가 필요합니다.",
                "n counts numeric observations. Slopes use ordinary least squares for at least three distinct times per batch. R² describes fit. Release limits are not applied as stability limits. Extrapolation and shelf life require separate assessment.")+'</div>')
 
@@ -415,7 +552,7 @@ def _options(doc):
     return keys + ["scope"]
 
 
-def _body(doc, key, lang):
+def _body(doc, key, lang, *, offline=False, review=None):
     t = lambda a,b: _t(lang,a,b)
     counts = (len(doc["held_batch_rows"]),len(doc["held_observations"]))
     notice = ""
@@ -425,10 +562,11 @@ def _body(doc, key, lang):
     if doc["limited"]:
         notice += '<div class="q-note">'+t("일부 내용만 읽혔습니다. 원문을 확인하세요.","Partial extraction. Check the source.")+'</div>'
     fn = dict(overview=_overview,batches=_batches,trends=_trends,specs=_specs,scope=_scope)[key]
-    return '<div class="qos">'+fn(doc,lang)+notice+'</div>'
+    body = _trends(doc,lang,offline=offline,review=review) if key == "trends" else fn(doc,lang)
+    return '<div class="qos">'+body+notice+'</div>'
 
 
-def offline_report(doc, lang="ko"):
+def offline_report(doc, lang="ko", review=None):
     """Script-free HTML. Navigation, figures and print output work offline."""
     t = lambda a,b: _t(lang,a,b)
     title = _e(" / ".join(doc["products"]) or doc["name"])
@@ -436,7 +574,7 @@ def offline_report(doc, lang="ko"):
     for i, k in enumerate(_options(doc)):
         name = LABELS[k][lang!="ko"]
         links.append(f'<a href="#{k}">{name}</a>')
-        panels.append(f'<section id="{k}"><h2>{name}</h2>'+_body(doc,k,lang)+'</section>')
+        panels.append(f'<section id="{k}"><h2>{name}</h2>'+_body(doc,k,lang,offline=True,review=review)+'</section>')
         active.append(f'body:has(#{k}:target) nav a[href="#{k}"]')
     active.append('body:not(:has(section:target)) nav a:first-child')
     demo = t("　/　가상 품목 · 시연용", "　/　Fictional product · demo") if doc.get("marked_fictional") else ""
@@ -475,7 +613,7 @@ def offline_report(doc, lang="ko"):
             '</footer></body></html>')
 
 
-def render(qos, lang, signature):
+def render(qos, lang, signature, *, protocols=(), records=()):
     import streamlit as st
     docs = qos["documents"]
     if not docs:
@@ -491,7 +629,39 @@ def render(qos, lang, signature):
     key = menu.pills(_t(lang,"CTD 품질 심사 요약","CTD quality review"),options,
                      format_func=lambda k: LABELS[k][lang!="ko"],default=options[0],
                      key=prefix+"_"+str(idx)) or options[0]
-    download.download_button(_t(lang,"품질 요약 저장","Save quality review"),offline_report(doc,lang),
+    # Streamlit removes widgets when leaving the Trends tab. Keep one scoped
+    # review and its inputs per document, separate from immutable extraction.
+    base = prefix+"_"+str(idx)
+    state_key = base+"_snapshot"
+    saved = st.session_state.get(state_key, {})
+    review = saved.get("review")
+    if key == "trends":
+        for name, value in saved.get("inputs", {}).items():
+            if name not in st.session_state:
+                st.session_state[name] = value
+        review = _pair_controls(doc,lang,base)
+        inputs = {k: st.session_state[k] for k in st.session_state
+                  if (k.startswith(base+"_pair_") and k.endswith(("_a","_b","_basis","_dir","_limit","_ref","_month")))
+                  or k == base+"_test"}
+        st.session_state[state_key] = {"review":review, "inputs":inputs}
+    if review:
+        # Recompute links on every render. Never persist another workspace's
+        # source locators in the cached extraction or carry stale link results.
+        imports = st.session_state.get("validation_excel_imports", {})
+        workspace = st.session_state.get("analytical_method_workspace", {})
+        include = False
+        if imports or workspace.get("selected"):
+            include = st.checkbox(_t(lang,
+                "현재 세션의 시험방법·적용한 Excel 근거 위치도 대조하고 검토본에 포함",
+                "Compare method and applied Excel locations from this session and include them in the review"),
+                key=base+"_include_sources")
+        links = evidence_candidates(doc,doc["trends"][review["trend_index"]],review["comparison"],protocols,
+                                    imports if include else {},workspace if include else {},records)
+        review = {**review,"candidates":links}
+        if key == "trends":
+            st.html("<style>"+CSS+'</style><div class="qos">'+_evidence_html(review,lang)+'</div>')
+    download.download_button(_t(lang,"품질 요약 저장","Save quality review"),offline_report(doc,lang,review),
         file_name="VCC_CTD_Quality_"+doc["document_id"][:10]+".html",mime="text/html",
         key=prefix+"_save_"+str(idx),on_click="ignore",width="stretch")
     st.html("<style>"+CSS+"</style>"+_body(doc,key,lang))
+    return review

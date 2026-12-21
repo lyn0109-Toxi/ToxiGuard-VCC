@@ -668,7 +668,7 @@ def _render_review_results(catalog: tuple[ProductReference, ...], lang: str, go_
             context = (("완제 일반 각조 · " if ko else "General tablet monograph · ") if record.reference_type == "compendial" else
                        ("원료 참고 · " if ko else "Drug substance reference · ") if key in related_keys else "")
             return f"{context}{_title(record, lang)} · {_scope(record, lang)}"
-    
+
         st.session_state.reference_comparison = choices
         selected = st.multiselect(
             "비교할 자료 (최대 2개)" if ko else "References to compare (up to 2)",
@@ -1002,6 +1002,9 @@ def render(
                        key="reference_open_review", on_click=_open_review, args=(go_to_page,))
     actions.button("문서 추출" if ko else "Document extraction", icon=":material/document_scanner:",
                    key="reference_open_extract", on_click=go_to_page, args=("extract",))
+    actions.button("밸리데이션 분석" if ko else "Validation analysis", icon=":material/analytics:",
+                   key="reference_to_validation", on_click=go_to_page, args=("validation",),
+                   help="분석할 원자료와 기준을 직접 선택합니다." if ko else "Select your source data and limits in validation.")
 
     if review:
         with st.container(key="reference_heading"):

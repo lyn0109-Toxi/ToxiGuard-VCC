@@ -11,8 +11,9 @@ import re
 import statistics
 
 from ctd_outcomes import _ocr
+from stability_pair import EXAMPLE_DOCS, EXAMPLE_LIMIT, compare_pair, is_example_impurity
 
-BUILD = "ctd-qos-2"
+BUILD = "ctd-qos-4-review-snapshot"
 BATCH = {"3.2.P.5.4": "product", "3.2.S.4.4": "substance"}
 SPECS = {"3.2.P.5.1": "product", "3.2.S.4.1": "substance"}
 SCOPE = ("entity", "section_id", "product_name", "strength", "formulation", "packaging",
@@ -133,15 +134,25 @@ def _trends(series):
         # Never pool slopes across batches or select one of two replicates.
         dup = len({p["month"] for p in pts}) != len(pts)
         batch = str(s.get("batch") or "").strip()
-        unambiguous = not dup and bool(batch) and bool(s.get("test")) and s.get("basis") != "ambiguous"
+        missing_context = {"", "ambiguous", "unspecified", "unknown"}
+        basis = str(s.get("basis") or "").strip().casefold()
+        example = is_example_impurity(s)
+        context_known = (str(s.get("condition") or "").strip().casefold() not in missing_context
+                         and (basis not in missing_context or (example and basis == "unspecified")))
+        unambiguous = not dup and bool(batch) and bool(s.get("test")) and context_known
         fit = _fit(pts) if unambiguous and not excluded else None
         key = (_key(s, SCOPE), _table(s["points"][0]))
         if key not in panels:
             panels[key] = {**{k: s.get(k) for k in (*SCOPE, "section_code")}, "batches": []}
+        if example:
+            panels[key]["example_limit"] = EXAMPLE_LIMIT
         panels[key]["batches"].append({
             "batch": batch, "points": pts, "held": len(excluded), "duplicated": dup,
             "delta": pts[-1]["value"]-pts[0]["value"] if len(pts) > 1 and unambiguous else None,
             "fit": fit, "series_id": s.get("id")})
+    for panel in panels.values():
+        if len(panel["batches"]) == 2:
+            panel["comparison"] = compare_pair(*panel["batches"], limit=panel.get("example_limit"))
     return list(panels.values()), held
 
 
@@ -193,6 +204,10 @@ def build_qos(report, outcomes):
         rows = own(outcomes["quality"]["records"])
         groups, batch_held = _batch_groups(rows)
         trends, trend_held = _trends(own(outcomes["stability"]["series"]))
+        limited = bool(doc.get("limited") or doc.get("truncated") or outcomes.get("limited"))
+        if limited:
+            for trend in trends:
+                trend.pop("comparison", None)
         specs = [{"test": r["test"], "criterion": r["criterion"], "method": r.get("method", ""),
                   "entity": r["entity"], "source": _source(r)}
                  for r in rows if r.get("section_code") in SPECS and r.get("entity") == SPECS[r["section_code"]]
@@ -219,9 +234,9 @@ def build_qos(report, outcomes):
                              (s.get("text") or "")[:2000], re.M | re.I)
                    for s in own_sections if not s.get("code"))
         docs.append({"document_id": uid, "name": doc["name"], "products": products, "body_sections": codes,
-                     "marked_fictional": demo,
+                     "marked_fictional": demo or uid in EXAMPLE_DOCS,
                      "composition": composition, "specs": specs, "batches": groups, "trends": trends,
                      "stability_excerpts": conclusions,
                      "held_batch_rows": batch_held, "held_observations": trend_held,
-                     "limited": bool(doc.get("limited") or doc.get("truncated") or outcomes.get("limited"))})
+                     "limited": limited})
     return {"build": BUILD, "status": "descriptive_only", "documents": docs}

@@ -27,7 +27,7 @@ class QualityReview(unittest.TestCase):
         self.points = [dict(**source(codes[1], 8), time_months=m, value=y, result=str(y), unit="%")
                        for m, y in [(9, .14), (0, .05), (3, .08)]]
         self.series = dict(**source(codes[1], 8), entity="product", id="s", batch="A", test="Impurity",
-                           condition="long term", unit="%", points=self.points)
+                           condition="long term", basis="label", unit="%", points=self.points)
         self.outcomes = dict(quality=dict(records=self.rows), stability=dict(series=[self.series]))
 
     def documents(self):
@@ -86,6 +86,75 @@ class QualityReview(unittest.TestCase):
             self.points.append({**self.points[0], "time_months": 12, **change})
             self.assertIsNone(self.data()["trends"][0]["batches"][0]["fit"])
             self.points.pop()
+
+    def test_stability_comparison_is_scoped_and_has_no_release_limit(self):
+        other = dict(self.series, batch="B", id="s2", points=[
+            dict(p, value=.05 + p["time_months"] * .005) for p in self.points])
+        self.outcomes["stability"]["series"].append(other)
+        group, = self.data()["trends"]
+        self.assertAlmostEqual(group["comparison"]["relative_pct"], 100)
+        self.assertIsNone(group["comparison"]["within"])
+        self.assertNotIn("example_limit", group)
+        self.assertIn("100%", offline_report(self.data(),"en"))
+        for key,value in [("method", "different"),("condition", "accelerated"),("basis","dry")]:
+            original = other.get(key)
+            other[key] = value
+            self.assertTrue(all(not g.get("comparison") for g in self.data()["trends"]))
+            other[key] = original
+        self.report["documents"][0]["limited"] = True
+        self.assertNotIn("comparison", self.data()["trends"][0])
+
+    def test_review_snapshot_matches_exports_and_leaves_original_unchanged(self):
+        import csv
+        from stability_pair import EXAMPLE_CSV
+        from stability_pair_ui import pair_report
+        from streamlit.testing.v1 import AppTest
+        rows = list(csv.DictReader(EXAMPLE_CSV.read_text().splitlines()))
+        self.outcomes["stability"]["series"] = [
+            dict(self.series, batch=batch, id=batch, points=[
+                dict(self.points[0], time_months=float(r["month"]), result=r["value"], value=float(r["value"]))
+                for r in rows if r["batch"] == batch]) for batch in sorted({r["batch"] for r in rows})]
+        original = self.documents()
+        app = AppTest.from_string(
+            "import streamlit as st\nfrom ctd_qos_ui import render\n"
+            "st.session_state['view']=render(st.session_state['raw'],'en','example-1234')", default_timeout=90)
+        app.session_state["raw"] = {"documents": deepcopy(original)}
+        app.run()
+        app.pills[0].set_value("trends").run()
+        app.number_input[0].set_value(.15)
+        app.text_input[0].set_value("Example <v2>").run()
+        app.select_slider[0].set_value(24.).run()
+        self.assertFalse(app.exception)
+        view = app.session_state["view"]
+        self.assertTrue(view)
+        review = view["comparison"]
+        self.assertEqual(review["within"], 13)
+        self.assertEqual(view["focus"], 24)
+        for html in (offline_report(original[0], "en", view),
+                     pair_report(review, "en", "Impurity", "%", view["source"], focus=view["focus"]),
+                     "".join(h.proto.body for h in app.get("html"))):
+            for marker in ("13/14", "46%", "Month 24", "Limit ≤ 0.15%"):
+                self.assertIn(marker, html)
+            self.assertNotIn("Example <v2>", html)
+        self.assertIn("Example &lt;v2&gt;", offline_report(original[0], "en", view))
+        self.assertNotIn("13/14", offline_report(dict(original[0], document_id="other"), "en", view))
+        app.pills[0].set_value("batches").run()
+        self.assertEqual(app.session_state["view"], view)
+        app.pills[0].set_value("trends").run()
+        self.assertEqual(app.session_state["view"], view)
+        app.text_input[0].set_value("").run()
+        self.assertIsNone(app.session_state["view"]["comparison"]["limit"])
+        self.assertEqual(original, app.session_state["raw"]["documents"])
+
+    def test_filename_does_not_apply_demo_profile_or_clear_missing_basis(self):
+        self.report["documents"][0]["name"] = "01_LY-01_CTD.docx"
+        self.series.update(batch="LY-01-P01", test="Impurity A", basis="unspecified", study_type="long_term")
+        self.outcomes["stability"]["series"].append(dict(self.series, batch="LY-01-P02", id="s2"))
+        group, = self.data()["trends"]
+        self.assertFalse(self.data()["marked_fictional"])
+        self.assertNotIn("example_limit", group)
+        self.assertIsNone(group["comparison"])
+        self.assertIsNone(group["batches"][0]["fit"])
 
     def test_no_protocol_or_table_of_contents(self):
         self.report["documents"][0]["profile"]["family"] = "cta"

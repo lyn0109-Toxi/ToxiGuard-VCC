@@ -14,6 +14,7 @@ import re
 from typing import Any
 from unicodedata import normalize
 
+from evidence_clauses import denied, statements
 from document_profile import classify_document, source_heading, REFERENCES as DOCUMENT_REFERENCES
 
 MAX_DOCUMENTS = 50
@@ -542,14 +543,18 @@ def _gap_risks(sections: list[dict], scope: str) -> list[dict]:
         for line in section["line_sources"]:
             if not line.get("complete", True) or not _GAP.search(line["text"]):
                 continue
-            if len(risks) >= MAX_GAP_RISKS:
-                return risks
-            risks.append({"id": "reported_gap_" + _digest(section["id"], line["offset"], line["text"]), "severity": "priority",
-                          "title": (code + " · " if code else "") + "문서상 미제출·후속 제출 언급",
-                          "reason": line["text"], "excerpt": line["text"], "location": line["location"], "source_ref": deepcopy(line["source_ref"]),
-                          "document_id": section["document_id"], "document_name": section["document_name"],
-                          "action": "이 문장의 적용 범위·미확보 자료·후속 제출 계획을 원문과 대조하고 일정 및 검토 영향을 확인하세요. 규제상 누락 여부는 별도 판단하세요.",
-                          "section_ids": [section["id"]]})
+            for offset, statement in statements(line["text"]):
+                if not _GAP.search(statement) or denied(statement):
+                    continue
+                if len(risks) >= MAX_GAP_RISKS:
+                    return risks
+                risks.append({"id": "reported_gap_" + _digest(section["id"], line["offset"] + offset, statement),
+                              "severity": "priority", "title": (code + " · " if code else "") + "문서상 미제출·후속 제출 언급",
+                              "reason": statement, "excerpt": statement, "location": line["location"],
+                              "source_ref": deepcopy(line["source_ref"]), "document_id": section["document_id"],
+                              "document_name": section["document_name"],
+                              "action": "이 문장의 적용 범위·미확보 자료·후속 제출 계획을 원문과 대조하고 일정 및 검토 영향을 확인하세요. 규제상 누락 여부는 별도 판단하세요.",
+                              "section_ids": [section["id"]]})
     return risks
 
 

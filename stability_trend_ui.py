@@ -1,4 +1,5 @@
 """Interactive stability panel, separate from analytical method validation."""
+from hashlib import sha256
 from html import escape
 import json
 
@@ -106,7 +107,26 @@ def render_stability(lang):
         rationale=st.text_input(L("기준 설정 근거 (별도 문서 또는 설명)","Criterion rationale (separate reference or explanation)"),key="stb_why")
         direction=1 if st.selectbox(L("기준 방향","Criterion direction"),[L("상한 (유연물질 증가)","Upper (impurity growth)"),L("하한 (함량 감소)","Lower (assay decrease)")],key="stb_dir").startswith(("상한","Upper")) else -1
         limit=st.number_input(L("안정성 기준값","Stability criterion"),min_value=0.0,value=None,format="%.6f",key="stb_limit")
-        pasted=st.text_area(L("CSV 붙여넣기","Paste CSV"),placeholder=PB,key="stb_csv")
+        upload=st.file_uploader(L("안정성 CSV 업로드","Upload stability CSV"),type=["csv"],max_upload_size=1,key="stb_upload")
+        if upload is not None:
+            try:
+                pasted=upload.getvalue().decode("utf-8-sig")
+            except UnicodeDecodeError:
+                st.session_state.pop("_stb_basis", None)
+                st.error(L("UTF-8 CSV 파일을 선택하세요.","Select a UTF-8 CSV file."))
+                return
+        else:
+            pasted=st.text_area(L("CSV 붙여넣기","Paste CSV"),placeholder=PB,key="stb_csv")
+        # The confirmation belongs to one input snapshot, independent of chart controls.
+        basis = [identity, unit, source, rationale, direction, limit, upload.name if upload else None,
+                 sha256(pasted.encode()).hexdigest()]
+        signature = sha256(json.dumps(basis, ensure_ascii=False).encode()).hexdigest()
+        if st.session_state.get("_stb_basis") != signature:
+            if st.session_state.get("stb_confirm"):
+                st.session_state["stb_confirm"] = False
+                st.info(L("자료 또는 기준이 바뀌었습니다. 적용 조건을 다시 확인하세요.",
+                          "Data or criteria changed. Reconfirm the scope before calculating."))
+            st.session_state["_stb_basis"] = signature
         confirm=st.checkbox(L("결과와 기준의 단위·시험조건·적용 범위를 확인했습니다.","I checked matching units, test conditions and scope."),key="stb_confirm")
         if not all(v.strip() for v in (identity,unit,source,pasted)) or limit is None or not confirm:
             st.warning(L("조건·단위·기준 출처·실측값을 확인하기 전에는 계산을 보류합니다.","Calculation held until scope, units, criterion source and measurements are confirmed."))
@@ -121,6 +141,15 @@ def render_stability(lang):
         horizon,fits,earliest,oos=study(groups,limit,direction)
     except ValueError as e:
         st.error(str(e));return
+    if not demo and len(groups)>=2:
+        from stability_pair import csv_batches, compare_pair
+        from stability_pair_ui import choose_pair, show_pair
+        key="stb_pair_"+sha256(pasted.encode()).hexdigest()[:12]
+        pair=choose_pair(csv_batches(groups,fits),lang,key)
+        pair_key=key+"_"+"_".join(str(list(groups).index(b["batch"])) for b in pair)
+        show_pair(compare_pair(*pair,limit=limit,direction=direction),lang,pair_key,identity,unit,
+                  L("사용자 입력 기준 · ","User-entered limit · ")+source+
+                  (" · "+rationale if rationale.strip() else ""))
     cards=st.columns(3)
     cards[0].metric(L("안정성 기준","Stability criterion"),f"{'≤' if direction==1 else '≥'} {limit:g} {unit}")
     cards[1].metric(L("첫 신뢰한계 교차","First confidence-limit crossing"),f"{earliest[0]:.1f} mo" if earliest else L("관측 구간 내 없음","None in common window"),help=earliest[1] if earliest else None)

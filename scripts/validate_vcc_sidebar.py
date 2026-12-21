@@ -74,7 +74,9 @@ class SidebarChecks(unittest.TestCase):
         page.toggle(key='vcc_motion').set_value(False); clean(page)
         for key, route in (('landing_ctd_button', 'ctd'), ('landing_studio_button', 'studio')):
             page.button(key=key).click(); clean(page)
-            self.assertEqual(page.query_params['page'], route)
+            # AppTest can expose one query value as a string or a one-item list.
+            value = page.query_params['page']
+            self.assertEqual(value if isinstance(value, list) else [value], [route])
             self.assertEqual(page.radio(key='language_choice').value, 'en')
             self.assertFalse(page.toggle(key='vcc_motion').value)
             self.assertIn(('Send feedback', DEFAULT_FEEDBACK_FORM_URL), links(page.sidebar))

@@ -287,14 +287,14 @@ def _stability(metrics, sections):
         # Table, page and section identity deliberately remain in every group.
         key = (row["document_id"], row["entity"], row["section_id"], ref.get("format"), ref.get("part"), ref.get("page"), ref.get("table"),
                ref.get("sheet"), row.get("batch", ""), row.get("test", ""), row.get("analyte", ""),
-               row.get("basis", ""), row["condition"], tuple(explicit_scope.get(key, "") for key in scope_fields))
+               row.get("basis", ""), _text(row.get("method")), row["condition"], tuple(explicit_scope.get(key, "") for key in scope_fields))
         if key not in series:
             series[key] = {"id": _id(key), "label": " · ".join(_text(row.get(k)) for k in ("batch", "test") if row.get(k)),
                            "document_id": row["document_id"], "document_name": row["document_name"], "section_id": row["section_id"],
                            "section_code": row.get("section_code", ""), "section_title": row.get("section_title", ""),
                            "entity": row["entity"], "batch": row.get("batch", ""), "test": row.get("test", ""),
                            "analyte": row.get("analyte", ""), "unit": row.get("unit", ""), "basis": row.get("basis", ""),
-                           "condition": row["condition"], "study_type": row["study_type"], **explicit_scope,
+                           "condition": row["condition"], "study_type": row["study_type"], "method": _text(row.get("method")), **explicit_scope,
                            "points": [], "observed_months": None}
         series[key]["points"].append(row)
     partitioned = []

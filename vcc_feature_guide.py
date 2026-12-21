@@ -5,7 +5,7 @@ import streamlit as st
 
 # Describes capabilities, never test execution, regulatory status or approvals.
 FEATURES = {
-    "ctd":("documents","CTD 요약·문서 비교","CTD summaries / comparison","CTD·기시법·IB 파일","제품·품질·독성 정보와 두 문서의 근거 비교","섹션 요약·확인 메모와 JSON"),
+    "ctd":("documents","문서 검증·위험 사전 경고","Document review and early warnings","CTD·기시법·IB 파일","추출한 본문과 표에서 ML 문구 후보와 수치·식별 정보 차이 확인","원문 위치·영향·확인 질문과 JSON"),
     "extract":("documents","문서 분석","Document analysis","PDF·DOCX·XLSX·TXT","식별 정보·표·주제를 요약하고 원문 위치 확인","추출 결과·원문 텍스트"),
     "intake":("documents","고객 문서 접수","Document intake","받은 파일과 적용 섹션","접수 상태·누락 자료·담당자·기한 정리","추가자료 요청 목록"),
     "documents":("documents","문서 작업공간","Document workspace","접수 원문과 검토한 값","원문 위치·확인값·검토자 연결","출처가 연결된 검토 기록"),
@@ -41,6 +41,9 @@ def render(lang, go_to_page):
     item=FEATURES[feature]
     labels=("무엇을 넣나요","어떻게 검토하나요","무엇이 남나요") if ko else ("INPUT","REVIEW","OUTPUT")
     values=item[3:] if ko else EN_FLOW[group]
+    if feature == "ctd" and not ko:
+        values=("CTD, methods and other source documents", "Screen extracted text with ML and compare limits and identity details",
+                "Source locations, possible impacts, follow-up questions and JSON")
     st.html('''<style>
 .vcc-guide-flow{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;margin:15px 0}.vcc-guide-step{position:relative;border-top:2px solid #c6ddda;padding:15px 0;min-width:0}.vcc-guide-step small{display:block;color:#426e66;font-size:.76rem;margin-bottom:9px}.vcc-guide-step p{color:#345e6b;font-size:.87rem;line-height:1.85;margin:0;overflow-wrap:anywhere}.vcc-guide-step:not(:last-child)::after{content:'→';position:absolute;right:-12px;top:46%;color:#526d76}
 @keyframes vcc-guide-reveal{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
