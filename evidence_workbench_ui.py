@@ -293,17 +293,30 @@ def _observation_text(observation: dict[str, Any]) -> str:
     return " ".join(str(part) for part in (observation.get("qualifier", ""), value, observation.get("unit", "")) if part is not None and part != "")
 
 
+def _recorded_value(value: Any) -> str:
+    """Retain a reported zero while marking an empty structured field."""
+    return "—" if value is None or value == "" else str(value)
+
+
 def _runs(state: dict[str, Any], lang: str) -> None:
     if state["runs"]:
         rows = [{_bi(lang, "실행 ID", "Run ID"): rid, _bi(lang, "실행명", "Run label"): run.get("run_label", ""),
                  _bi(lang, "배치", "Batch"): run.get("batch", ""), _bi(lang, "시험소", "Laboratory"): run.get("lab", ""),
                  _bi(lang, "방법 버전·당시", "Method version / snapshot"): run.get("method_snapshot", {}).get("version", ""),
-                 _bi(lang, "보고 결과", "Reported result"): _observation_text(run.get("observation", {})),
+                 _bi(lang, "원문 결과 표기", "Original reported result"): _recorded_value(run.get("observation", {}).get("reported_text")),
+                 _bi(lang, "기록된 결과 구분", "Recorded result qualifier"): _label(run.get("observation", {}).get("qualifier", "unknown"), lang),
+                 _bi(lang, "기록된 숫자·한계값", "Recorded numeric value / limit"): _recorded_value(run.get("observation", {}).get("value")),
+                 _bi(lang, "기록된 단위", "Recorded unit"): _recorded_value(run.get("observation", {}).get("unit")),
+                 "LOD": _recorded_value(run.get("observation", {}).get("lod")),
+                 "LOQ": _recorded_value(run.get("observation", {}).get("loq")),
+                 _bi(lang, "정량한계 미만 추정값", "Estimate below LOQ"): _recorded_value(run.get("observation", {}).get("estimated_value")),
                  _bi(lang, "기준", "Basis"): _label(run.get("observation", {}).get("basis", "unknown"), lang),
                  _bi(lang, "기록된 계산 점검", "Recorded calculation check"): _label(run.get("calculation_status", "unassessed"), lang),
                  _bi(lang, "출처 확인", "Source confirmation"): _label(run.get("source_status", "unconfirmed"), lang),
                  _bi(lang, "범위 대조 항목", "Scope differences"): ", ".join(run.get("scope_issues", []))}
                 for rid, run in state["runs"].items()]
+        st.caption(_bi(lang, "원문 표기와 기록된 구조화 입력을 별도로 표시합니다. —는 미입력이고 0이 아닙니다.",
+                           "Original wording and recorded structured entries are shown separately. — means not entered, not zero."))
         st.dataframe(rows, hide_index=True, width="stretch")
     else:
         st.info(_bi(lang, "실행 기록이 없습니다. 같은 배치도 실행 ID별로 독립해 등록합니다.",
@@ -561,3 +574,4 @@ def apply_evidence_workbench(app: Any) -> None:
     app.render_selected_page = page
     app.build_decision_packet = packet
     app._evidence_workbench_applied = True
+
