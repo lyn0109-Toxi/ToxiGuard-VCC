@@ -35,6 +35,46 @@ class ContextTest(unittest.TestCase):
         for counts in assess(cases).values():
             self.assertEqual(counts["exact"], counts["examples"])
 
+    def test_indirect_indicators_and_denial(self):
+        for text, category in (
+            ("신청 시 제출해야 하는 독성시험 보고서를 아직 받지 못했다.", "evidence"),
+            ("품질팀은 편차 원인을 아직 찾지 못했습니다.", "investigation"),
+            ("신규 분석법은 확인 시험 이외의 검증이 남아 있다.", "validation"),
+            ("The manufacturer has yet to send the chromatograms requested for this filing.", "evidence"),
+            ("Impurity B levels increased throughout the stability study.", "stability"),
+            ("The new method validation is neither incomplete nor pending.", None),
+        ):
+            with self.subTest(text=text):
+                result = screen(record(text))
+                self.assertEqual(result["counts"], {category: 1} if category else {})
+                for hit in result["signals"]:
+                    self.assertEqual(hit["method"], "ml")
+                    self.assertTrue(hit["cue"])
+                    self.assertIn(hit["cue"], text)
+                    self.assertEqual(hit["sources"][0]["excerpt"], text)
+
+    def test_resolved_conditional_or_unrelated_objects(self):
+        for text in (
+            "A report has yet to be read by the team.",
+            "The validation result is neither pending nor incomplete.",
+            "The data were neither missing nor unavailable.",
+            "The site has yet to send the invitations to dinner.",
+            "시험 보고서를 받지 못하면 관리자에게 연락한다.",
+            "원인 조사를 하지 못한 경우에만 적용한다.",
+            "이 시험법에 대한 미완료 검증 항목은 없습니다.",
+            "시험법 검증 자료가 기록으로 남아 있다.",
+            "불순물 기준의 상한을 높였다.",
+            "Impurity A did not increase during the stability study.",
+            "If the certificate has not been received, contact the issuer.",
+        ):
+            with self.subTest(text=text):
+                self.assertFalse(screen(record(text))["signals"])
+        separate = "미완료 검증 항목은 없지만 일탈 조사는 진행 중이다."
+        self.assertEqual(screen(record(separate))["counts"], {"investigation": 1})
+        combined = ("Validation is neither incomplete nor pending, "
+                    "but the deviation investigation is open.")
+        self.assertEqual(screen(record(combined))["counts"], {"investigation": 1})
+
     def test_counterexamples_and_scope(self):
         for text in (
             "No release certificates were omitted from the filing.",

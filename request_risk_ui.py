@@ -30,13 +30,53 @@ def _save_event(idx,kind):
         state["vcc_d7_bad_event"]=True
 
 
+def _readiness(info, total, t):
+    st.markdown("**" + t("D-7 평가 준비 상태", "D-7 evaluation readiness") + "**")
+    titles = (t("학습", "Training"), t("확률 보정", "Calibration"), t("평가", "Evaluation"))
+    st.caption(t("사용 가능 / 입력", "Usable / entered") + f"  {info['eligible']} / {total}  ·  " + info["build"])
+    blocks = []
+    for title, b in zip(titles, info["blocks"]):
+        blocks.append({
+            t("구간", "Block"): title,
+            t("프로젝트", "Projects"): b["projects"],
+            t("완비", "On time"): b["on_time"],
+            t("미완비", "Missed"): b["missed"],
+            t("경고 있음", "Flagged"): b["signals"],
+            t("경고 없음", "Unflagged"): b["no_signal"],
+            t("상태", "Status"): t("비교 가능", "Ready") if b["ready"] else t("이력 부족", "Insufficient"),
+        })
+    st.dataframe(blocks, hide_index=True, width="stretch")
+    reasons = {
+        "version": t("다른 버전 또는 버전 미상", "Other or unverified detector version"),
+        "scope": t("취소·대상 외", "Cancelled or outside scope"),
+        "conflict": t("기록 간 모순", "Conflicting records"),
+        "unconfirmed": t("결과 미확정", "Outcome unconfirmed"),
+        "missing_inputs": t("경과일·누락 수 확인 필요", "Check days open or missing count"),
+        "unknown_signal": t("당시 경고 여부 미상", "Unknown alert at D-7"),
+        "overlap": t("이후 구간과 프로젝트 중복", "Project reused in a later block"),
+        "late": t("다음 구간 시작 후 결과 확정", "Outcome not locked before next block"),
+    }
+    excluded = [f"{reasons[k]} ({n})" for k, n in info["excluded"].items() if n]
+    if excluded:
+        st.caption(t("제외 사유", "Reasons for exclusion") + " · " + "  /  ".join(excluded))
+    st.caption(t("요청은 시간순으로 나누며 각 구간에서 프로젝트 2개 이상, 완비·미완비 각 5건 이상, 경고가 있는 요청과 없는 요청을 모두 확인합니다. 이는 시험 계산을 위한 최소 조건입니다.",
+                 "Each time block needs at least two projects, five of each outcome, and requests both with and without alerts. These checks only enable an exploratory comparison."))
+
+
 def _results(rows, t):
-    if not st.button(t("과거 결과로 예측력 점검", "Test on historical outcomes"),key="vcc_d7_evaluate"):
+    builds = [v for v in risk.SUPPORTED_BUILDS if any(r["detector_build"] == v for r in rows)]
+    build = builds[0] if builds else risk.BUILD
+    if len(builds) > 1:
+        build = st.radio(t("평가할 탐지기 버전", "Detector to evaluate"), builds,
+                         horizontal=True, key="vcc_d7_eval_build")
+    info = risk.readiness(rows, build)
+    _readiness(info, len(rows), t)
+    if not rows or not st.button(t("과거 결과로 예측력 점검", "Test on historical outcomes"), key="vcc_d7_evaluate"):
         return
-    report=risk.evaluate(rows)
+    report = risk.evaluate(rows, build)
     if report is None:
-        st.info(t("평가할 수 있는 이력이 부족합니다. 현재 탐지기 버전의 확정 이력을 시간순으로 나누고, 프로젝트 중복과 이후에 확정된 결과를 제외합니다. 학습·보정·평가마다 최소 2개 프로젝트와 완비·미완비 각 5건이 있어야 시험 계산합니다.",
-                  "Insufficient history. This pilot needs at least two projects and five of each outcome per time block, after excluding other detector versions, overlapping projects and results learned too late."))
+        st.info(t("평가할 수 있는 이력이 부족합니다. 부족한 구간의 원기록과 제외 사유를 확인하세요. 누락된 경고 정보는 ‘없음’으로 바꾸지 마세요.",
+                  "Insufficient history. Check incomplete blocks and exclusions. Keep unknown alerts separate from confirmed absences."))
         return
     st.caption(t("과거 자료의 탐색적 비교입니다. 운영 확률 검증은 별도로 필요합니다. Brier 점수는 작을수록 좋습니다.",
                  "Exploratory comparison with historical outcomes. Deployment needs separate validation. Lower Brier scores are better."))
@@ -48,10 +88,25 @@ def _results(rows, t):
         ("brier",t("경과일·누락 수 + 문서 신호","Workflow plus document signal")))],
         hide_index=True,width="stretch")
     st.caption(t("문서 신호 포함 모델의 평균 정밀도", "Average precision with document signal")+f"  {report['average_precision']:.3f}")
-    st.dataframe([{t("과거 평가 건수","Held-out cases"):b["n"],
-                   t("집단 예측 평균","Mean prediction"):f"{b['predicted']:.1%}",
-                   t("관측 미완비율","Observed miss rate"):f"{b['observed']:.1%}"} for b in report["bins"]],
-                 hide_index=True,width="stretch")
+    delta = report["workflow"] - report["brier"]
+    if abs(delta) < 0.00005:
+        st.caption(t("문서 신호 추가 전후 Brier 점수가 표시 정밀도에서 같습니다.",
+                     "Brier scores with and without document signals agree at the displayed precision."))
+    else:
+        change = t("낮아졌습니다", "lower") if delta > 0 else t("높아졌습니다", "higher")
+        st.caption(t(f"이 평가 자료에서 문서 신호를 추가한 뒤 Brier 점수가 {abs(delta):.4f}만큼 {change}.",
+                     f"With document signals the Brier score was {abs(delta):.4f} {change} on this evaluation set."))
+    st.markdown("**" + t("과거 예측과 실제 미완비율", "Historical estimates and observed miss rates") + "**")
+    # Numeric aggregate bins only. No customer IDs, documents or individual predictions.
+    predicted, observed = t("예측 평균", "Predicted"), t("관측 비율", "Observed")
+    for b in report["bins"]:
+        st.caption(t(f"평가 요청 {b['n']}건", f"{b['n']} evaluation requests"))
+        for label, key, color in ((predicted, "predicted", "#4274aa"), (observed, "observed", "#008373")):
+            val = b[key]
+            st.html(f'<div style="display:grid;grid-template-columns:6em 1fr 4.5em;align-items:center;gap:8px;font-size:.9rem">'
+                    f'<span>{label}</span><div style="background:#8292a329;border-radius:4px">'
+                    f'<div style="height:12px;background:{color};width:{val:.4%};border-radius:4px"></div></div>'
+                    f'<b style="text-align:right">{val:.1%}</b></div>')
 
 
 def render(lang, screen=None, section=None, due_date=None):
@@ -111,6 +166,10 @@ def render(lang, screen=None, section=None, due_date=None):
                 days=a.number_input(t("D-7 당시 요청 경과일","Days open at D-7"),0,99999,value=None,key="vcc_d7_days")
                 n=b.number_input(t("D-7 당시 누락 항목 수","Missing items at D-7"),1,99999,value=None,key="vcc_d7_n")
                 alert=st.selectbox(t("D-7 자료 미비 후보","Evidence alert at D-7"),list(signals),format_func=signals.get,key="vcc_d7_alert")
+                build=st.selectbox(t("D-7 당시 탐지기 버전", "Detector version at D-7"),
+                    ["unverified", *risk.SUPPORTED_BUILDS],
+                    format_func=lambda v: t("확인 불가 · 평가에서 제외", "Unknown · excluded from evaluation") if v == "unverified" else v,
+                    key="vcc_d7_detector")
                 verified=st.checkbox(t("최초 마감 168시간 전에 열려 있던 필수 요청임을 확인했습니다.",
                                         "I verified this required request was open 168 hours before its original deadline."),key="vcc_d7_verified")
                 save=st.form_submit_button(t("기준 기록 추가","Add snapshot"))
@@ -118,7 +177,7 @@ def render(lang, screen=None, section=None, due_date=None):
                 try:
                     if not verified or None in (due,clock,days,n):
                         raise ValueError
-                    r=risk.snapshot(project,req,datetime.combine(due,clock,KST),sec,days,n,alert,now)
+                    r=risk.snapshot(project,req,datetime.combine(due,clock,KST),sec,days,n,alert,now,build=build)
                     st.session_state[KEY]=risk.append(rows,r)
                     st.rerun()
                 except ValueError:
@@ -167,7 +226,7 @@ def render(lang, screen=None, section=None, due_date=None):
                     except ValueError:
                         st.error(t("CSV 열, 시간대, 가명 ID, 중복 및 행 수(최대 5,000)를 확인하세요.",
                                    "Check CSV columns, time zones, coded IDs, duplicates and row count (max 5,000)."))
-            else:
-                _results(rows,t)
+            _results(rows,t)
+            if rows:
                 if st.checkbox(t("저장 후 세션 이력 비우기","Clear the register after saving"),key="vcc_d7_ack"):
                     st.button(t("요청 이력 비우기","Clear request history"),on_click=_clear,key="vcc_d7_clear")

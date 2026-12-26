@@ -8,6 +8,7 @@ from document_risk import BUILD
 from document_intake import SECTION_CATALOG
 
 SECTIONS = tuple(item['id'] for item in SECTION_CATALOG)
+SUPPORTED_BUILDS = (BUILD, "document-alerts-2.3")
 MAX_ROWS = 5000
 ID = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}")
 
@@ -105,12 +106,12 @@ def validate(r, now):
     return r
 
 
-def snapshot(project, request, due, section, days, missing, alert, now):
+def snapshot(project, request, due, section, days, missing, alert, now, *, build=BUILD):
     r=dict.fromkeys(COLUMNS,"")
     r.update(project_key=project.strip(), request_id=request.strip(), original_due_at=due.isoformat(),
              snapshot_at=(due-timedelta(days=7)).isoformat(), required_open_at_snapshot="yes",
              ctd_section=section, days_open=str(days), n_missing=str(missing), evidence_candidate=alert,
-             detector_build=BUILD, data_lock_at=now.isoformat())
+             detector_build=build, data_lock_at=now.isoformat())
     return validate(r,now)
 
 
@@ -188,28 +189,76 @@ def load_history(raw,now):
         raise ValueError("Invalid CSV") from exc
 
 
-def evaluate(rows):
+def _partition(rows, build):
+    """Group by original snapshot time. Give later blocks their own projects.
+
+    Each request has one primary exclusion reason. Never pool detector versions
+    or use an unconfirmed outcome or unknown signal as a negative observation.
+    """
+    excluded = dict.fromkeys(("version", "scope", "conflict", "unconfirmed", "missing_inputs",
+                              "unknown_signal", "overlap", "late"), 0)
+    pool = []
+    for r in rows:
+        if build not in SUPPORTED_BUILDS or r["detector_build"] != build:
+            excluded["version"] += 1
+            continue
+        label = outcome(r)
+        if label.startswith("excluded"):
+            excluded["scope"] += 1
+        elif label == "review_conflict":
+            excluded["conflict"] += 1
+        elif label not in ("on_time", "missed"):
+            excluded["unconfirmed"] += 1
+        elif not r["days_open"] or not r["n_missing"] or int(r["n_missing"]) < 1:
+            excluded["missing_inputs"] += 1
+        elif r["evidence_candidate"] not in ("yes", "no"):
+            excluded["unknown_signal"] += 1
+        else:
+            pool.append(r)
+    pool.sort(key=lambda r: (stamp(r["snapshot_at"]), r["project_key"], r["request_id"]))
+    groups = ([], [], [])
+    if pool:
+        a, b = [stamp(pool[len(pool)*i//5]["snapshot_at"]) for i in (3, 4)]
+        used = set()
+        # Do not split simultaneous snapshots or reuse a project from a later block.
+        for i, end in ((2, None), (1, b), (0, a)):
+            for r in pool:
+                snapshot_at = stamp(r["snapshot_at"])
+                if (2 if snapshot_at >= b else 1 if snapshot_at >= a else 0) != i:
+                    continue
+                if r["project_key"] in used:
+                    excluded["overlap"] += 1
+                elif end and stamp(r["data_lock_at"]) >= end:
+                    excluded["late"] += 1
+                else:
+                    groups[i].append(r)
+            used.update(r["project_key"] for r in groups[i])
+    blocks = []
+    for group in groups:
+        missed = sum(outcome(r) == "missed" for r in group)
+        projects = len({r["project_key"] for r in group})
+        signals = sum(r["evidence_candidate"] == "yes" for r in group)
+        n = len(group)
+        # Descriptive pilot guard only. Both exposure groups are needed for comparison.
+        ready = projects >= 2 and min(missed, n-missed) >= 5 and 0 < signals < n
+        blocks.append(dict(n=n, projects=projects, missed=missed, on_time=n-missed,
+                           signals=signals, no_signal=n-signals, ready=ready))
+    info = dict(build=build, blocks=blocks, excluded=excluded, eligible=sum(map(len, groups)),
+                ready=all(block["ready"] for block in blocks))
+    return groups, info
+
+
+def readiness(rows, build=BUILD):
+    """Expose aggregate diagnostics without sharing request identifiers or fitting a model."""
+    return _partition(rows, build)[1]
+
+
+def evaluate(rows, build=BUILD):
     """Retrospective diagnostics only. No parameters or predictions leave this call."""
-    # Do not mix versions of the detector or impute unknown outcomes as successes.
-    pool=sorted((r for r in rows if outcome(r) in ("on_time","missed") and
-                 r["days_open"] and r["n_missing"] and r["detector_build"]==BUILD),
-                key=lambda r:(stamp(r["snapshot_at"]),r["project_key"],r["request_id"]))
-    if not pool:
+    groups, info = _partition(rows, build)
+    if not info["ready"]:
         return None
-    # Blocks of strictly later snapshots. Earlier labels must already be available.
-    a,b = [stamp(pool[len(pool)*i//5]["snapshot_at"]) for i in (3,4)]
-    test=[r for r in pool if stamp(r["snapshot_at"])>=b]
-    used={r["project_key"] for r in test}
-    cal=[r for r in pool if r["project_key"] not in used and a<=stamp(r["snapshot_at"])<b
-         and stamp(r["data_lock_at"])<b]
-    used.update(r["project_key"] for r in cal)
-    train=[r for r in pool if r["project_key"] not in used and stamp(r["snapshot_at"])<a
-           and stamp(r["data_lock_at"])<a]
-    groups=(train,cal,test)
-    # Minimum for a descriptive pilot, never a criterion for customer release.
-    if any(len({r["project_key"] for r in g})<2 or
-           min(sum(outcome(r)==label for r in g) for label in ("on_time","missed"))<5 for g in groups):
-        return None
+    train, cal, test = groups
     import numpy as np
     from sklearn.linear_model import LogisticRegression
     from sklearn.metrics import brier_score_loss, average_precision_score
@@ -220,7 +269,7 @@ def evaluate(rows):
         def features(r):
             x=[int(r["days_open"]),int(r["n_missing"])]
             if use_signal:
-                x.extend([int(r["evidence_candidate"]==k) for k in ("yes","unknown")])
+                x.append(int(r["evidence_candidate"] == "yes"))
             return x
         x,xc,xt=([features(r) for r in g] for g in groups)
         model=make_pipeline(StandardScaler(),LogisticRegression(max_iter=500)).fit(x,y)
