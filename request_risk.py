@@ -16,7 +16,31 @@ COLUMNS = ("request_id","project_key","snapshot_at","original_due_at",
            "required_open_at_snapshot","ctd_section","days_open","n_missing",
            "evidence_candidate","detector_build","first_complete_receipt_at",
            "cancelled_at","extended_due_at","complete_followup_through",
-           "adjudicated_at","data_lock_at","first_action_at")
+           "adjudicated_at","data_lock_at","first_action_at","recorded_at")
+
+
+class MixedHistory(ValueError):
+    """Synthetic and operational requests must stay in separate registers."""
+
+
+def is_demo(rows):
+    kinds = {r["project_key"].upper().startswith("DEMO-") or
+             r["request_id"].upper().startswith("SIM-") for r in rows}
+    if len(kinds) > 1:
+        raise MixedHistory
+    return True in kinds
+
+
+def entry_timing(r):
+    """Compare first entry with the original deadline and any earlier outcome.
+
+    An imported timestamp is self-reported. Never infer it from D-7 or the last edit.
+    """
+    if not r.get("recorded_at"):
+        return "unknown"
+    first = min(stamp(r[k]) for k in ("original_due_at","first_complete_receipt_at",
+                                      "cancelled_at") if r[k])
+    return "early" if stamp(r["recorded_at"]) < first else "late"
 
 def stamp(value):
     x = datetime.fromisoformat(value)
@@ -97,7 +121,7 @@ def validate(r, now):
         raise ValueError("Not D-7")
     if r["extended_due_at"] and stamp(r["extended_due_at"])<=due:
         raise ValueError("Extension must follow the original deadline")
-    for key in ("first_action_at","cancelled_at","first_complete_receipt_at","complete_followup_through",
+    for key in ("recorded_at","first_action_at","cancelled_at","first_complete_receipt_at","complete_followup_through",
                 "adjudicated_at","data_lock_at"):
         if r[key] and stamp(r[key]) < start:
             raise ValueError("Event before snapshot")
@@ -111,14 +135,16 @@ def snapshot(project, request, due, section, days, missing, alert, now, *, build
     r.update(project_key=project.strip(), request_id=request.strip(), original_due_at=due.isoformat(),
              snapshot_at=(due-timedelta(days=7)).isoformat(), required_open_at_snapshot="yes",
              ctd_section=section, days_open=str(days), n_missing=str(missing), evidence_candidate=alert,
-             detector_build=build, data_lock_at=now.isoformat())
+             detector_build=build, recorded_at=now.isoformat(), data_lock_at=now.isoformat())
     return validate(r,now)
 
 
 def append(rows, r):
     if len(rows)>=MAX_ROWS or any((x["project_key"],x["request_id"])==(r["project_key"],r["request_id"]) for x in rows):
         raise ValueError("Duplicate request or full register")
-    return [*rows, r]
+    result = [*rows, r]
+    is_demo(result)
+    return result
 
 
 def follow_up(row, event, at, now):
@@ -156,7 +182,7 @@ def status(r,now):
     if result!="unknown" or r["required_open_at_snapshot"]!="yes":
         return result
     if r["cancelled_at"] or r["first_complete_receipt_at"]:
-        return "confirm"
+        return "waiting" if now < stamp(r["original_due_at"]) else "confirm"
     return "due" if stamp(r["original_due_at"])>=now else "verify"
 
 
@@ -169,24 +195,105 @@ def history_csv(rows):
 
 
 def load_history(raw,now):
-    if len(raw)>2_000_000:
+    if len(raw)>4_000_000:
         raise ValueError("Too large")
     try:
         reader=csv.DictReader(StringIO(raw.decode("utf-8-sig")),strict=True)
-        if tuple(reader.fieldnames or ()) not in (COLUMNS, COLUMNS[:-1]):
+        if tuple(reader.fieldnames or ()) not in (COLUMNS, COLUMNS[:-1], COLUMNS[:-2]):
             raise ValueError("Unexpected columns")
         rows=[]
         seen=set()
         for row in reader:
             row.setdefault("first_action_at","")
+            row.setdefault("recorded_at","")
             key=(row["project_key"],row["request_id"])
             if None in row or len(rows)>=MAX_ROWS or key in seen:
                 raise ValueError("Check row count and duplicates")
             seen.add(key)
             rows.append(validate(row,now))
+        is_demo(rows)
         return rows
     except csv.Error as exc:
         raise ValueError("Invalid CSV") from exc
+
+
+def _extends(old, new):
+    """Only an open row can progress. Never infer a correction from file order."""
+    if outcome(old) != "unknown" or old["required_open_at_snapshot"] != "yes":
+        return False
+    if not old["data_lock_at"] or not new["data_lock_at"] or outcome(new) == "review_conflict":
+        return False
+    if stamp(new["data_lock_at"]) <= stamp(old["data_lock_at"]):
+        return False
+    events = {"first_action_at","extended_due_at","first_complete_receipt_at","cancelled_at"}
+    checkpoints = {"adjudicated_at","complete_followup_through","data_lock_at"}
+    for k in COLUMNS:
+        if old[k] == new[k] or (k in events and not old[k]):
+            continue
+        if k in checkpoints and new[k] and (not old[k] or stamp(new[k]) >= stamp(old[k])):
+            continue
+        return False
+    if new["first_complete_receipt_at"] and new["cancelled_at"]:
+        return False
+    return True
+
+
+def merge_history(rows, incoming):
+    """Preview validated CSV records. Commit the whole plan or leave the session intact."""
+    is_demo([*rows, *incoming])
+    index = {(r["project_key"], r["request_id"]): r for r in rows}
+    plan = dict(added=0, updated=0, duplicate=0, older=0, conflicts=[], rows=rows)
+    for r in incoming:
+        key = r["project_key"], r["request_id"]
+        current = index.get(key)
+        if current is None:
+            plan["added"] += 1
+        elif r == current:
+            plan["duplicate"] += 1
+            continue
+        elif _extends(current, r):
+            plan["updated"] += 1
+        elif _extends(r, current):
+            plan["older"] += 1
+            continue
+        else:
+            plan["conflicts"].append(key)
+            continue
+        index[key] = r
+    if len(index) > MAX_ROWS:
+        raise ValueError("Full register")
+    if not plan["conflicts"]:
+        plan["rows"] = list(index.values())
+    return plan
+
+
+def collection_summary(rows, now, build=BUILD):
+    """Observed counts for due requests. Keep missing follow-up visible by signal."""
+    is_demo(rows)
+    counts = {k: dict(on_time=0, missed=0, pending=0) for k in ("yes","no","unknown")}
+    for r in rows:
+        if (r["detector_build"] != build or r["required_open_at_snapshot"] != "yes"
+                or stamp(r["original_due_at"]) > now):
+            continue
+        label = outcome(r)
+        if label in ("on_time", "missed", "unknown"):
+            counts[r["evidence_candidate"]]["pending" if label == "unknown" else label] += 1
+    return counts
+
+
+def demo_history(*, followups=False):
+    """Two synthetic hand-offs for rehearsing restore and merge without a local file."""
+    due = datetime(2025, 11, 10, 18, tzinfo=timezone(timedelta(hours=9)))
+    start, checked = due - timedelta(days=7), due + timedelta(days=1)
+    rows = [snapshot("DEMO-D7", f"SIM-{i}", due, "CTD.3.2.P.5", i, 1,
+                     "yes" if i in (1, 3) else "no", start) for i in range(1, 5)]
+    if followups:
+        rows[0] = follow_up(rows[0], "missing", checked, checked)
+        for i in (1, 2):
+            rows[i] = follow_up(rows[i], "received", due-timedelta(hours=i), checked)
+        late = snapshot("DEMO-D7", "SIM-5", due, "CTD.3.2.P.5", 5, 1, "no", due+timedelta(hours=2))
+        rows.append(follow_up(late, "missing", checked, checked))
+    return rows
 
 
 def _partition(rows, build):
@@ -195,6 +302,7 @@ def _partition(rows, build):
     Each request has one primary exclusion reason. Never pool detector versions
     or use an unconfirmed outcome or unknown signal as a negative observation.
     """
+    is_demo(rows)
     excluded = dict.fromkeys(("version", "scope", "conflict", "unconfirmed", "missing_inputs",
                               "unknown_signal", "overlap", "late"), 0)
     pool = []

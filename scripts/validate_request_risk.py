@@ -7,6 +7,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from request_risk import (history_csv, load_history, outcome, evaluate, append, follow_up,
                           snapshot, status, stamp, evidence_hint, readiness, SUPPORTED_BUILDS)
+import request_risk as risk
 
 
 def fixture(n=90):
@@ -21,6 +22,75 @@ def fixture(n=90):
 
 
 class RequestRiskTest(unittest.TestCase):
+    def test_collection_time_and_legacy_csv(self):
+        now = datetime(2025, 2, 1, tzinfo=timezone.utc)
+        row = fixture(2)[1]
+        self.assertEqual(row["recorded_at"], row["snapshot_at"])
+        self.assertEqual(risk.entry_timing(row), "early")
+        for key in ("first_complete_receipt_at", "original_due_at", "data_lock_at"):
+            self.assertEqual(risk.entry_timing(dict(row, recorded_at=row[key])), "late")
+        for n in (1, 2):
+            old = b"\n".join(line.rsplit(b",",n)[0] for line in history_csv([row]).splitlines())
+            legacy = load_history(old, now)[0]
+            self.assertEqual(risk.entry_timing(legacy), "unknown")
+            self.assertEqual(load_history(history_csv([legacy]), now), [legacy])
+        for t in ("2023-01-01T00:00:00Z", "2025-01-01T00:00:00Z"):
+            with self.assertRaises(ValueError):
+                load_history(history_csv([dict(row, recorded_at=t)]), now)
+
+    def test_merge_only_extends_an_open_snapshot(self):
+        due = datetime(2025, 1, 12, tzinfo=timezone.utc)
+        start = due - timedelta(days=7)
+        r = snapshot("P1","R1",due,"CTD.2",9,1,"no",start)
+        action = follow_up(r, "action", start+timedelta(hours=1), start+timedelta(hours=2))
+        closed = follow_up(action, "received", due, due+timedelta(hours=1))
+        other = dict(r, project_key="P2")
+        plan = risk.merge_history([r], [closed, other])
+        self.assertEqual(plan["rows"], [closed, other])
+        self.assertEqual((plan["added"],plan["updated"]), (1,1))
+        self.assertEqual(risk.merge_history([closed], [closed])["duplicate"], 1)
+        self.assertEqual(risk.merge_history([closed], [action])["older"], 1)
+        self.assertEqual(risk.merge_history([action], [closed])["updated"], 1)
+        for clash in (dict(closed, days_open="4"), dict(closed, recorded_at=""),
+                      dict(closed, evidence_candidate="yes"), dict(closed, first_action_at=""),
+                      dict(closed, original_due_at=start.isoformat())):
+            plan = risk.merge_history([action], [other, clash])
+            self.assertEqual(plan["rows"], [action])
+            self.assertEqual(plan["conflicts"], [("P1","R1")])
+        correction = dict(closed, first_complete_receipt_at="",data_lock_at=(due+timedelta(days=1)).isoformat())
+        self.assertTrue(risk.merge_history([closed],[correction])["conflicts"])
+        self.assertNotIn("first_action_at", {k:v for k,v in r.items() if v})
+
+    def test_demo_and_operational_are_disjoint(self):
+        row = fixture(1)[0]
+        demo = dict(row, project_key="DEMO-P01", request_id="SIM-001")
+        self.assertTrue(risk.is_demo([demo]))
+        self.assertFalse(risk.is_demo([row]))
+        for a,b in ((demo,row), (row,demo)):
+            with self.assertRaises(risk.MixedHistory):
+                risk.merge_history([a],[b])
+            with self.assertRaises(risk.MixedHistory):
+                append([a], b)
+            with self.assertRaises(risk.MixedHistory):
+                load_history(history_csv([a,b]), datetime(2026,1,1,tzinfo=timezone.utc))
+            with self.assertRaises(risk.MixedHistory):
+                evaluate([a,b])
+
+    def test_outstanding_work_is_not_a_negative_label(self):
+        due = datetime(2025, 1, 12, tzinfo=timezone.utc)
+        now = due + timedelta(hours=1)
+        r = snapshot("P1","R1",due,"CTD.2",9,1,"yes",due-timedelta(days=7))
+        early = follow_up(r,"received",due-timedelta(days=1),due-timedelta(days=1))
+        self.assertEqual(status(early,due-timedelta(hours=1)), "waiting")
+        self.assertEqual(status(early,now), "confirm")
+        group = [r, dict(early,request_id="R2"), dict(follow_up(r, "missing",now,now),request_id="R3"),
+                 dict(follow_up(r,"received",due,now),request_id="R4",evidence_candidate="no"),
+                 dict(follow_up(r,"cancelled",due,now),request_id="R5")]
+        info = risk.collection_summary(group,now)
+        self.assertEqual(info["yes"], dict(on_time=0, missed=1, pending=2))
+        self.assertEqual(info["no"], dict(on_time=1, missed=0, pending=0))
+        self.assertEqual(info["unknown"], dict(on_time=0, missed=0, pending=0))
+
     def test_snapshot_and_events(self):
         due = datetime(2026,3,1,tzinfo=timezone.utc)
         r = snapshot("P1","R1",due,"CTD.2",9,1,"no",due-timedelta(days=7))
