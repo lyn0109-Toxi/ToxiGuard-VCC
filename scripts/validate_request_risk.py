@@ -6,7 +6,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from request_risk import (history_csv, load_history, outcome, evaluate, append, follow_up,
-                          snapshot, status, stamp, evidence_hint)
+                          snapshot, status, stamp, evidence_hint, readiness, SUPPORTED_BUILDS)
 
 
 def fixture(n=90):
@@ -62,6 +62,44 @@ class RequestRiskTest(unittest.TestCase):
         self.assertEqual(evidence_hint({"ml_available":False,"counts":{}}),"unknown")
         self.assertEqual(evidence_hint({"ml_available":True,"counts":{},"limited":True}),"unknown")
         self.assertEqual(evidence_hint({"ml_available":True,"counts":{"evidence":4}}),"yes")
+
+    def test_readiness_explains_filtering_and_uses_only_known_signals(self):
+        rows=fixture(180)
+        for build in SUPPORTED_BUILDS:
+            group=[dict(r, detector_build=build) for r in rows]
+            other=dict(group[0],request_id="R-old",detector_build="other")
+            extra=[
+                dict(group[0],request_id="R-uk",adjudicated_at=""),
+                dict(group[1],request_id="R-ct",n_missing=""),
+                dict(group[2],request_id="R-na",required_open_at_snapshot="no"),
+                dict(group[3],request_id="R-x",cancelled_at=group[3]["first_complete_receipt_at"]),
+                other,
+            ]
+            all_rows=group+extra
+            info=readiness(all_rows,build)
+            self.assertTrue(info["ready"])
+            self.assertEqual(info["eligible"] + sum(info["excluded"].values()),len(all_rows))
+            self.assertEqual(info["excluded"]["unknown_signal"],60)
+            for key in ("unconfirmed","conflict","scope","missing_inputs","version"):
+                self.assertEqual(info["excluded"][key],1)
+            self.assertEqual(evaluate(all_rows,build)["unused"],sum(info["excluded"].values()))
+            self.assertEqual(info,readiness(list(reversed(all_rows)),build))
+            self.assertNotIn("request_id",str(info))
+            self.assertEqual(evaluate(all_rows,build)["brier"],evaluate(group,build)["brier"])
+        for flag in ("yes","no","unknown"):
+            self.assertIsNone(evaluate([dict(r,evidence_candidate=flag) for r in rows]))
+        self.assertFalse(readiness([])["ready"])
+
+    def test_overlap_late_and_unknown_version(self):
+        rows=[dict(r, evidence_candidate="yes" if i%3 else "no") for i,r in enumerate(fixture(120))]
+        info=readiness([dict(r,project_key="A") for r in rows])
+        self.assertGreater(info["excluded"]["overlap"],0)
+        self.assertFalse(info["ready"])
+        late=[dict(r,data_lock_at=rows[-1]["data_lock_at"]) for r in rows]
+        self.assertGreater(readiness(late)["excluded"]["late"],0)
+        self.assertIsNone(evaluate(late))
+        self.assertIsNone(evaluate(rows,"unverified"))
+        self.assertEqual(readiness(rows,"unverified")["excluded"]["version"],len(rows))
 
     def test_no_label_leakage(self):
         rows=fixture()

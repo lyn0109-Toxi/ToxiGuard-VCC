@@ -232,12 +232,16 @@ def render_demo(lang):
     from document_insights import analyse_units
     from document_intelligence import build_document_intelligence
 
-    st.caption("초안과 보완본을 비교하거나 한·영 경고 4건을 확인하세요. 실제 문서와 검토 메모는 바뀌지 않습니다." if ko else
-               "Compare two fictional versions or inspect four bilingual alerts. Your documents and review memo stay unchanged.")
-    version = st.radio("예시 판본" if ko else "Example version", ["first", "revised", "context"], horizontal=True,
-                       format_func=lambda v: (("초안" if ko else "Draft") if v == "first" else
-                                              ("근거 보완 후" if ko else "With follow-up evidence") if v == "revised" else
-                                              ("한·영 경고 4건" if ko else "Four bilingual alerts")), key="vcc_demo_version")
+    st.caption("초안·보완본과 한·영 문장에서 노라가 표시한 근거를 확인하세요. 실제 문서와 검토 메모는 바뀌지 않습니다." if ko else
+               "Compare two fictional versions or inspect the bilingual examples. Your documents and review memo stay unchanged.")
+    versions = {
+        "first": ("초안", "Draft"),
+        "revised": ("근거 보완 후", "With follow-up evidence"),
+        "context": ("한·영 경고 4건", "Four bilingual alerts"),
+        "indirect": ("간접 표현과 부정문 6건", "Six indirect and negated statements"),
+    }
+    version = st.radio("예시 판본" if ko else "Example version", list(versions), horizontal=True,
+                       format_func=lambda v: versions[v][not ko], key="vcc_demo_version")
     first = version == "first"
     change = (("시험방법 변경 후 재밸리데이션이 아직 완료되지 않았습니다." if ko else
                "The revised method has not yet been validated.") if first else
@@ -254,6 +258,13 @@ def render_demo(lang):
                  "Validation of the revised method is still incomplete."]
         st.info("노라와 각 문장의 대상과 상태를 확인하세요. 성적서 제출 예정일, 조사 종결 기록, 시험법 검증 기록을 대조하세요." if ko else
                 "Check each subject and its status with Nora. Verify certificate due dates, investigation closure and validation records.")
+    if version == "indirect":
+        lines = ["신청 시 제출해야 하는 독성시험 보고서를 아직 받지 못했다.",
+                 "품질팀은 편차 원인을 아직 찾지 못했습니다.",
+                 "신규 분석법은 확인 시험 이외의 검증이 남아 있다.",
+                 "The manufacturer has yet to send the chromatograms requested for this filing.",
+                 "Impurity B levels increased throughout the stability study.",
+                 "The new method validation is neither incomplete nor pending."]
     units = [{"text": line, "location": f"Line {n}", "source_ref": {"format": "txt", "line": n}}
              for n, line in enumerate(lines, 1)]
     records = [{"file_id": "demo-" + version, "name": f"DEMO-{version}.txt", "result": analyse_units(units)}]
@@ -263,6 +274,12 @@ def render_demo(lang):
     if version == "revised":
         st.info("보완본에는 재밸리데이션을 마쳤다고 기재돼 있습니다. 실제 완료 여부는 보고서로 확인하세요. 함량 수치와 안정성 추세는 그대로입니다." if ko else
                 "The revision states that revalidation is complete. Verify it against the report. The assay result and stability trend are unchanged.")
+    if version == "indirect":
+        st.caption("서로 독립적인 예문입니다. 6번은 미완료와 대기 상태를 모두 부정합니다. 부정문만으로 검증 완료를 확정할 수 없습니다." if ko else
+                   "These statements are independent. Line 6 denies both incomplete and pending status. Confirm completion against the actual record.")
+        flagged = {src["unit_index"] for hit in screen["signals"] for src in hit["sources"] if "unit_index" in src}
+        if screen["ml_available"] and 5 not in flagged:
+            st.info(("노라 · 경고에서 제외한 문장 ⑥" if ko else "Nora · No alert for line 6") + "  \n" + lines[5])
     render_alerts(screen, lang, "vcc_example_signal_" + version, demo=True)
     with st.expander("가상 문서 원문" if ko else "Synthetic source"):
         st.code("\n".join(lines), language=None, wrap_lines=True)

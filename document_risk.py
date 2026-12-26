@@ -16,7 +16,7 @@ from ctd_review import MAX_GAP_RISKS
 
 from evidence_clauses import denied, statements
 
-BUILD = "document-alerts-2.3"
+BUILD = "document-alerts-2.4"
 PURPOSE = "locate_unresolved_evidence_and_trend_statements_for_review"
 MAX_EXAMPLES = 30  # Per category. Keep counting and screening after this limit.
 MIN_SIMILARITY = 0.43
@@ -113,7 +113,7 @@ _CUES = {
     "validation": r"미완료|누락|하지\s*않|되지\s*않|못했|못하|벗어|미실시|미수행|\b(?:not|pending|incomplete|missing|failed|lacks?)\b",
     "stability": r"증가|감소|근접|상승|저하|하락|\b(?:increas|decreas|approach|declin|ris[ei]|fell)",
     "investigation": r"진행\s*중|미완료|미해결|않|지연|미종결|규명하지\s*못|\b(?:ongoing|open|not|overdue|differ|pending|unresolved)\b",
-    "evidence": r"누락|않|지연|추후|미제출|미확보|제출하지\s*못|\b(?:missing|not|unavailable|later|delayed|yet to be)\b",
+    "evidence": r"누락|않|지연|추후|미제출|미확보|제출하지\s*못|\b(?:missing|not|unavailable|later|delayed|yet to be (?:supplied|provided|submitted|received|attached))\b",
 }
 
 # Negation alone ("probabilities have not been estimated") does not
@@ -128,20 +128,23 @@ _EVIDENCE_SUBJECT = re.compile(
 # statement and a match to that specific class. Never lower global cutoffs.
 _CONTEXT = {
     "evidence": (
-        r"자료|성적서|기록|보고서|문서|증빙|제출|첨부|\b(?:data|records?|documents?|reports?|certificates?|coa|submission|analytical package)\b",
-        r"미뤘|미루었|미뤄|연기(?:했|하|되|된|됐)|보류(?:했|하|되|된)|빠졌|누락(?:되|됐)|(?:제출본|신청서|제출자료)에서\s*제외(?:되|됐)|제출되지\s*않|차기\s*제출본에\s*포함"
+        r"자료|성적서|기록|보고서|문서|증빙|제출|첨부|크로마토그램|\b(?:data|chromatograms?|records?|documents?|reports?|certificates?|coa|submission|analytical package)\b",
+        r"(?:받지|수령하지|전달받지|제공받지)\s*못(?:했|하|한)|포함되지\s*않"
+        r"|\b(?:yet to (?:send|supply|provide|submit|deliver)|not (?:yet )?(?:been )?received)\b"
+        r"|미뤘|미루었|미뤄|연기(?:했|하|되|된|됐)|보류(?:했|하|되|된)|빠졌|누락(?:되|됐)|(?:제출본|신청서|제출자료)에서\s*제외(?:되|됐)|제출되지\s*않|차기\s*제출본에\s*포함"
         r"|\b(?:omitted|left out|deferred|postponed|missing|unavailable|not (?:yet )?(?:been )?(?:provided|submitted|attached|included)|(?:subsequent|next) amendment)\b"),
     "investigation": (
         r"일탈|편차|근본\s*원인|원인\s*조사|시정\s*조치|\b(?:oos|deviation|investigations?|root cause|corrective action)\b",
-        r"진행\s*중|미종결|미해결|종결되지\s*않|원인.{0,14}밝혀지지\s*않|조사\s*중|결론.{0,12}(?:기다리|나오지\s*않)"
-        r"|\b(?:open|ongoing|in progress|pending|unresolved|no closure|yet to close|not (?:yet )?(?:been )?closed)\b"),
+        r"진행\s*중|미종결|미해결|종결되지\s*않|원인.{0,14}(?:밝혀지지\s*않|(?:찾지|규명하지|확인하지)\s*못)|조사\s*중|결론.{0,12}(?:기다리|나오지\s*않)"
+        r"|\b(?:open|ongoing|in progress|pending|unresolved|no closure|yet to close|not (?:yet )?(?:been )?(?:closed|determined|identified))\b"),
     "validation": (
-        r"밸리데이션|(?:분석법|시험법|시험방법)(?:의)?\s*검증|정밀성|정확성|\b(?:(?:re)?validat(?:ion|ed|ing)|accuracy|precision)\b",
-        r"미완료|미실시|끝나지\s*않|완료되지\s*않|완료하지\s*못|미달"
+        r"밸리데이션|(?:분석법|시험법|시험방법).{0,32}검증|정밀성|정확성|\b(?:(?:re)?validat(?:ion|ed|ing)|accuracy|precision)\b",
+        r"(?:검증|밸리데이션)(?:이|은|도)?\s*(?:아직\s*)?남아\s*있"
+        r"|미완료|미실시|끝나지\s*않|완료되지\s*않|완료하지\s*못|미달"
         r"|\b(?:incomplete|pending|not (?:yet )?(?:been )?(?:completed|validated)|awaits? .{0,18}validation|failed)\b"),
     "stability": (
         r"유연물질|관련\s*물질|불순물|분해물|\b(?:impurit(?:y|ies)|related substances|degradants?)\b",
-        r"높아졌|꾸준히\s*상승|\b(?:rose|risen|rising|climbed)\b"),
+        r"높아졌|증가(?:했|하|한)|상승(?:했|하|한)|\b(?:rose|risen|rising|climbed|increased)\b"),
 }
 _CONTEXT = {key: (re.compile(subject, re.I), re.compile(state, re.I))
             for key, (subject, state) in _CONTEXT.items()}
@@ -151,6 +154,8 @@ _STORAGE = re.compile(r"보관|안정성|\b(?:storage|stability|over time)\b", r
 def _context_match(text):
     if len(text) > 240:
         return None
+    # A trend needs a measurement subject and a storage context. Likewise
+    # an unresolved cause must be tied to an actual deviation or investigation.
     matches = [key for key, (subject, state) in _CONTEXT.items()
                if subject.search(text) and state.search(text)
                and (key != "stability" or _STORAGE.search(text))]

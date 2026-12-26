@@ -10,6 +10,8 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from scripts.validate_document_risk import clean
 from request_risk_ui import KEY
+from request_risk import BUILD
+from scripts.validate_request_risk import fixture
 
 
 def submit(page, form):
@@ -31,6 +33,29 @@ class RequestUITest(unittest.TestCase):
             self.assertEqual(len(page.selectbox(key="vcc_example_signal_context").options),4)
             self.assertNotIn(KEY,page.session_state)
 
+            page.radio(key="vcc_demo_version").set_value("indirect")
+            clean(page)
+            self.assertEqual(len(page.selectbox(key="vcc_example_signal_indirect").options),5)
+            self.assertTrue(any("neither incomplete nor pending" in x.value for x in page.info))
+            self.assertNotIn(KEY,page.session_state)
+
+    def test_versions_readiness_and_group_scores(self):
+        for lang in ("ko", "en"):
+            page = AppTest.from_file(str(ROOT/"streamlit_app.py"), default_timeout=60)
+            page.query_params.update({"lang":lang, "enter":"1", "page":"ctd"})
+            rows=fixture(180)
+            page.session_state[KEY] = rows + [dict(r,detector_build="document-alerts-2.3",
+                request_id="legacy"+r["request_id"]) for r in rows]
+            clean(page)
+            self.assertEqual(page.radio(key="vcc_d7_eval_build").value,BUILD)
+            page.radio(key="vcc_d7_eval_build").set_value("document-alerts-2.3")
+            clean(page)
+            page.button(key="vcc_d7_evaluate").click()
+            clean(page)
+            self.assertTrue(any("Brier" in x.value.columns for x in page.dataframe))
+            self.assertTrue(any("관측 비율" in x.proto.body or "Observed" in x.proto.body for x in page.get("html")))
+            self.assertEqual(len(page.session_state[KEY]),360)
+
     def test_workflow(self):
         for route,lang in [("ctd","ko"),("documents","en")]:
             page=AppTest.from_file(str(ROOT/"streamlit_app.py"),default_timeout=60)
@@ -47,6 +72,7 @@ class RequestUITest(unittest.TestCase):
             page.checkbox(key="vcc_d7_verified").set_value(True)
             submit(page,"vcc_d7_new")
             self.assertEqual(len(page.session_state[KEY]),1)
+            self.assertEqual(page.session_state[KEY][0]["detector_build"],"unverified")
             page.selectbox(key="vcc_d7_event_0").set_value("missing")
             clean(page)
             page.checkbox(key="vcc_d7_checked").set_value(True)
