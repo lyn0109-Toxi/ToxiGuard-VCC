@@ -1,9 +1,10 @@
-"""Session-only, bilingual D-7 register shared by document review and intake."""
+"""Bilingual D-7 register shared by document review and intake."""
 from datetime import datetime, timedelta, timezone
 
 import streamlit as st
 
 import request_risk as risk
+import request_backup
 
 KEY="_vcc_request_history"
 KST=timezone(timedelta(hours=9))
@@ -146,6 +147,16 @@ def _mixed_warning(t):
                "Keep demo and operational histories separate. Project IDs starting with DEMO- or request IDs starting with SIM- are reserved for demos."))
 
 
+def _apply_import(previous, updated, slot, summary):
+    # Apply only the matching preview, before building the next widget tree.
+    if st.session_state.get(KEY, []) != previous or st.session_state.get("vcc_d7_slot", 0) != slot:
+        st.session_state["vcc_d7_stale"] = True
+        return
+    st.session_state[KEY] = updated
+    st.session_state["vcc_d7_slot"] = slot + 1
+    st.session_state["vcc_d7_message"] = summary
+
+
 def _import_history(rows, now, t):
     slot = st.session_state.get("vcc_d7_slot", 0)
     upload = st.file_uploader(t("VCC 이력 CSV 복원·병합","Restore or merge VCC history CSV"),
@@ -194,11 +205,8 @@ def _import_history(rows, now, t):
     st.caption(t("프로젝트·요청 ID로 대조합니다. 중복과 이전 기록은 건너뛰고 확정된 결과는 유지합니다.",
                  "Matched by project and request ID. Duplicates and older entries are skipped. Confirmed outcomes are preserved."))
     label = t("병합 적용","Apply merge") if rows else t("이력 복원","Restore history")
-    if st.button(label, key="vcc_d7_restore"):
-        st.session_state[KEY] = plan["rows"]
-        st.session_state["vcc_d7_slot"] = slot + 1
-        st.session_state["vcc_d7_message"] = summary
-        st.rerun()
+    st.button(label, key="vcc_d7_restore", on_click=_apply_import,
+              args=(rows, plan["rows"], slot, summary))
 
 
 def _clear_option(t):
@@ -233,8 +241,13 @@ def render(lang, screen=None, section=None, due_date=None):
         "unknown":t("미확정","Unconfirmed")}
     with st.container(border=True):
         st.markdown("**"+t("최초 마감 7일 전 미완비였던 필수 자료", "Required evidence still open seven days before the original deadline")+"**")
-        st.caption(t("현재 세션에서만 유지됩니다. 종료 전에 CSV로 저장하세요. 원문과 분리해 관리하며 CTD 분석을 비워도 이력은 유지됩니다. 시간 입력은 한국 시간입니다.",
-                     "Session only. Save the CSV before leaving. Clearing CTD documents does not clear this separate register. Enter times in Korea Standard Time."))
+        st.caption(t("기본은 세션 보관입니다. 브라우저 자동 저장을 켜거나 종료 전 CSV를 받으세요. CTD 문서와 이력은 별도로 관리됩니다. 시각은 한국 시간입니다.",
+                     "Session only by default. Enable browser autosave or download a CSV before leaving. The register is separate from CTD documents. Enter times in Korea Standard Time."))
+        restored = request_backup.render(rows, lang, now)
+        if restored is not None:
+            st.session_state[KEY] = restored
+            st.session_state["vcc_d7_message"] = t("브라우저 저장본을 복원했습니다.", "Restored the browser copy.")
+            st.rerun()
         st.caption(t("노라 · 문서 유사도는 발생 확률이 아닙니다. 실제 이력에 대한 별도 검증 전까지 개별 미완비 확률은 표시하지 않습니다.",
                      "Nora · Similarity is not an event probability. Individual risk estimates are withheld pending independent validation."))
         states=[risk.status(r,now) for r in rows]
@@ -247,8 +260,12 @@ def render(lang, screen=None, section=None, due_date=None):
                 st.info(t("확정 4건 중 2건이 미완비이고 1건은 확인 대기입니다. 아래에서 결과·마감 전 입력만 선택하면 사후 등록한 SIM-5가 집계에서 빠집니다.",
                           "Two of four confirmed requests missed the deadline. One awaits review. Filter to early entries below to exclude the backfilled SIM-5."))
         message = st.session_state.pop("vcc_d7_message", None)
-        if message:
-            st.success(t("이력을 적용했습니다. ", "Register updated. ") + message)
+        notice = st.empty()
+        if st.session_state.pop("vcc_d7_stale", False):
+            notice.warning(t("이력이 변경됐습니다. 미리보기를 다시 확인하세요.",
+                             "The register changed. Check the preview again."))
+        elif message:
+            notice.success(t("이력을 적용했습니다. ", "Register updated. ") + message)
         if rows:
             st.download_button(t("최신 이력 CSV 저장","Save latest history CSV"),
                                risk.history_csv(rows),"VCC_DEMO_ONLY_D7_history.csv" if demo else "VCC_D7_history.csv",
@@ -352,8 +369,8 @@ def render(lang, screen=None, section=None, due_date=None):
                 st.download_button(t("빈 CSV 양식", "Blank CSV template"), risk.history_csv(rows),
                                    "VCC_D7_history.csv","text/csv",key="vcc_d7_template",on_click="ignore")
             else:
-                st.caption(t("종료하기 전에 위의 ‘최신 이력 CSV 저장’을 눌러 보관하세요.",
-                             "Use Save latest history CSV above before you leave."))
+                st.caption(t("세션을 비워도 브라우저 저장본은 유지됩니다. 별도 백업은 상단의 ‘최신 이력 CSV 저장’을 이용하세요.",
+                             "Clearing the session keeps the browser copy. Use Save latest history CSV above for a separate backup."))
             _import_history(rows, now, t)
             _results(rows,t,now)
             if rows:
