@@ -400,9 +400,17 @@ def _stability(data, lang, prefix):
                          format_func=lambda n: ' · '.join(value for value in (_entity(series[n], lang), _text(series[n].get('batch')), _short(_test_label(series[n]), 55), _short(series[n].get('condition'), 75)) if value), key=prefix + '_series')
     selected = series[index]
     rows = stability_chart_rows(selected)
+    numeric_points = [p for p in selected.get('points', [])
+                      if _number(p.get('time_months')) and _number(p.get('value'))]
+    point_units = {_text(p.get('unit')) for p in numeric_points if p.get('unit')}
+    missing_point_unit = any(not p.get('unit') for p in numeric_points)
+    unclear_units = not selected.get('unit') and bool(numeric_points) and (missing_point_unit or len(point_units) > 1)
     badges = [_entity(selected, lang), selected.get('batch'), selected.get('condition') or _t(lang, '조건 연결 미확인', 'Condition not linked'), selected.get('unit')]
     st.html('<div class="ctdo-badges">' + ''.join('<span class="ctdo-badge">' + escape(_text(value)) + '</span>' for value in badges if value) + '</div>')
-    if rows:
+    if unclear_units:
+        st.warning(_t(lang, '시리즈 공통 단위가 없고 그래프 후보의 단위가 미기재이거나 서로 달라 그래프를 보류합니다. 아래의 원문 값·단위·출처를 확인하세요.',
+                      'The chart is withheld because the series unit is missing and candidate point units are missing or differ. Review the original values, units and sources below.'))
+    elif rows:
         time_values = [p['time_months'] for p in selected.get('points', []) if _number(p.get('time_months'))]
         st.vega_lite_chart(pd.DataFrame(rows), {'height': 245, 'mark': {'type': 'line', 'point': {'filled': True, 'size': 60}, 'strokeWidth': 2.5, 'color': '#4a8da3'},
             'encoding': {'x': {'field': 'months', 'type': 'quantitative', 'title': _t(lang, '관찰시점 (개월)', 'Observation time (months)'), 'scale': {'domain': [min(time_values), max(time_values)], 'nice': False}, 'axis': {'tickCount': 6, 'format': '~g'}},
@@ -415,7 +423,10 @@ def _stability(data, lang, prefix):
     points = selected.get('points', [])
     st.dataframe(pd.DataFrame([{_t(lang, '시점', 'Time point'): p.get('timepoint') or _months(p.get('time_months'), lang),
                                _t(lang, '결과', 'Result'): p.get('result') if p.get('result') not in (None, '') else _t(lang, '미기재', 'Not reported'),
+                               _t(lang, '점별 기록 단위', 'Point-level recorded unit'): p.get('unit') or _t(lang, '별도 미기재', 'Not separately recorded'),
                                _t(lang, '확인 상태', 'Verification'): _verify(p, lang)} for p in points]), hide_index=True, width='stretch', height=min(230, 42 + 35 * len(points)))
+    st.caption(_t(lang, '점별 단위가 별도 미기재이면 그래프는 가능한 경우 시리즈 단위를 대체 사용합니다. 점별 단위가 시리즈 단위와 다르면 해당 점은 그래프에서 제외하지만 표에는 보존합니다.',
+                  'When a point has no separately recorded unit, the chart uses the series unit as a fallback where available. A point with a different unit from the series is excluded from the chart but retained in the table.'))
     st.caption(_t(lang, '동일 표·배치·시험항목의 기재값을 표시합니다. 미기재는 그대로 남기며, 추세만으로 안정성 적합·유효기간을 확정하지 않습니다.', 'Values retain the same source table, batch and test. Missing results remain missing; trends alone do not establish stability conformity or shelf life.'))
     _statements(data.get('statements', []), lang)
     _evidence(points, lang)
@@ -497,3 +508,4 @@ def render(outcomes, lang='ko', prefix='ctd_outcomes', *, animate=True):
             'BE confidence intervals and comparative dissolution require their own evidence. [ICH M13A · bioequivalence](https://www.fda.gov/media/165049/download) · '
             '[FDA · dissolution guidance](https://www.fda.gov/regulatory-information/search-fda-guidance-documents/dissolution-testing-immediate-release-solid-oral-dosage-forms)'))
     return projection
+
