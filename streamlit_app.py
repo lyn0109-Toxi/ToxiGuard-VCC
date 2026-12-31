@@ -25,5 +25,6 @@ CLOUD_RISK_SCREEN_BUILD = "document-alerts-2.4-request-outcome-review-2"
 CLOUD_CTD_QOS_BUILD = "ctd-quality-review-2026-12-20.1"
 CLOUD_CTA_PLAN_BUILD = "cta-protocol-review-2026-12-20.1"
 CLOUD_PAIRED_STABILITY_BUILD = "ly01-paired-stability-2026-12-20.1"
+CLOUD_REGULATORY_BASIS_BUILD = "vcc-evidence-2026-12-31.1"
 
 app.main()

@@ -12,7 +12,7 @@ import streamlit as st
 from validation_visuals import STYLE as VALIDATION_STYLE, render_preparation, render_result_counts
 
 
-APP_BUILD = "q14-method-risk-check-2026-07-01"
+APP_BUILD = "regulatory-basis-2026-12-31.1"
 
 
 Q14_STATUS_OPTIONS = ["Defined", "Partial", "Gap", "N/A"]
@@ -313,21 +313,39 @@ Q3D_ROUTE_COLUMNS = {
 
 
 def _route_pde(item: dict[str, Any], route: str) -> float:
-    return float(item.get(Q3D_ROUTE_COLUMNS.get(route, "Oral PDE (ug/day)"), item["Oral PDE (ug/day)"]))
+    if route not in Q3D_ROUTE_COLUMNS or Q3D_ROUTE_COLUMNS[route] not in item:
+        raise ValueError("No verified Q3D PDE for this route")
+    return float(item[Q3D_ROUTE_COLUMNS[route]])
+
+
+def q3d_candidates(route: str) -> set[str]:
+    """Q3D(R2) Table 5.1, non-intentionally-added elements for risk assessment."""
+    if route not in Q3D_ROUTE_COLUMNS:
+        raise ValueError("Unsupported route")
+    elements = {"As", "Cd", "Hg", "Pb", "Co", "Ni", "V"}
+    if route in ("Parenteral", "Inhalation"):
+        elements.update(("Li", "Sb", "Cu"))
+    if route == "Inhalation":
+        elements.update(("Ba", "Mo", "Sn", "Cr"))
+    return elements
 
 
 def elemental_scope_frame(scope: str = "core7", route: str = "Oral") -> pd.DataFrame:
+    if scope not in ("core7", "full24"):
+        raise ValueError("Unsupported Q3D scope")
+    candidates = q3d_candidates(route)
     full_scope = scope == "full24"
     rows: list[dict[str, Any]] = []
     for item in ELEMENTAL_IMPURITY_ELEMENTS:
-        include = full_scope or item["Scope"] == "Core 7"
+        include = full_scope or item["Element"] in candidates
         route_pde = _route_pde(item, route)
         rows.append(
             {
                 "Include": include,
+                "Intentionally added": False,
                 "Element": item["Element"],
                 "ICH Q3D class": item["Class"],
-                "Default scope": item["Scope"],
+                "Default scope": "Table 5.1" if item["Element"] in candidates else "Source review",
                 "Source / risk question": item["Risk question"],
                 "Route": route,
                 "Route PDE entered (ug/day)": route_pde,
@@ -342,7 +360,7 @@ def elemental_scope_frame(scope: str = "core7", route: str = "Oral") -> pd.DataF
 
 
 def pde_concentration_limits(pde_ug_day: float, daily_intake_g_day: float) -> dict[str, float | None]:
-    if pde_ug_day <= 0 or daily_intake_g_day <= 0:
+    if not (isfinite(pde_ug_day) and isfinite(daily_intake_g_day)) or pde_ug_day <= 0 or daily_intake_g_day <= 0:
         return {
             "permitted_conc_ug_g": None,
             "control_threshold_ug_day": None,
@@ -361,7 +379,10 @@ def apply_q3d_pde_limits(frame: pd.DataFrame, daily_intake_g_day: float) -> pd.D
     calculated = frame.copy()
     pde = pd.to_numeric(calculated["Route PDE entered (ug/day)"], errors="coerce")
     loq_pct = pd.to_numeric(calculated["LOQ / target (%)"], errors="coerce")
-    if daily_intake_g_day > 0:
+    valid = calculated["Route"].isin(Q3D_ROUTE_COLUMNS)
+    pde = pde.where(valid & (pde > 0) & (pde < float("inf")))
+    loq_pct = loq_pct.where((loq_pct > 0) & (loq_pct < float("inf")))
+    if isfinite(daily_intake_g_day) and daily_intake_g_day > 0:
         calculated["Permitted concentration (ug/g)"] = pde / daily_intake_g_day
         calculated["Control threshold 30% PDE (ug/day)"] = pde * 0.30
         calculated["Control threshold concentration (ug/g)"] = (pde * 0.30) / daily_intake_g_day
@@ -387,7 +408,27 @@ def _lower_percent(percent_limit: float, tdi_ug_day: float | None, mdd_mg_day: f
     return tdi_pct, f"{tdi_ug_day:g} ug/day TDI"
 
 
+def _check_impurity_inputs(mdd, exposure, concentration):
+    if not all(isfinite(x) for x in (mdd, exposure, concentration)) or mdd <= 0 or concentration <= 0 or exposure < 0:
+        raise ValueError("Positive daily dose and concentration and nonnegative intake required")
+
+
+def q3a_threshold_frame(mdd_mg_day: float, impurity_pde_ug_day: float, sample_conc_mg_ml: float) -> pd.DataFrame:
+    """Q3A(R2), Attachment 1. Organic impurities in a new chemical drug substance."""
+    _check_impurity_inputs(mdd_mg_day, impurity_pde_ug_day, sample_conc_mg_ml)
+    if mdd_mg_day <= 2000:
+        levels = [(0.05, "0.05%"), _lower_percent(0.10, 1000, mdd_mg_day),
+                  _lower_percent(0.15, 1000, mdd_mg_day)]
+    else:
+        levels = [(0.03, "0.03%"), (0.05, "0.05%"), (0.05, "0.05%")]
+    rows = [{"Threshold": name, "Limit (%)": value, "Basis": "ICH Q3A(R2) Attachment 1 · " + basis,
+             "Gate": "Info"} for name, (value, basis) in zip(("Reporting", "Identification", "Qualification"), levels)]
+    return _impurity_frame(rows, mdd_mg_day, impurity_pde_ug_day, sample_conc_mg_ml)
+
+
 def q3b_threshold_frame(mdd_mg_day: float, impurity_pde_ug_day: float, sample_conc_mg_ml: float) -> pd.DataFrame:
+    """Q3B(R2), Attachment 1. Degradation products in a new chemical drug product."""
+    _check_impurity_inputs(mdd_mg_day, impurity_pde_ug_day, sample_conc_mg_ml)
     rows: list[dict[str, Any]] = []
 
     reporting_pct = 0.1 if mdd_mg_day <= 1000 else 0.05
@@ -413,22 +454,24 @@ def q3b_threshold_frame(mdd_mg_day: float, impurity_pde_ug_day: float, sample_co
         qualification_pct, qualification_basis = 0.15, "0.15%"
     rows.append({"Threshold": "Qualification", "Limit (%)": qualification_pct, "Basis": f"ICH Q3B(R2): {qualification_basis}", "Gate": "Info"})
 
+    return _impurity_frame(rows, mdd_mg_day, impurity_pde_ug_day, sample_conc_mg_ml)
+
+
+def _impurity_frame(rows, mdd_mg_day, impurity_pde_ug_day, sample_conc_mg_ml):
+    # Keep the entered toxicology value separate even when it exceeds qualification.
     pde_pct = _tdi_percent(impurity_pde_ug_day, mdd_mg_day)
     if pde_pct is not None:
         rows.append({"Threshold": "Product-specific PDE/TDI", "Limit (%)": pde_pct, "Basis": f"Entered PDE/TDI {impurity_pde_ug_day:g} ug/day", "Gate": "Info"})
-        recommended_pct = min(qualification_pct, pde_pct)
-        recommended_basis = "Lower of ICH qualification threshold and entered product-specific PDE/TDI"
-    else:
-        recommended_pct = qualification_pct
-        recommended_basis = "ICH qualification threshold; product-specific PDE/TDI not entered"
-    rows.append({"Threshold": "Validation target", "Limit (%)": recommended_pct, "Basis": recommended_basis, "Gate": "Apply"})
-
     frame = pd.DataFrame(rows)
-    if sample_conc_mg_ml > 0:
-        frame["Method concentration (ug/mL)"] = sample_conc_mg_ml * 1000.0 * pd.to_numeric(frame["Limit (%)"], errors="coerce") / 100.0
-    else:
-        frame["Method concentration (ug/mL)"] = None
+    frame["Method concentration (ug/mL)"] = sample_conc_mg_ml * 10.0 * frame["Limit (%)"]
     return frame
+
+
+def compare_impurity_ql(ql, reporting, source):
+    """Q2(R2) 3.2.3.5. Both numbers must use % of drug substance."""
+    if not str(source or "").strip() or not all(v is not None and isfinite(v) and v > 0 for v in (ql, reporting)):
+        return "pending"
+    return "above" if ql > reporting else "within"
 
 
 PROFILES: list[dict[str, Any]] = [
@@ -463,7 +506,7 @@ PROFILES: list[dict[str, Any]] = [
         "purpose": "Control specified, unspecified, and degradation impurities against reporting, identification, and qualification thresholds.",
         "focus": "Reference concentration should match the impurity reporting or specification level, not only the assay 100% level. Low-level spike preparation and LOQ support are critical.",
         "basis": "ICH Q2(R2), ICH Q14, ICH Q3A(R2), ICH Q3B(R2)",
-        "ctd": "3.2.P.5.2 / 3.2.P.5.3 / 3.2.P.5.5 / 3.2.P.5.6",
+        "ctd": "3.2.S.3.2 / 3.2.S.4 · 3.2.P.5.2 / 3.2.P.5.3 / 3.2.P.5.5 / 3.2.P.5.6",
         "m14": "ICH M14 can support safety question framing if impurity exposure is connected to post-market or real-world safety evidence, but it does not replace impurity qualification or analytical validation rules.",
         "prep": [0.5, "ug/mL", 100.0, 5.0, 98.5, 100.0, 1.0, 100.0, 1.0],
         "lod": [0.01, 0.03, 0.9985, 9800.0, 68.0, 4900.0, 294.0, 50.0],
@@ -621,13 +664,22 @@ def _ensure_q14_tables() -> dict[str, pd.DataFrame]:
 
 
 def _element_gate(row: pd.Series) -> str:
+    route = row.get("Route")
+    if route not in Q3D_ROUTE_COLUMNS:
+        return "Review"
     if not bool(row.get("Include", False)):
+        if row.get("Intentionally added") or row.get("Element") in q3d_candidates(route):
+            return "Review"
         return "N/A"
     pde = pd.to_numeric(row.get("Route PDE entered (ug/day)"), errors="coerce")
     loq_pct = pd.to_numeric(row.get("LOQ / target (%)"), errors="coerce")
     recovery = pd.to_numeric(row.get("Spike recovery (%)"), errors="coerce")
     rsd = pd.to_numeric(row.get("Precision RSD (%)"), errors="coerce")
-    if pd.isna(pde) or pde <= 0 or pd.isna(loq_pct) or pd.isna(recovery) or pd.isna(rsd):
+    if not all(isfinite(v) for v in (pde, loq_pct, recovery, rsd)) or pde <= 0 or loq_pct <= 0 or rsd < 0:
+        return "Review"
+    source = next((e for e in ELEMENTAL_IMPURITY_ELEMENTS if e["Element"] == row.get("Element")), None)
+    if (not source or pde != _route_pde(source, route)
+            or pd.isna(row.get("Permitted concentration (ug/g)"))):
         return "Review"
     if loq_pct > 30:
         return "Review"
@@ -635,7 +687,7 @@ def _element_gate(row: pd.Series) -> str:
         return "Review"
     if rsd > 20:
         return "Review"
-    return "Pass"
+    return "Screen only"
 
 
 def apply_validation_extension(app: Any) -> None:
@@ -995,12 +1047,20 @@ def apply_validation_extension(app: Any) -> None:
     def render_related_pde_panel() -> pd.DataFrame:
         lang = str(st.session_state.get("lang", "ko"))
         app.mini_heading("Related substance PDE/TDI limit" if lang == "en" else "유연물질 PDE/TDI 기준량", "impurity", "gold")
-        st.info(
-            "ICH Q3B(R2) applies reporting, identification, and qualification thresholds by maximum daily dose. "
-            "If a product-specific PDE/TDI or acceptable intake is lower, use that value to calculate the validation target."
-            if lang == "en"
-            else "ICH Q3B(R2)는 최대일일복용량에 따라 reporting, identification, qualification threshold를 적용합니다. 제품별 PDE/TDI 또는 acceptable intake가 더 낮다면 그 값을 기준으로 밸리데이션 target을 계산해야 합니다."
-        )
+        t = lambda ko, en: ko if lang == "ko" else en
+        st.info(t("ICH Q3A(R2)는 신물질 원료의 유기불순물, Q3B(R2)는 해당 신약 완제의 분해생성물을 다룹니다. 보고·구조확인·안전성 입증 기준은 각각 별개입니다. 규격과 검증 범위는 제품 자료와 시험목적에 따라 정하세요.",
+                  "ICH Q3A(R2) concerns new chemical substance impurities and Q3B(R2) concerns degradation products in new products. Set specifications and validation ranges separately using product evidence and intended use."))
+        paths = {"unconfirmed": t("적용 범위 미확인", "Scope unconfirmed"),
+                 "product": t("완제 분해생성물 · Q3B(R2)", "Product degradation · Q3B(R2)"),
+                 "substance": t("원료 유기불순물 · Q3A(R2)", "Substance organic impurities · Q3A(R2)"),
+                 "other": t("변이원성·니트로사민·기타 별도 평가", "Mutagenic, nitrosamine or other separate assessment")}
+        path = st.selectbox(t("검토 대상과 적용 범위", "Impurity and scope"), list(paths),
+                            format_func=paths.get, key="related_scope")
+        if path not in ("product", "substance"):
+            st.session_state.pop("related_pde_frame", None)
+            st.caption(t("적용 범위와 물질별 독성 근거를 확인한 뒤 계산합니다. 임상 개발 단계도 별도로 검토하세요.",
+                         "Check applicability, development stage and compound-specific toxicology first."))
+            return pd.DataFrame()
         c1, c2, c3 = st.columns(3)
         with c1:
             mdd_mg_day = st.number_input(
@@ -1015,7 +1075,7 @@ def apply_validation_extension(app: Any) -> None:
             impurity_pde_ug_day = st.number_input(
                 "Product-specific impurity PDE/TDI (ug/day)" if lang == "en" else "제품별 유연물질 PDE/TDI (ug/day)",
                 min_value=0.0,
-                value=200.0,
+                value=0.0,
                 step=10.0,
                 format="%.6f",
                 key="related_impurity_pde_ug_day",
@@ -1030,16 +1090,46 @@ def apply_validation_extension(app: Any) -> None:
                 key="related_sample_conc_mg_ml",
             )
 
-        frame = q3b_threshold_frame(mdd_mg_day, impurity_pde_ug_day, sample_conc_mg_ml)
-        target = frame[frame["Threshold"] == "Validation target"].iloc[0]
-        metrics = st.columns(4)
-        metrics[0].metric("Validation target" if lang == "en" else "밸리데이션 target", f"{float(target['Limit (%)']):.4f}%")
-        metrics[1].metric("Target concentration" if lang == "en" else "Target 농도", f"{float(target['Method concentration (ug/mL)']):.4f} ug/mL")
-        metrics[2].metric("MDD", f"{mdd_mg_day:.4g} mg/day")
-        metrics[3].metric("PDE/TDI", f"{impurity_pde_ug_day:.4g} ug/day" if impurity_pde_ug_day > 0 else "Not entered")
+        calculator = q3b_threshold_frame if path == "product" else q3a_threshold_frame
+        frame = calculator(mdd_mg_day, impurity_pde_ug_day, sample_conc_mg_ml)
+        reporting = float(frame.iloc[0]["Limit (%)"])
+        st.caption(t("복용량·농도의 초기값은 예시입니다. PDE/TDI의 0은 미입력입니다. 표의 농도는 100% 주시료 기준 이론 환산값입니다.",
+                     "Initial dose and concentration are examples. Zero PDE/TDI means missing. Concentrations are theoretical at the stated sample level."))
         st.dataframe(app.display_dataframe(frame, lang), width="stretch", hide_index=True)
+        context = current_calculation_context()
+        key_suffix = path + "_" + sha256(json.dumps(context, sort_keys=True).encode()).hexdigest()[:16]
+        ql = st.number_input(t("실측 정량한계 QL (주성분 대비 %)", "Measured QL (% of drug substance)"),
+                             min_value=0.0, value=None, format="%.6f", key="related_ql_" + key_suffix)
+        product_reporting = st.number_input(t("제품 문서의 보고기준 (%) · 규격 상한과 구분", "Documented reporting level (%) · separate from specification"),
+                                            min_value=0.0, value=None, format="%.6f", key="related_reporting_" + key_suffix)
+        source = st.text_input(t("원문 근거 · 물질명, 문서 버전, 쪽·표와 환산 기준", "Source · analyte, revision, page/table and conversion basis"),
+                               key="related_source_" + key_suffix, max_chars=240).strip()
+        # A general threshold cannot clear a stricter product reporting level.
+        check_level = reporting if product_reporting is None else min(reporting, product_reporting)
+        st.caption(t(f"일반 보고기준 {reporting:g}% · 제품 기준도 입력하면 두 값 중 낮은 값으로 점검합니다.",
+                     f"General reporting threshold {reporting:g}%. When a product level is provided, the check uses the lower level."))
+        comparison = compare_impurity_ql(ql, check_level, source)
+        if comparison == "pending":
+            st.caption(t("Q2(R2) §3.2.3.5 · QL과 원문 근거가 있어야 보고기준과 대조합니다.",
+                         "Q2(R2) §3.2.3.5 · Enter QL and its source to compare against reporting."))
+        elif comparison == "above":
+            st.warning(t(f"QL이 비교 기준 {check_level:g}%를 초과합니다. 저농도 정량 성능을 검토하세요.",
+                         f"QL exceeds the {check_level:g}% comparison level. Review low-level quantitation."))
+        else:
+            st.info(t(f"QL이 비교 기준 {check_level:g}% 이하입니다. 입력한 근거의 적절성과 나머지 검증 항목은 별도 확인하세요.",
+                      f"QL is at or below {check_level:g}%. Verify source suitability and other characteristics separately."))
+        frame.attrs.update(scope=path, context=context, dose=mdd_mg_day, concentration=sample_conc_mg_ml, source=source,
+                           ql=ql, comparison=comparison, exposure=impurity_pde_ug_day,
+                           reporting=product_reporting, check_level=check_level)
         st.session_state.related_pde_frame = frame
-        if st.button("Apply calculated reference concentration to sample prep" if lang == "en" else "계산된 기준농도를 시료 제조에 적용", key="apply_related_pde_ref", use_container_width=True):
+        if not source or impurity_pde_ug_day <= 0:
+            return frame
+        target = frame[frame["Threshold"] == "Product-specific PDE/TDI"].iloc[0]
+        confirmed = st.checkbox(t("원문에서 제품별 노출량과 시료 제조 목적을 대조했습니다.",
+                                  "I checked the exposure limit and preparation purpose against the source."),
+                                key="exposure_checked_" + sha256(json.dumps(frame.attrs, sort_keys=True).encode()).hexdigest()[:20])
+        if confirmed and st.button(t("입력한 PDE/TDI 환산농도를 시료 제조에 복사", "Copy entered PDE/TDI conversion to preparation"),
+                                   key="apply_related_pde_ref", width="stretch"):
             st.session_state["ext_prep_related_substances_ref"] = float(target["Method concentration (ug/mL)"])
             st.session_state["ext_prep_related_substances_unit"] = "ug/mL"
             st.session_state["ext_prep_related_substances_level"] = 100.0
@@ -1063,35 +1153,36 @@ def apply_validation_extension(app: Any) -> None:
             )
         mode = st.radio(
             "Q3D scope mode" if lang == "en" else "Q3D 검토 범위",
-            ["Core 7: Class 1 + Class 2A", "Full Q3D 24 elements"],
+            ["Route-based assessment", "Full Q3D 24 elements"],
+            format_func=lambda s: ("투여경로별 위해평가" if lang == "ko" else s)
+            if s == "Route-based assessment" else s,
             horizontal=True,
             key="q3d_scope_mode",
         )
         scope_key = "full24" if mode.startswith("Full") else "core7"
         previous_scope = st.session_state.get("q3d_scope_key")
         previous_route = st.session_state.get("q3d_scope_route")
-        if previous_scope != scope_key or previous_route != route or "q3d_element_df" not in st.session_state:
+        context = current_calculation_context()
+        if (previous_scope != scope_key or previous_route != route or "q3d_element_df" not in st.session_state
+                or st.session_state.get("q3d_review_context") != context):
+            st.session_state.pop("q3d_element_editor", None)
+            st.session_state.q3d_review_context = context
             st.session_state.q3d_scope_key = scope_key
             st.session_state.q3d_scope_route = route
             st.session_state.q3d_element_df = elemental_scope_frame(scope_key, route)
 
         element_df = apply_q3d_pde_limits(st.session_state.q3d_element_df.copy(), daily_intake_g_day)
         element_df["Gate"] = element_df.apply(_element_gate, axis=1)
-        included = element_df[element_df["Include"]]
-        class_counts = included["ICH Q3D class"].value_counts().to_dict()
-        c1, c2, c3, c4 = st.columns(4)
-        c1.metric("Included elements" if lang == "en" else "포함 원소", f"{len(included)} / 24")
-        c2.metric("Class 1", str(class_counts.get("Class 1", 0)))
-        c3.metric("Class 2A", str(class_counts.get("Class 2A", 0)))
-        c4.metric("Gate review" if lang == "en" else "Gate 검토", str(int((included["Gate"] == "Review").sum())))
+        metrics = st.columns(4)
 
         st.info(
-            "Q3D practical read: Core 7 covers Class 1 (As, Cd, Hg, Pb) plus Class 2A "
-            "(Co, Ni, V). Full Q3D screening expands to all 24 elements including Class 2B and Class 3. "
-            "Permitted concentration is calculated as PDE (ug/day) / maximum daily product intake (g/day)."
+            "Q3D(R2) Table 5.1 · Assess 7 oral, 10 parenteral or 14 inhaled elements plus intentionally added elements. "
+            "Assess other sources separately. Full Q3D screening lists 24 candidates. Risk assessment does not require routine testing of every candidate."
             if lang == "en"
-            else "Q3D 실무 해석: Core 7은 Class 1(As, Cd, Hg, Pb)과 Class 2A(Co, Ni, V)를 포함합니다. Full Q3D screening은 Class 2B와 Class 3를 포함한 24종 전체로 확장됩니다. 허용농도는 PDE(ug/day) / 완제 최대일일복용량(g/day)으로 계산합니다."
+            else "Q3D 실무 해석 · 표 5.1의 위해평가 후보는 경구 7종, 주사 10종, 흡입 14종입니다. 의도적으로 첨가한 원소를 표시하고 다른 유입원도 검토하세요. Full Q3D screening은 24종을 표시합니다. 실제 시험 항목은 위해평가 후 결정합니다."
         )
+        st.caption("PDE ÷ daily product intake gives µg/g. The 30% PDE control threshold concerns total exposure and variability. LOQ, recovery and RSD defaults are VCC examples. Verify route, daily intake and altered PDEs."
+                   if lang == "en" else "PDE를 완제 일일 복용량으로 나눠 허용농도(µg/g)를 계산합니다. PDE의 30%는 총노출과 변동성을 검토할 관리 기준선입니다. LOQ·회수율·RSD 기본값은 VCC 예시입니다. 투여경로와 복용량, 변경한 PDE의 원문을 확인하세요.")
         edited_elements = st.data_editor(
             element_df.drop(
                 columns=[
@@ -1106,6 +1197,7 @@ def apply_validation_extension(app: Any) -> None:
             width="stretch",
             num_rows="fixed",
             key="q3d_element_editor",
+            disabled=["Element", "ICH Q3D class", "Default scope", "Route"],
             column_config={
                 "Include": st.column_config.CheckboxColumn("Include", help="Include this element in the validation scope"),
                 "ICH Q3D class": st.column_config.SelectboxColumn(
@@ -1132,6 +1224,11 @@ def apply_validation_extension(app: Any) -> None:
         )
 
         active = edited_elements[edited_elements["Include"]]
+        excluded = edited_elements[~edited_elements["Include"] & (edited_elements["Gate"] == "Review")]
+        metrics[0].metric("Included elements" if lang == "en" else "포함 원소", f"{len(active)} / 24")
+        metrics[1].metric("Table 5.1" if lang == "en" else "경로별 후보", str(len(q3d_candidates(route))))
+        metrics[2].metric("Intentionally added" if lang == "en" else "의도적 첨가", str(int(edited_elements["Intentionally added"].sum())))
+        metrics[3].metric("Review" if lang == "en" else "검토 필요", str(int((edited_elements["Gate"] == "Review").sum())))
         st.dataframe(
             app.display_dataframe(
                 active,
@@ -1154,12 +1251,9 @@ def apply_validation_extension(app: Any) -> None:
             width="stretch",
             hide_index=True,
         )
-        if scope_key == "core7" and len(active) < 7:
-            st.warning(
-                "Core 7 mode should normally retain As, Cd, Hg, Pb, Co, Ni, and V unless a documented product risk rationale excludes an element."
-                if lang == "en"
-                else "Core 7 모드에서는 제품별 risk rationale이 문서화되어 제외되지 않는 한 As, Cd, Hg, Pb, Co, Ni, V를 유지하는 것이 일반적입니다."
-            )
+        if not excluded.empty:
+            st.warning(("Excluded candidates needing rationale · " if lang == "en" else "제외 근거를 확인할 원소 · ")
+                       + ", ".join(excluded["Element"]))
         if scope_key == "full24" and len(active) < 24:
             st.warning(
                 "Full Q3D 24 mode is selected, but not all 24 elements are included. Confirm the exclusion rationale."
@@ -1168,19 +1262,24 @@ def apply_validation_extension(app: Any) -> None:
             )
 
     def q3d_scope_report_frame() -> pd.DataFrame:
-        if "q3d_element_df" not in st.session_state:
-            frame = elemental_scope_frame("core7")
+        if ("q3d_element_df" not in st.session_state
+                or st.session_state.get("q3d_review_context") != current_calculation_context()):
+            frame = elemental_scope_frame("core7").iloc[:0]
+            frame["Gate"] = "Review"
+            return frame
         else:
             frame = st.session_state.q3d_element_df.copy()
         daily_intake_g_day = float(st.session_state.get("q3d_daily_intake_g_day", 2.5))
         frame = apply_q3d_pde_limits(frame, daily_intake_g_day)
         frame["Gate"] = frame.apply(_element_gate, axis=1)
-        return frame[frame["Include"]].copy()
+        return frame[frame["Include"] | (frame["Gate"] == "Review")].copy()
 
     def related_pde_report_frame() -> pd.DataFrame:
-        if "related_pde_frame" in st.session_state:
-            return st.session_state.related_pde_frame.copy()
-        return q3b_threshold_frame(50.0, 200.0, 0.5)
+        frame = st.session_state.get("related_pde_frame")
+        if (isinstance(frame, pd.DataFrame) and frame.attrs.get("scope") in ("product", "substance")
+                and frame.attrs.get("context") == current_calculation_context()):
+            return frame.copy()
+        return pd.DataFrame(columns=["Threshold", "Limit (%)", "Method concentration (ug/mL)", "Basis", "Gate"])
 
     def render_validation_results(profile: dict[str, Any], lang: str) -> None:
         ko = lang == "ko"
@@ -1244,6 +1343,10 @@ def apply_validation_extension(app: Any) -> None:
                 )
 
         profile = _profile(str(current))
+        from regulatory_basis import render_basis
+        topic = {"related_substances": "impurity", "elemental_impurities": "element",
+                 "nitrosamines": "special"}.get(current, "method")
+        render_basis(lang, "validation", topic)
         from validation_excel_ui import render as render_excel_import
         render_excel_import(lang, str(profile["key"]), current_calculation_context())
         with st.expander("직접 입력·상세 설정" if ko else "Manual entry and detailed settings", expanded=False):
@@ -1321,24 +1424,25 @@ def apply_validation_extension(app: Any) -> None:
                 }
             )
         q3d_reviews = q3d_scope_report_frame()
-        for _, row in q3d_reviews[q3d_reviews["Gate"] == "Review"].head(10).iterrows():
+        for _, row in q3d_reviews[q3d_reviews["Gate"] == "Review"].iterrows():
             additions.append(
                 {
                     "Question": f"Please provide ICH Q3D source risk assessment, PDE/MDD basis, and ICP validation raw data for {row['Element']}.",
-                    "Triggered by": f"Q3D elemental impurity gate: {row['Gate']} / {row['ICH Q3D class']}",
+                    "Triggered by": f"Q3D Table 5.1 / {row['Route']} / {row['ICH Q3D class']} / included {row['Include']} / intentionally added {row.get('Intentionally added', False)}",
                     "Evidence needed": f"PDE {row['Route PDE entered (ug/day)']} ug/day, permitted concentration {row['Permitted concentration (ug/g)']} ug/g, LOQ/target {row['LOQ / target (%)']}%, recovery {row['Spike recovery (%)']}%, precision RSD {row['Precision RSD (%)']}%",
                     "CTD update": "3.2.P.5.3 / 3.2.P.5.5 / 3.2.P.5.6",
                     "Owner": "Analytical / Toxicology / CMC RA",
                 }
             )
         related_frame = related_pde_report_frame()
-        target = related_frame[related_frame["Threshold"] == "Validation target"].iloc[0]
+        related = related_frame.attrs
+        drug_substance = related.get("scope") == "substance"
         additions.append(
             {
-                "Question": "Please confirm the related-substance PDE/TDI or ICH Q3B threshold basis used for the validation reference concentration.",
-                "Triggered by": f"Related substance validation target {target['Limit (%)']:.4f}% / {target['Method concentration (ug/mL)']:.4f} ug/mL",
-                "Evidence needed": str(target["Basis"]),
-                "CTD update": "3.2.P.5.5 / 3.2.P.5.6",
+                "Question": "Confirm the applicable impurity guideline, approved specification and QL evidence.",
+                "Triggered by": f"Scope {related.get('scope', 'unconfirmed')} / QL vs reporting {related.get('comparison', 'pending')}",
+                "Evidence needed": "Check source, intended use, dose, compound-specific limits and the qualification dossier.",
+                "CTD update": ("3.2.S.3.2 / 3.2.S.4" if drug_substance else "3.2.P.5.5 / 3.2.P.5.6" if related else "Confirm substance or product"),
                 "Owner": "Analytical / Toxicology / CMC RA",
             }
         )
@@ -1356,14 +1460,25 @@ def apply_validation_extension(app: Any) -> None:
         reviews = review_frame(include_gate=True)
         review_md = app.markdown_table(reviews[reviews["Gate"] == "Review"], ["Test item", "Item", "Result", "Unit", "Rule", "Lower", "Upper", "Note", "CTD update"])
         related_pde = related_pde_report_frame()
-        related_pde_md = app.markdown_table(
-            related_pde,
-            ["Threshold", "Limit (%)", "Method concentration (ug/mL)", "Basis", "Gate"],
-        )
+        related_pde_md = "Scope unconfirmed or outside Q3A/B. No threshold applied.\n"
+        if not related_pde.empty:
+            meta = related_pde.attrs
+            source = escape(" ".join(meta["source"].split())) or "unconfirmed"
+            related_pde_md = (
+                f"Scope {meta['scope']} · MDD {meta['dose']:g} mg/day · sample {meta['concentration']:g} mg/mL. "
+                f"QL (% of active) {meta['ql'] if meta['ql'] is not None else 'missing'} · Q2(R2) 3.2.3.5 "
+                f"comparison {meta['comparison']} at {meta['check_level']:g}% · "
+                f"document reporting (%) {meta['reporting'] if meta['reporting'] is not None else 'missing'} · entered source {source}. "
+                "Thresholds are for review only. Verify product limits and the validation protocol separately.\n\n"
+                + app.markdown_table(related_pde,
+                    ["Threshold", "Limit (%)", "Method concentration (ug/mL)", "Basis", "Gate"]))
         q3d_scope = q3d_scope_report_frame()
-        q3d_scope_md = app.markdown_table(
+        q3d_scope_md = "Route-specific evidence unconfirmed for this product.\n" if q3d_scope.empty else app.markdown_table(
             q3d_scope,
             [
+                "Route",
+                "Include",
+                "Intentionally added",
                 "Element",
                 "ICH Q3D class",
                 "Default scope",
@@ -1381,7 +1496,10 @@ def apply_validation_extension(app: Any) -> None:
         calculation_records = st.session_state.get("calculation_basis_records", {})
         calculation_md = app.markdown_table(calculation_basis_report_frame(calculation_records), ["Test item", "Field", "Value"]) if calculation_records else "Unconfirmed / not recorded. Open Calculation / Validation to record the source, version, and preparation basis.\n"
         extra = f"## ICH Q14 Analytical Procedure Development Check\n\n{q14_md}\n## Test-Specific Validation Summary\n\n{summary}\n### Calculation Sources and Preparation Basis\n\nNumerical gates check entered values only. Example values remain unconfirmed until source evidence and applicability are reviewed. Recovery evidence is recorded separately and is not an automatic concentration correction.\n\n{calculation_md}\n### Related Substance PDE/TDI Basis\n\n{related_pde_md}\n### ICH Q3D Elemental Impurity Scope\n\n{q3d_scope_md}\n### Validation Items Needing Review\n\n{review_md}\n"
-        return packet.replace("## Response Memo Seed", extra + "\n## Response Memo Seed")
+        from regulatory_basis import reference_memo
+        extra += "\nQ3D(R2) Tables 5.1 and A.2.1. Screening defaults and editable inputs require source review. "
+        extra += "Verify total exposure and variability. The 30% control threshold is separate from method acceptance.\n"
+        return packet.replace("## Response Memo Seed", extra + reference_memo() + "\n## Response Memo Seed")
 
     app.initialize_state = initialize_state
     app.render_validation = render_validation

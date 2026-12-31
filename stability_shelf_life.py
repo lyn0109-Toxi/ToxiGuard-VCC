@@ -11,11 +11,11 @@ import json
 import math
 import re
 
-SCHEMA_VERSION = "stability-shelf-life-2026-12-14.2-nine-month-review"
+SCHEMA_VERSION = "stability-shelf-life-2026-12-31-q1e"
 MAX_RECORDS = 4000
 STUDIES = ("long_term", "accelerated", "intermediate", "stress", "unassigned")
 REFERENCES = [
-    {"id": "ich_q1e", "label": "ICH Q1E / FDA", "url": "https://www.fda.gov/media/71722/download", "section": "2.4.1, 2.5.1", "status": "FDA final guidance (2004)"},
+    {"id": "ich_q1e", "label": "ICH Q1E / FDA", "url": "https://www.fda.gov/media/71722/download", "section": "2.4.1, 2.5.1.1", "status": "FDA final guidance (2004)"},
     {"id": "ich_q1_2026", "label": "ICH Q1 (2026)", "url": "https://database.ich.org/sites/default/files/ICH_Q1_Step4_FinalGuideline_2026_1711.pdf", "section": "13.3.1; Annex 2 A2-2.4", "status": "ICH Step 4 (17 November 2026); regional implementation separate"},
     {"id": "mfds_stability", "label": "의약품등의 안정성시험 기준", "url": "https://www.law.go.kr/admRulLsInfoP.do?admRulSeq=2100000189416", "section": "제3조, 제5조", "status": "제2019-132호"},
     {"id": "mfds_new_drug", "label": "의약품의 품목허가·신고·심사 규정", "url": "https://www.law.go.kr/행정규칙/의약품의품목허가ㆍ신고ㆍ심사규정", "section": "제7조 제3호 나목 1)", "status": "제2026-74호; 신약 12개월 장기+6개월 가속+가혹, 24개월 이내"},
@@ -369,6 +369,8 @@ def _assess(scope, review):
     if studies["unassigned"]["series_ids"]:
         gate("study_roles", "보관조건별 시험구분 연결", "Assign study roles to source conditions", False, ids=studies["unassigned"]["series_ids"])
     if review["region"] == "mfds_new_drug":
+        gate("mfds_product", "국내 신약 완제 사용기간 적용 범위", "MFDS new drug product shelf-life scope",
+             scope["entity"] == "product", scope["entity"] != "product", "review")
         gate("mfds_long_term", "국내 신약 장기 12개월 자료", "Twelve months long-term data for an MFDS new drug", common is not None and common >= 12, ids=long_term["series_ids"])
         gate("mfds_stress", "국내 신약 가혹시험 결과", "Stress study results for an MFDS new drug", studies["stress"]["status"] == "results_present", ids=[_text(r.get("id")) for r in studies["stress"]["records"]])
     elif studies["stress"]["status"] != "results_present":
@@ -384,22 +386,35 @@ def _assess(scope, review):
     scenario = candidate = None
     scenario_basis = observed if observed is not None and observed > 0 else None
     candidate_basis = common if common is not None and common > 0 else None
-    reduced = review["storage"] == "refrigerated" or review["trend_support"] == "unanalysed_change"
+    cold = review["storage"] == "refrigerated"
+    unanalysed = review["trend_support"] == "unanalysed_change"
+    # FDA Q1E 2.5.1.1 uses a separate branch for this combination.
+    if cold and unanalysed:
+        rule = "L + 3 months (FDA Q1E 2.5.1.1)"
+    elif cold or unanalysed:
+        rule = "min(1.5 × L, L + 6 months)"
+    else:
+        rule = "min(2 × L, L + 12 months)"
     scenario_formula = candidate_formula = ""
 
     def ceiling(period):
-        value = min(1.5 * period, period + 6) if reduced else min(2 * period, period + 12)
+        if cold and unanalysed:
+            value = period + 3
+        elif cold or unanalysed:
+            value = min(1.5 * period, period + 6)
+        else:
+            value = min(2 * period, period + 12)
         if review["region"] == "mfds_new_drug":
             value = min(value, 24.0)
         return value
 
     if selected and scenario_basis is not None and review["region"] != "mfds_other":
         scenario = ceiling(scenario_basis)
-        scenario_formula = "min(1.5 × L, L + 6 months)" if reduced else "min(2 × L, L + 12 months)"
+        scenario_formula = rule
         if review["region"] == "mfds_new_drug":
             scenario_formula += "; MFDS new-drug initial proposal ≤24 months"
     if selected and candidate_basis is not None and review["region"] != "mfds_other":
-        candidate_formula = "min(1.5 × L, L + 6 months)" if reduced else "min(2 × L, L + 12 months)"
+        candidate_formula = rule
         if review["region"] == "mfds_new_drug":
             candidate_formula += "; MFDS new-drug initial proposal ≤24 months"
     blocked = any(c["status"] == "blocked" for c in conditions)
