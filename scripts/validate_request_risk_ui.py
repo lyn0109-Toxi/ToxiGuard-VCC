@@ -24,20 +24,30 @@ class RequestUITest(unittest.TestCase):
     def test_outcome_rehearsal_and_filters(self):
         for lang in ("ko","en"):
             page = AppTest.from_string(f"from request_risk_ui import render\nrender({lang!r})")
+            def review():
+                return next(s for s in page.selectbox if (s.key or "").startswith("vcc_d7_review_group"))
             clean(page)
             page.toggle(key="vcc_d7_toggle").set_value(True)
             clean(page)
+            previous_id = None
             for step in range(3):
                 page.checkbox(key=f"vcc_d7_practice_{step}").set_value(True)
                 clean(page)
+                if previous_id:
+                    self.assertEqual(review().id, previous_id)
                 page.button(key="vcc_d7_restore").click()
                 clean(page)
                 self.assertFalse(page.error)
+                self.assertNotEqual(review().id, previous_id)
+                self.assertEqual(review().value, "unflagged" if step else "pending")
                 if step == 1:
-                    self.assertEqual(page.selectbox(key="vcc_d7_review_group").value,"unflagged")
+                    before_filter = review().id
                     page.checkbox(key="vcc_d7_early_only").set_value(True)
                     clean(page)
+                    self.assertNotEqual(review().id, before_filter)
+                    self.assertEqual(review().value, "pending")
                     self.assertTrue(any("50.0%" in c.value and "100.0%" in c.value for c in page.caption))
+                previous_id = review().id
             self.assertTrue(any("1 / 2 (50.0%)" in e.proto.body or "1 / 2건 (50.0%)" in e.proto.body
                                 for e in page.get("html")))
             self.assertEqual(len(page.session_state[KEY]),5)
@@ -45,15 +55,14 @@ class RequestUITest(unittest.TestCase):
             def cases():
                 return next(d.value for d in page.dataframe if len(d.value.columns)==9
                             and d.value.columns[-1] in ("완비 접수 (KST)","Complete receipt (KST)"))
-            page.selectbox(key="vcc_d7_review_group").set_value("unflagged")
-            clean(page)
             self.assertEqual(cases().iloc[:,1].tolist(), ["SIM-4"])
             self.assertEqual(cases().iloc[0,-1],"2025-11-11 00:00")
             page.checkbox(key="vcc_d7_early_only").set_value(False)
             clean(page)
             self.assertEqual(cases().iloc[:,1].tolist(), ["SIM-4","SIM-5"])
-            page.selectbox(key="vcc_d7_review_group").set_value("flagged_on_time")
+            review().set_value("flagged_on_time")
             clean(page)
+            self.assertEqual(review().value, "flagged_on_time")
             self.assertEqual(cases().iloc[:,1].tolist(),["SIM-3"])
 
     def test_no_file_rehearsal(self):
