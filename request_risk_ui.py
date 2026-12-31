@@ -116,9 +116,14 @@ def _alert_review(rows, view, t):
     }
     options = [k for k in names if cases[k]]
     if options:
+        # Remount the browser control when its labels change or a new batch
+        # lands. Clearing Python state alone can leave the old browser label.
+        batch = st.session_state.get("vcc_d7_slot", 0)
+        groups = "_".join(f"{k}{len(cases[k])}" for k in options)
+        scope_key = f"{batch}_{view['build']}_{int(early)}_{t('ko', 'en')}"
         group = st.selectbox(t("노라와 대조할 요청", "Review requests with Nora"), options,
                              format_func=lambda k:f"{names[k]} ({len(cases[k])})",
-                             key="vcc_d7_review_group")
+                             key=f"vcc_d7_review_group_{scope_key}_{groups}")
         hints = {
             "unflagged":t("D-7 당시 문서에 누락 단서가 있었는지, 이후에 새 지연 사유가 생겼는지 원기록으로 구분하세요.",
                           "Check whether D-7 documents contained a gap or a new delay arose later."),
@@ -249,8 +254,6 @@ def _apply_import(previous, updated, slot, summary):
         st.session_state["vcc_d7_stale"] = True
         return
     st.session_state[KEY] = updated
-    # A new batch can expose an unflagged miss even if the previous list was pending.
-    st.session_state.pop("vcc_d7_review_group", None)
     st.session_state["vcc_d7_slot"] = slot + 1
     st.session_state["vcc_d7_message"] = summary
 
