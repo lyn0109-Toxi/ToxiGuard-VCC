@@ -90,6 +90,13 @@ def choose(app,suffix,value):
     control.set_value(value)
 
 
+def link_supporting_document(app):
+    # Use actual scope IDs, not a translated display string as the source key.
+    scopes = app.session_state["qa_result"]["assessment"]["scopes"]
+    other, = [s for s in scopes if "development-support" in s["document_ids"]]
+    app.multiselect[0].set_value([other["id"]])
+
+
 def complete(app):
     choose(app,"_product_type","synthetic")
     choose(app,"_storage","room")
@@ -389,7 +396,7 @@ class StabilityShelfLifeUIChecks(unittest.TestCase):
         app=page(linked_fixture())
         self.assertEqual(app.multiselect[0].value,[])
         choose(app,"_region","mfds_new_drug")
-        app.multiselect[0].set_value(app.multiselect[0].options)
+        link_supporting_document(app)
         complete(app)
         assessment=app.session_state["qa_result"]["assessment"]
         selected=next(s for s in assessment["scopes"] if s["review"]["scope_confirmed"])
@@ -398,7 +405,7 @@ class StabilityShelfLifeUIChecks(unittest.TestCase):
 
     def test_conflicting_api_and_product_link_is_held(self):
         app=page(linked_fixture(entity="substance"))
-        app.multiselect[0].set_value(app.multiselect[0].options)
+        link_supporting_document(app)
         complete(app)
         selected=next(s for s in app.session_state["qa_result"]["assessment"]["scopes"] if s["review"]["scope_confirmed"])
         self.assertEqual(selected["assessment"]["status"],"held")

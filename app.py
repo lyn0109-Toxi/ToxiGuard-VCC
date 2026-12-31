@@ -2022,9 +2022,10 @@ def initialize_state() -> None:
     # Keep calculation controls when their page or test item is temporarily hidden.
     # Data editors already save their values in the durable frames below.
     retained_inputs = {"related_mdd_mg_day", "related_impurity_pde_ug_day", "related_sample_conc_mg_ml",
+                       "related_scope",
                        "q3d_route", "q3d_daily_intake_g_day", "q3d_scope_mode", "tel_vcc_strategy"}
     for key in list(st.session_state):
-        if key.startswith(("prep_", "linearity_", "ext_prep_", "ext_lod_")) or key in retained_inputs:
+        if key.startswith(("prep_", "linearity_", "ext_prep_", "ext_lod_", "related_source_", "related_ql_", "related_reporting_")) or key in retained_inputs:
             st.session_state[key] = st.session_state[key]
     defaults = {
         "intake_df": pd.DataFrame(default_intake_rows()),

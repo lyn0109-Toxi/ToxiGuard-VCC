@@ -160,4 +160,7 @@ class RegulatorySources(unittest.TestCase):
         self.assertEqual(doc,original)
 
 
-if __name__=='__main__': unittest.main()
+if __name__ == '__main__':
+    # Include the primary-source crosswalk and numeric boundary checks in CI.
+    from scripts.validate_regulatory_basis import RegulatoryBasis
+    unittest.main()

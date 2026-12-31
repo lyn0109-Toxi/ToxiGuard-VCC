@@ -638,6 +638,7 @@ def assert_calculation_inputs_survive_navigation() -> None:
     assert_no_exception(page)
     if page.session_state["validation_test_item"] != "related_substances":
         raise AssertionError("The test selector did not open related substances")
+    page.selectbox(key="related_scope").set_value("product").run(timeout=30)
     page.number_input(key="related_mdd_mg_day").set_value(125.0).run(timeout=30)
     assert_no_exception(page)
     page.button(key="vcc_ext_assay").click().run(timeout=30)
@@ -739,11 +740,21 @@ def assert_related_pde_calculation_and_application_survive_navigation() -> None:
     page.run(timeout=30)
     assert_current_page(page, "validation")
     entries = {"related_mdd_mg_day": 125.0, "related_impurity_pde_ug_day": 50.0, "related_sample_conc_mg_ml": 0.8}
+    assert not any(b.key == "apply_related_pde_ref" for b in page.button)
+    page.selectbox(key="related_scope").set_value("product").run(timeout=30)
     for key, value in entries.items():
         page.number_input(key=key).set_value(value).run(timeout=30)
         assert_no_exception(page)
+    assert not any(b.key == "apply_related_pde_ref" for b in page.button)
+    next(w for w in page.text_input if (w.key or "").startswith("related_source_product_")).set_value("IMP-A · DEMO v1 p.2").run(timeout=30)
+    next(w for w in page.number_input if (w.key or "").startswith("related_ql_product_")).set_value(0.03).run(timeout=30)
+    assert page.session_state["related_pde_frame"].attrs["comparison"] == "within"
+    next(w for w in page.number_input if (w.key or "").startswith("related_reporting_product_")).set_value(0.02).run(timeout=30)
+    assert not any(b.key == "apply_related_pde_ref" for b in page.button)
+    next(w for w in page.checkbox if (w.key or "").startswith("exposure_checked_")).check().run(timeout=30)
     frame = page.session_state["related_pde_frame"].copy(deep=True)
-    target = frame[frame["Threshold"] == "Validation target"].iloc[0]
+    assert frame.attrs["comparison"] == "above"
+    target = frame[frame["Threshold"] == "Product-specific PDE/TDI"].iloc[0]
     if abs(float(target["Limit (%)"]) - 0.04) > 1e-9 or abs(float(target["Method concentration (ug/mL)"]) - 0.32) > 1e-9:
         raise AssertionError("Edited PDE/TDI inputs did not produce the expected concentration fixture")
     page.button(key="apply_related_pde_ref").click().run(timeout=30)
@@ -942,8 +953,8 @@ def main() -> None:
     expected_related_items = [
         "유연물질 PDE/TDI 기준량",
         "ICH Q3B(R2)",
-        "밸리데이션 target",
-        "계산된 기준농도를 시료 제조에 적용",
+        "검토 대상과 적용 범위",
+        "안전성 입증",
     ]
     missing_related_items = [label for label in expected_related_items if label not in related_text]
     if missing_related_items:

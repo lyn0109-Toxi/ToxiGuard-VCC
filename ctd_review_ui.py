@@ -458,6 +458,8 @@ def render(lang: str = "ko") -> None:
             return
         header.html(STYLE + empty_review_header(lang,animate=st.session_state.get('vcc_motion_preference',True)))
         _import_panel(lang, expanded=True)
+        from regulatory_basis import render_basis
+        render_basis(lang, "ctd", "structure")
         from request_risk_ui import render as render_requests_d7
         render_requests_d7(lang)
     records = st.session_state.get(STATE_KEY, [])
@@ -499,6 +501,11 @@ def render(lang: str = "ko") -> None:
             bi("분석할 자료", "Review scope"), ["ctd", "cta"], default="ctd",
             format_func=lambda v: bi("CTD 품질", "CTD quality") if v == "ctd" else bi("CTA 시험계획", "CTA protocol"),
             key="cta_plan_scope_"+analysis["signature"][:12]) == "cta"
+    from regulatory_basis import REVIEWED, document_crosswalk, render_basis
+    primary_sections = [s for s in report.get("sections", [])
+                        if s.get("document_id") not in analysis["supporting_document_ids"]]
+    render_basis(lang, "ctd_review", "clinical" if show_plan or (has_clinical and not has_quality) else "structure",
+                 primary_sections)
     reviewed_pair = None
     if show_plan:
         render_cta(analysis["protocol_summary"], lang, analysis["signature"])
@@ -579,11 +586,12 @@ def render(lang: str = "ko") -> None:
                           "Only explicitly stated functions are used to identify active ingredients."))
     st.divider()
     download, clear = st.columns([3, 1])
-    projection_signature = sha256(json.dumps([stability_assessment, reviewed_pair], ensure_ascii=False, sort_keys=True, default=str).encode()).hexdigest()
+    projection_signature = sha256(json.dumps([REVIEWED, stability_assessment, reviewed_pair], ensure_ascii=False, sort_keys=True, default=str).encode()).hexdigest()
     if lang not in analysis["exports"] or analysis["exports"][lang].get("projection_signature") != projection_signature:
         snapshot = {**report, "metrics": metrics, "document_intelligence": intelligence, "document_data": analysis["document_data"], "outcomes": analysis["outcomes"], "clinical_documents": clinical,
                     "risk_screen": analysis["risk_screen"], "quality_summary": analysis["quality_summary"],
                     "protocol_summary": analysis["protocol_summary"],
+                    "regulatory_crosswalk": document_crosswalk(primary_sections, lang),
                     "supporting_document_ids": analysis["supporting_document_ids"], "section_digests": list(analysis["digests"][lang].values()),
                     "stability_assessment": stability_assessment, "reviewed_stability": reviewed_pair,
                     "document_overview": overview, "summary_method": "source_linked_category_summary", "review_status": "unconfirmed"}

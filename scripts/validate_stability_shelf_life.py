@@ -233,6 +233,18 @@ class StabilityShelfLifeChecks(unittest.TestCase):
         scope = assess(fixture(18), trend_support="unanalysed_change")
         self.assertEqual(scope["assessment"]["candidate_months"], 24)
 
+    def test_q1e_refrigerated_variable_without_analysis(self):
+        # FDA Q1E 2.5.1.1, distinct from both room temperature and low variation.
+        for months in (9, 12, 18):
+            result = assess(fixture(months, storage="refrigerated"), storage="refrigerated",
+                            trend_support="unanalysed_change")["assessment"]
+            self.assertEqual(result["scenario_months"], months + 3)
+            self.assertEqual(result["candidate_months"], months + 3)
+            self.assertIn("+ 3", result["formula"])
+        held = assess(fixture(12, storage="refrigerated"), storage="refrigerated",
+                      trend_support="unanalysed_change", supporting_data_confirmed=False)
+        self.assertIsNone(held["assessment"]["candidate_months"])
+
     def test_statistical_support_requires_explicit_support_review(self):
         scope = assess(fixture(), trend_support="statistical_support", supporting_data_confirmed=False)
         self.assertIsNone(scope["assessment"]["candidate_months"])

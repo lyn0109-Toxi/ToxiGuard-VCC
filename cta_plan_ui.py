@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 from ctd_qos_ui import CSS as QUALITY_CSS, _e, _img, _loc, _num, _table, _text
+from regulatory_basis import E6 as REF
 
 VIEWS = {
     "overview": ("시험 개요","Overview"),
@@ -12,7 +13,6 @@ VIEWS = {
     "evidence": ("심사 근거","Evidence"),
 }
 COLORS = ("#16699C", "#00816D", "#93569f", "#AF640F", "#5252A3", "#5B753C")
-REF = "https://database.ich.org/sites/default/files/ICH_E6%28R3%29_Step4_FinalGuideline_2025_0106.pdf#page=68"
 CSS = QUALITY_CSS + """
 .cta{--blue:#155e8c;--ink:#143954;--muted:#516b7b;--line:#dce7ec;color:var(--ink);font-size:15px}
 .cta .q-card{padding:18px 20px;border-color:#d2e2eb;box-shadow:0 2px 4px #14395405}

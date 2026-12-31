@@ -10,6 +10,7 @@ from copy import deepcopy
 import json
 import re
 import unicodedata
+from regulatory_basis import E6
 
 SCHEMA_VERSION = "document-profile-2026-12-14.1-regulatory-sources"
 MAX_UNITS = 8000
@@ -18,8 +19,8 @@ MAX_LINE = 2000
 MAX_EVIDENCE = 16
 REFERENCES = (
     {"id": "ICH-E6-R3-IB", "title": "ICH E6(R3), Appendix A: Investigator's Brochure",
-     "version": "2025; EMA Principles and Annex 1 effective 2025-07-23",
-     "url": "https://www.ema.europa.eu/en/documents/scientific-guideline/ich-e6-r3-guideline-good-clinical-practice-gcp-step-5_en.pdf",
+     "version": "ICH Step 4 · 2025-01-06 · corrections 2025-10-24",
+     "url": E6,
      "location": "Appendix A; Appendix B concerns trial protocols separately"},
     {"id": "FDA-21CFR31223", "title": "21 CFR 312.23: IND content and format",
      "url": "https://www.ecfr.gov/current/title-21/chapter-I/subchapter-D/part-312/subpart-B/section-312.23",

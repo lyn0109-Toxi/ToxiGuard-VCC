@@ -11,10 +11,20 @@ sys.path.insert(0, str(ROOT))
 from ctd_review_ui import import_documents, STATE_KEY
 from ctd_qos_ui import offline_report, review_memo
 from document_risk_ui import alert_memo
+from validation_excel_import import read_workbook, build_validation_review
 
 
 def verify(folder, output=None):
     names = ("01_LY-01_CTD.docx", "02_LY-01_CTA.docx", "03_LY-01_Validation.xlsx")
+    book = read_workbook((folder/names[2]).read_bytes(), names[2])
+    preview = build_validation_review(book)
+    assert preview["series_count"] == 5 and preview["usable_points"] == preview["expected_points"] == 35
+    sheet_rows = next(s["rows"] for s in book["sheets"] if s["name"] == "Impurity A")
+    ql, reporting, rrf, main, level, spec = [sheet_rows[n-1][2]["raw"] for n in (61,62,80,82,83,84)]
+    assert (ql,reporting,rrf,main,level,spec) == (0.1,0.2,0.8,1000,0.02,0.2)
+    assert abs(reporting / main * 100 - level) < 1e-9
+    assert abs(ql / main * 100 - 0.01) < 1e-9
+    print("Validation workbook · 35/35 points · reporting 0.02% · individual specification 0.20%")
     records = import_documents([{"name":name, "content":(folder/name).read_bytes()} for name in names])
     assert len(records) == 3 and all(r["result"]["status"] == "ok" for r in records)
     page = AppTest.from_file(str(ROOT/"streamlit_app.py"),default_timeout=120)
@@ -27,19 +37,31 @@ def verify(folder, output=None):
         return page.session_state["_ctd_analysis_cache"]
 
     rerun()
+    page.toggle(key="basis_open_ctd_review").set_value(True)
+    rerun()
+    page.selectbox(key="basis_topic_ctd_review_structure").set_value("impurity")
+    rerun()
+    assert any("Q3B(R2)" in x.value for x in page.markdown)
     next(w for w in page.pills if (w.key or "").startswith("ctd_qos_")).set_value("trends")
     rerun()
     next(w for w in page.select_slider if (w.key or "").startswith("ctd_qos_")).set_value(24.)
     analysis = rerun()
     export = analysis["exports"]["en"]
     snapshot = json.loads(export["json"])
+    basis = snapshot["regulatory_crosswalk"]
+    assert basis["applicability"] == "unconfirmed"
+    assert {"Q3A", "Q3B", "KR-CTA", "US-IND"} <= {s["id"] for s in basis["references"]}
+    by_id = {section["id"]:section for section in snapshot["sections"]}
+    linked = [by_id[key] for key in basis["body_section_ids"]["impurity"]]
+    assert linked and all(s["kind"] == "content" and s["location"] for s in linked)
+    print("LY-01 primary locations", [(s["code"],s["location"]) for s in linked][:12])
     review = snapshot["reviewed_stability"]
     pair, links = review["comparison"], review["candidates"]
     plan, = snapshot["protocol_summary"]["documents"]
     assert plan["target_n"] == 36 and plan["allocation"]["planned_period_slots"] == 72
     assert "result cell 3" not in review["source"]
     assert [loc["ref"]["result_cell"] for loc in review["locations"]] == [9, 9]
-    assert review["focus"] == 24 and (pair["within"],pair["total"],pair["limit"]) == (14,14,.2)
+    assert review["focus"] == 24 and (pair["within"],pair["total"],pair["limit"]) == (14,14,spec)
     assert abs(pair["relative_pct"] - 46.19164619) < 1e-6
     assert [x["batches"] for x in links["cta"]] == [["LY-01-P01"]]
     sheet, = links["method_sheets"]

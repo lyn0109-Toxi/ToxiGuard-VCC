@@ -225,6 +225,9 @@ def validate_q3d_elemental_scope() -> None:
     approx(float(as_row["Calculated LOQ vs control threshold (ug/g)"]), 0.18)
 
     parenteral_core = elemental_scope_frame("core7", "Parenteral")
+    assert set(parenteral_core.loc[parenteral_core["Include"], "Element"]) == core_included | {"Li", "Sb", "Cu"}
+    inhaled = elemental_scope_frame("core7", "Inhalation")
+    assert set(inhaled.loc[inhaled["Include"], "Element"]) == core_included | {"Li","Sb","Cu","Ba","Mo","Sn","Cr"}
     cd_row = parenteral_core[parenteral_core["Element"] == "Cd"].iloc[0]
     approx(float(cd_row["Route PDE entered (ug/day)"]), 2.0)
 
@@ -237,13 +240,15 @@ def validate_pde_limit_calculations() -> None:
 
     q3b = q3b_threshold_frame(mdd_mg_day=50.0, impurity_pde_ug_day=200.0, sample_conc_mg_ml=0.5)
     qualification = q3b[q3b["Threshold"] == "Qualification"].iloc[0]
-    target = q3b[q3b["Threshold"] == "Validation target"].iloc[0]
+    assert "Validation target" not in q3b["Threshold"].tolist()
+    assert "Apply" not in q3b["Gate"].tolist()
+    target = q3b[q3b["Threshold"] == "Product-specific PDE/TDI"].iloc[0]
     approx(float(qualification["Limit (%)"]), 0.4)
     approx(float(target["Limit (%)"]), 0.4)
     approx(float(target["Method concentration (ug/mL)"]), 2.0)
 
     high_mdd = q3b_threshold_frame(mdd_mg_day=1900.0, impurity_pde_ug_day=1000.0, sample_conc_mg_ml=1.0)
-    target_high_mdd = high_mdd[high_mdd["Threshold"] == "Validation target"].iloc[0]
+    target_high_mdd = high_mdd[high_mdd["Threshold"] == "Product-specific PDE/TDI"].iloc[0]
     approx(float(target_high_mdd["Limit (%)"]), 1000.0 / (1900.0 * 10.0))
     approx(float(target_high_mdd["Method concentration (ug/mL)"]), 1000.0 * (1000.0 / (1900.0 * 10.0)) / 100.0)
 
