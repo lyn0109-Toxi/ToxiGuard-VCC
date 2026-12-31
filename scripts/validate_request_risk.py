@@ -1,5 +1,6 @@
 """Fixed-horizon follow-up and temporal evaluation. Fixtures are synthetic."""
 from datetime import datetime, timedelta, timezone
+import csv
 from pathlib import Path
 import sys
 import unittest
@@ -22,6 +23,78 @@ def fixture(n=90):
 
 
 class RequestRiskTest(unittest.TestCase):
+    def test_review_tracks_pending_then_missed_without_rewriting_inputs(self):
+        now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        rows = risk.demo_history(followups=True)
+        all_entries = risk.alert_review(rows, now)
+        self.assertEqual(all_entries["matched"], (1, 2))
+        self.assertEqual(all_entries["cases"]["unflagged"], [4])
+        self.assertEqual(all_entries["cases"]["pending"], [3])
+        self.assertEqual(all_entries["pending_range"], (1/3, 1/2))
+        early = risk.alert_review(rows, now, early_only=True)
+        self.assertEqual(early["matched"], (1, 1))
+        self.assertEqual(early["pending_range"], (0.5, 1.0))
+        self.assertFalse(early["cases"]["unflagged"])
+        plan = risk.merge_history(rows, risk.demo_history(resolved=True))
+        self.assertEqual((plan["updated"], plan["duplicate"], plan["added"]), (1, 4, 0))
+        self.assertEqual(outcome(rows[3]), "unknown")
+        self.assertEqual(outcome(plan["rows"][3]), "missed")
+        self.assertEqual(plan["rows"][3]["evidence_candidate"], "no")
+        final = risk.alert_review(plan["rows"], now, early_only=True)
+        self.assertEqual(final["matched"], (1, 2))
+        self.assertEqual(final["cases"]["unflagged"], [3])
+        self.assertIsNone(final["pending_range"])
+        self.assertEqual(final["cases"]["flagged_on_time"], [2])
+        self.assertEqual(final["cases"]["flagged_missed"], [0])
+
+    def test_pending_range_matches_all_resolutions(self):
+        now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        rows = risk.demo_history(resolved=True)
+        pending = [dict(rows[0], request_id="SIM-P"+str(i), evidence_candidate=s, adjudicated_at="")
+                   for i, s in enumerate(("yes","no","yes","no","unknown"))]
+        bounds = risk.alert_review(rows+pending, now)["pending_range"]
+        fractions = []
+        for mask in range(1 << len(pending)):
+            resolved = [dict(r, adjudicated_at=r["data_lock_at"],
+                             first_complete_receipt_at=r["original_due_at"] if mask & (1<<i) else "")
+                        for i,r in enumerate(pending)]
+            hit, total = risk.alert_review(rows+resolved, now)["matched"]
+            fractions.append(hit / total)
+        self.assertEqual(bounds,(min(fractions),max(fractions)))
+
+    def test_review_no_guessed_negatives_and_no_ids_in_export(self):
+        now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        sample = risk.demo_history(resolved=True)
+        r = sample[0]
+        unknown = dict(r, request_id="SIM-secret", evidence_candidate="unknown")
+        pending = dict(r, request_id="SIM-pending", adjudicated_at="")
+        prior = dict(r, request_id="SIM-older", detector_build=risk.SUPPORTED_BUILDS[-1])
+        cancelled = dict(r, request_id="SIM-c", cancelled_at=r["original_due_at"])
+        conflict = dict(cancelled, request_id="SIM-x", first_complete_receipt_at=r["original_due_at"])
+        rows = [unknown,pending,prior,cancelled,conflict,sample[3]]
+        view = risk.alert_review(rows, now)
+        self.assertEqual(view["matched"], (0, 1))
+        self.assertEqual(view["pending_range"], (0., 0.5))
+        self.assertEqual(view["counts"]["unknown"]["missed"], 1)
+        self.assertEqual(view["cases"]["unknown"], [0])
+        self.assertEqual(view["cases"]["pending"], [1])
+        self.assertEqual(risk.alert_review(rows, now, prior["detector_build"])["matched"], (1, 1))
+        self.assertEqual(risk.alert_review(rows, now, "unverified")["matched"], (0, 0))
+        self.assertEqual(risk.alert_review(rows, now-timedelta(days=62))["matched"], (0,0))
+        self.assertIsNone(risk.alert_review([unknown, pending], now)["pending_range"])
+        exported = risk.alert_summary_csv(view).decode("utf-8-sig")
+        self.assertNotIn("SIM-", exported)
+        self.assertNotIn("DEMO-D7", exported)
+        self.assertNotIn("CTD.", exported)
+        summary = list(csv.DictReader(exported.splitlines()))
+        self.assertEqual(len(summary), 3)
+        self.assertTrue(all(x["source"] == "DEMO_ONLY" for x in summary))
+        self.assertEqual(sum(int(x["missed"]) for x in summary), 2)
+        self.assertEqual(risk.alert_summary_csv(risk.alert_review(list(reversed(rows)), now)),
+                         risk.alert_summary_csv(view))
+        with self.assertRaises(risk.MixedHistory):
+            risk.alert_review([r, dict(r, project_key="P1",request_id="R")], now)
+
     def test_collection_time_and_legacy_csv(self):
         now = datetime(2025, 2, 1, tzinfo=timezone.utc)
         row = fixture(2)[1]

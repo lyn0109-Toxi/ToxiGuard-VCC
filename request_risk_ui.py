@@ -64,6 +64,97 @@ def _readiness(info, total, t):
                  "Each time block needs at least two projects, five of each outcome, and requests both with and without alerts. These checks only enable an exploratory comparison."))
 
 
+def _alert_review(rows, view, t):
+    counts = view["counts"]
+    cases = view["cases"]
+    hit, known = view["matched"]
+    missed = counts["no"]["missed"]
+    unknown = counts["unknown"]["missed"]
+    pending = len(cases["pending"])
+    early = view["early_only"]
+    st.markdown("**" + t("미완비된 요청 중 몇 건에 D-7 경고가 있었나요?",
+                         "How many missed deadlines had a D-7 alert?") + "**")
+    scope = (t("결과·마감 전 입력만", "Before outcome and deadline only") if early else
+             t("전체 입력 · 사후 입력과 시각 미상 포함", "All entries · includes later and undated entries"))
+    st.caption(scope + "  ·  " + view["build"])
+    if known:
+        pct = hit / known
+        summary = t(f"경고가 확인된 미완비 {hit} / {known}건 ({pct:.1%})",
+                    f"Misses with a recorded alert  {hit} / {known} ({pct:.1%})")
+        flagged = t(f"경고 있음 {hit}건", f"Flagged {hit}")
+        silent = t(f"경고 없음 {missed}건", f"Unflagged {missed}")
+        st.html(f'<div style="padding:14px 16px;background:#f1f7f8;border-radius:12px;color:#16374a">'
+                f'<b>{summary}</b><div aria-hidden="true" style="display:flex;overflow:hidden;'
+                f'border-radius:6px;height:12px;margin:10px 0 6px">'
+                f'<div style="width:{pct:.5%};background:#087969"></div>'
+                f'<div style="flex:1;background:#c57529"></div></div>'
+                f'<div style="display:flex;flex-wrap:wrap;justify-content:space-between;font-size:.9rem">'
+                f'<span style="color:#066554">{flagged}</span><span style="color:#854510">{silent}</span>'
+                f'</div></div>')
+    else:
+        st.info(t("경고 여부와 미완비가 모두 확인된 요청이 없어 비율을 계산하지 않았습니다.",
+                  "No confirmed misses with known alert status. A fraction cannot be calculated."))
+    st.caption(t(f"경고 여부 미상인 미완비 {unknown}건과 결과 확인 대기 {pending}건은 비율에서 제외했습니다. 소수 사례의 비율은 크게 변할 수 있습니다.",
+                 f"The fraction excludes {unknown} misses with unknown alert status and {pending} pending outcomes. Small counts can move the fraction sharply."))
+    bounds = view["pending_range"]
+    if bounds and bounds[0] != bounds[1]:
+        low, high = bounds
+        st.caption(t(f"경고 여부가 알려진 대기 건의 결과에 따라 비율은 {low:.1%}~{high:.1%}가 될 수 있습니다. 미확정 건의 결과를 달리 가정한 범위입니다.",
+                     f"Depending on pending outcomes with known alert status, the fraction could range from {low:.1%} to {high:.1%}. These are what-if scenarios."))
+    if not early and missed:
+        before = sum(risk.entry_timing(rows[i]) == "early" for i in cases["unflagged"])
+        st.caption(t(f"경고 없이 미완비된 {missed}건 중 {before}건이 결과와 마감보다 먼저 입력됐습니다. ‘결과·마감 전 입력 건만 비교’로 다시 확인하세요.",
+                     f"Of {missed} unflagged misses, {before} were entered before outcome and deadline. Use the early-entry filter to check them separately."))
+    st.caption(t("D-7 자료 미비 신호와 최초 기한의 결과를 대조한 값입니다. 이후 조치로 기한을 지켰을 수 있어 경고 후 완비를 오탐으로 단정하지 않습니다.",
+                 "This compares evidence alerts with observed deadlines. A flagged request may have been completed after follow-up. An on-time outcome alone does not establish a false alarm."))
+    names = {
+        "unflagged":t("경고 없이 미완비","Missed without an alert"),
+        "pending":t("결과 확인 대기","Pending outcome"),
+        "unknown":t("경고 여부 미상 · 결과 확정","Unknown alert · confirmed outcome"),
+        "flagged_on_time":t("경고 후 기한 내 완비","Flagged and on time"),
+        "flagged_missed":t("경고 후 미완비","Flagged and missed"),
+    }
+    options = [k for k in names if cases[k]]
+    if options:
+        group = st.selectbox(t("노라와 대조할 요청", "Review requests with Nora"), options,
+                             format_func=lambda k:f"{names[k]} ({len(cases[k])})",
+                             key="vcc_d7_review_group")
+        hints = {
+            "unflagged":t("D-7 당시 문서에 누락 단서가 있었는지, 이후에 새 지연 사유가 생겼는지 원기록으로 구분하세요.",
+                          "Check whether D-7 documents contained a gap or a new delay arose later."),
+            "pending":t("위의 ‘조치·결과 확인’에서 해당 ID의 접수·취소 기록을 확인하세요.",
+                        "Open Follow-up and outcomes above to verify receipt or cancellation for these IDs."),
+            "unknown":t("당시 경고 로그를 확인하세요. 기록이 없으면 미상으로 유지하세요.",
+                        "Check the original alert log. Leave missing information unknown."),
+            "flagged_on_time":t("첫 후속 조치와 완비 접수 시각을 대조하세요. 조치가 지연을 막았는지는 별도 확인이 필요합니다.",
+                                "Compare first follow-up and complete receipt. These records alone cannot establish whether follow-up prevented a delay."),
+            "flagged_missed":t("첫 후속 조치 시각과 최초 기한을 비교하고 당시 남은 자료를 확인하세요.",
+                               "Compare first follow-up with the original deadline and check which items remained open."),
+        }
+        st.caption(hints[group])
+        timings = {"early":t("결과·마감 전","Before both"),"late":t("동시·사후","At or after"),"unknown":t("미상","Unknown")}
+        flags = {"yes":t("있음","Present"),"no":t("없음","Absent"),"unknown":t("미상","Unknown")}
+        outcomes = {"missed":t("미완비","Missed"),"on_time":t("완비","On time"),"unknown":t("확인 대기","Pending")}
+        def local(value):
+            return risk.stamp(value).astimezone(KST).strftime("%Y-%m-%d %H:%M") if value else "—"
+        selected = sorted((rows[i] for i in cases[group]),
+                          key=lambda r: (risk.stamp(r["original_due_at"]), r["project_key"], r["request_id"]))
+        st.dataframe([{
+            t("프로젝트","Project"):r["project_key"], t("요청","Request"):r["request_id"],
+            t("구역","Section"):r["ctd_section"], t("최초 입력","First entry"):timings[risk.entry_timing(r)],
+            t("자료 미비 경고","Evidence alert"):flags[r["evidence_candidate"]],
+            t("결과","Outcome"):outcomes[risk.outcome(r)],
+            t("최초 마감 (KST)","Original due (KST)"):local(r["original_due_at"]),
+            t("첫 후속 조치 (KST)","First follow-up (KST)"):local(r["first_action_at"]),
+            t("완비 접수 (KST)","Complete receipt (KST)"):local(r["first_complete_receipt_at"]),
+        } for r in selected], hide_index=True, width="stretch")
+    prefix = "VCC_DEMO_ONLY" if view["demo"] else "VCC"
+    suffix = "early" if early else "all"
+    st.download_button(t("경고별 집계 CSV 저장 · ID 제외","Save alert counts CSV · no IDs"),
+                       risk.alert_summary_csv(view), f"{prefix}_D7_alerts_{suffix}.csv", "text/csv",
+                       key="vcc_d7_summary", on_click="ignore")
+
+
 def _collection(rows, build, t, now):
     current = [r for r in rows if r["detector_build"] == build]
     timing = [risk.entry_timing(r) for r in current]
@@ -73,12 +164,13 @@ def _collection(rows, build, t, now):
     st.caption(f"{build}  ·  " + "  /  ".join(f"{label} {timing.count(key)}" for key,label in (
         ("early",t("그 전 입력","Before")), ("late",t("동시·사후 입력","At or after")),
         ("unknown",t("시각 미상","Unknown time")))))
-    if st.checkbox(t("결과·마감 전 입력 건만 비교", "Only compare entries made before outcome and deadline"),
-                   key="vcc_d7_early_only"):
-        rows = [r for r in current if risk.entry_timing(r) == "early"]
+    early = st.checkbox(t("결과·마감 전 입력 건만 비교", "Only compare entries made before outcome and deadline"),
+                        key="vcc_d7_early_only")
+    view = risk.alert_review(rows, now, build, early_only=early)
+    if early:
         st.caption(t("선택한 버전에서 조건에 맞는 기록만 아래 집계와 예측력 점검에 사용합니다. 가져온 시각은 원기록으로 확인하세요.",
                      "All counts and tests below use only qualifying entries for this version. Verify imported timestamps against source records."))
-    overview = risk.collection_summary(rows, now, build)
+    overview = view["counts"]
     table = []
     for signal,label in (("yes",t("있음","Present")), ("no",t("없음","Absent")), ("unknown",t("미상","Unknown"))):
         g = overview[signal]
@@ -91,7 +183,8 @@ def _collection(rows, build, t, now):
     st.dataframe(table, hide_index=True, width="stretch")
     st.caption(t("선택한 버전에서 최초 기한이 지난 필수 요청을 집계합니다. 기한 내 취소와 상충 기록은 제외합니다. 확인 대기는 비율에 넣지 않습니다. 비율은 과거 관측값입니다.",
                  "Counts cover required requests due by now for this version. Cancellations by the deadline and conflicts are excluded. Observed rates use confirmed outcomes only."))
-    return rows
+    _alert_review(rows, view, t)
+    return [r for r in current if risk.entry_timing(r) == "early"] if early else rows
 
 
 def _results(rows, t, now):
@@ -102,6 +195,9 @@ def _results(rows, t, now):
                          horizontal=True, key="vcc_d7_eval_build")
     if builds:
         rows = _collection(rows, build, t, now)
+    elif rows:
+        st.info(t("확인된 탐지기 버전이 없어 경고와 마감 결과를 비교할 수 없습니다. D-7 당시의 버전 기록을 확인하세요.",
+                  "No verified detector version to compare. Check which detector ran at D-7."))
     info = risk.readiness(rows, build)
     _readiness(info, len(rows), t)
     if not rows or not st.button(t("과거 결과로 예측력 점검", "Test on historical outcomes"), key="vcc_d7_evaluate"):
@@ -153,6 +249,8 @@ def _apply_import(previous, updated, slot, summary):
         st.session_state["vcc_d7_stale"] = True
         return
     st.session_state[KEY] = updated
+    # A new batch can expose an unflagged miss even if the previous list was pending.
+    st.session_state.pop("vcc_d7_review_group", None)
     st.session_state["vcc_d7_slot"] = slot + 1
     st.session_state["vcc_d7_message"] = summary
 
@@ -162,17 +260,26 @@ def _import_history(rows, now, t):
     upload = st.file_uploader(t("VCC 이력 CSV 복원·병합","Restore or merge VCC history CSV"),
                               type=["csv"], key=f"vcc_d7_upload_{slot}", max_upload_size=4)
     practice = False
+    final_step = False
     if upload is None:
-        if rows and rows != risk.demo_history():
+        if not rows:
+            prompt = t("시연 1단계 · 파일 없이 가상 요청 4건으로 연습", "Demo step 1 · Try four synthetic requests without a file")
+        elif rows == risk.demo_history():
+            prompt = t("시연 2단계 · 후속 이력 병합 연습", "Demo step 2 · Practice merging follow-ups")
+        elif rows == risk.demo_history(followups=True):
+            final_step = True
+            prompt = t("시연 3단계 · SIM-4의 실제 접수 시각 확인", "Demo step 3 · Verify the receipt time for SIM-4")
+        else:
             return
-        practice = st.checkbox(
-            t("시연 2단계 · 후속 이력 병합 연습", "Demo step 2 · Practice merging follow-ups")
-            if rows else t("시연 1단계 · 파일 없이 가상 요청 4건으로 연습", "Demo step 1 · Try four synthetic requests without a file"),
-            key=f"vcc_d7_practice_{slot}")
+        practice = st.checkbox(prompt, key=f"vcc_d7_practice_{slot}")
         if not practice:
             return
+        if final_step:
+            st.caption(t("시연용 접수 대장에서 SIM-4의 완비 접수가 최초 마감 6시간 뒤로 확인됐습니다. 병합하면 이 요청의 결과만 갱신됩니다.",
+                         "The demo receipt log shows SIM-4 was complete six hours late. Only this outcome will change."))
     try:
-        raw = risk.history_csv(risk.demo_history(followups=bool(rows))) if practice else upload.getvalue()
+        raw = (risk.history_csv(risk.demo_history(followups=bool(rows), resolved=final_step))
+               if practice else upload.getvalue())
         incoming = risk.load_history(raw, now)
         if not incoming:
             st.info(t("빈 양식입니다. 요청을 먼저 기록하세요.", "Empty template. Record a request first."))
@@ -257,8 +364,11 @@ def render(lang, screen=None, section=None, due_date=None):
                 st.info(t("아래 ‘이력 저장·복원 및 예측력 점검’에서 시연 2단계를 선택하고 병합을 적용하세요.",
                           "Open Save, restore and test outcomes below. Select demo step 2 and apply the merge."))
             elif rows == risk.demo_history(followups=True):
-                st.info(t("확정 4건 중 2건이 미완비이고 1건은 확인 대기입니다. 아래에서 결과·마감 전 입력만 선택하면 사후 등록한 SIM-5가 집계에서 빠집니다.",
-                          "Two of four confirmed requests missed the deadline. One awaits review. Filter to early entries below to exclude the backfilled SIM-5."))
+                st.info(t("확정 4건 중 2건이 미완비이고 1건은 확인 대기입니다. ‘결과·마감 전 입력 건만 비교’로 사후 등록한 SIM-5를 제외하고, 시연 3단계에서 SIM-4의 접수 기록을 병합하세요.",
+                          "Two of four confirmed requests missed the deadline. One awaits review. Filter to early entries to exclude the backfilled SIM-5, then merge the SIM-4 receipt in step 3."))
+            elif rows == risk.demo_history(resolved=True):
+                st.info(t("SIM-4는 D-7에 경고가 없었고 기한보다 6시간 늦게 완비됐습니다. 사후 입력한 SIM-5를 제외하면 미완비 2건 중 1건에 경고가 있었습니다.",
+                          "SIM-4 had no D-7 alert and was complete six hours late. Excluding the backfilled SIM-5, one of two missed deadlines had an alert."))
         message = st.session_state.pop("vcc_d7_message", None)
         notice = st.empty()
         if st.session_state.pop("vcc_d7_stale", False):
@@ -372,6 +482,8 @@ def render(lang, screen=None, section=None, due_date=None):
                 st.caption(t("세션을 비워도 브라우저 저장본은 유지됩니다. 별도 백업은 상단의 ‘최신 이력 CSV 저장’을 이용하세요.",
                              "Clearing the session keeps the browser copy. Use Save latest history CSV above for a separate backup."))
             _import_history(rows, now, t)
-            _results(rows,t,now)
             if rows:
                 _clear_option(t)
+        if rows:
+            with st.expander(t("노라 · 경고와 실제 마감 결과", "Nora · Alerts and actual deadlines"), expanded=True):
+                _results(rows,t,now)

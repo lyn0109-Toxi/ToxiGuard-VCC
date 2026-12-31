@@ -267,32 +267,81 @@ def merge_history(rows, incoming):
     return plan
 
 
-def collection_summary(rows, now, build=BUILD):
-    """Observed counts for due requests. Keep missing follow-up visible by signal."""
-    is_demo(rows)
+def alert_review(rows, now, build=BUILD, *, early_only=False):
+    """Relate a recorded D-7 evidence alert to an original-deadline outcome.
+
+    Case indices refer to the caller's register and stay in the current session.
+    Alert status and outcome must both be known to enter the matched fraction.
+    """
+    demo = is_demo(rows)
     counts = {k: dict(on_time=0, missed=0, pending=0) for k in ("yes","no","unknown")}
-    for r in rows:
-        if (r["detector_build"] != build or r["required_open_at_snapshot"] != "yes"
-                or stamp(r["original_due_at"]) > now):
+    cases = {k: [] for k in ("unflagged", "pending", "unknown", "flagged_on_time", "flagged_missed")}
+    for i, r in enumerate(rows):
+        if (build not in SUPPORTED_BUILDS or r["detector_build"] != build
+                or r["required_open_at_snapshot"] != "yes" or stamp(r["original_due_at"]) > now
+                or (early_only and entry_timing(r) != "early")):
             continue
         label = outcome(r)
-        if label in ("on_time", "missed", "unknown"):
-            counts[r["evidence_candidate"]]["pending" if label == "unknown" else label] += 1
-    return counts
+        if label not in ("on_time", "missed", "unknown"):
+            continue
+        signal = r["evidence_candidate"]
+        counts[signal]["pending" if label == "unknown" else label] += 1
+        if label == "unknown":
+            cases["pending"].append(i)
+        elif signal == "unknown":
+            cases["unknown"].append(i)
+        elif signal == "yes":
+            cases["flagged_" + label].append(i)
+        elif label == "missed":
+            cases["unflagged"].append(i)
+
+    hit = counts["yes"]["missed"]
+    total = hit + counts["no"]["missed"]
+    pending_yes, pending_no = counts["yes"]["pending"], counts["no"]["pending"]
+    # Extremes if only unflagged or only flagged pending cases eventually miss.
+    # This is a what-if calculation, not a confidence interval or a forecast.
+    bounds = None
+    if total and (pending_yes or pending_no):
+        bounds = (hit / (total + pending_no), (hit + pending_yes) / (total + pending_yes))
+    return dict(build=build, demo=demo, early_only=early_only, counts=counts,
+                cases=cases, matched=(hit, total), pending_range=bounds)
 
 
-def demo_history(*, followups=False):
-    """Two synthetic hand-offs for rehearsing restore and merge without a local file."""
+def collection_summary(rows, now, build=BUILD):
+    """Observed counts for due requests. Keep missing follow-up visible by signal."""
+    return alert_review(rows, now, build)["counts"]
+
+
+def alert_summary_csv(view):
+    """Export counts only, with no request identifiers, times, or source text."""
+    if view["build"] not in SUPPORTED_BUILDS:
+        raise ValueError("Unverified detector")
+    out = StringIO(newline="")
+    writer = csv.writer(out)
+    writer.writerow(("source","detector_build","entry_filter","evidence_alert","missed","on_time","pending"))
+    for signal in ("yes","no","unknown"):
+        group = view["counts"][signal]
+        writer.writerow(("DEMO_ONLY" if view["demo"] else "REGISTER", view["build"],
+                         "before_outcome_and_due" if view["early_only"] else "all_entries",
+                         signal, group["missed"], group["on_time"], group["pending"]))
+    return out.getvalue().encode("utf-8-sig")
+
+
+def demo_history(*, followups=False, resolved=False):
+    """Synthetic hand-offs, ending with adjudication of a previously pending request."""
     due = datetime(2025, 11, 10, 18, tzinfo=timezone(timedelta(hours=9)))
     start, checked = due - timedelta(days=7), due + timedelta(days=1)
     rows = [snapshot("DEMO-D7", f"SIM-{i}", due, "CTD.3.2.P.5", i, 1,
                      "yes" if i in (1, 3) else "no", start) for i in range(1, 5)]
-    if followups:
+    if followups or resolved:
         rows[0] = follow_up(rows[0], "missing", checked, checked)
         for i in (1, 2):
             rows[i] = follow_up(rows[i], "received", due-timedelta(hours=i), checked)
         late = snapshot("DEMO-D7", "SIM-5", due, "CTD.3.2.P.5", 5, 1, "no", due+timedelta(hours=2))
         rows.append(follow_up(late, "missing", checked, checked))
+    if resolved:
+        # The corrected receipt log shows complete receipt six hours after the original deadline.
+        rows[3] = follow_up(rows[3], "received", due + timedelta(hours=6), checked + timedelta(days=1))
     return rows
 
 
