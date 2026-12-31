@@ -21,6 +21,41 @@ def submit(page, form):
 
 
 class RequestUITest(unittest.TestCase):
+    def test_outcome_rehearsal_and_filters(self):
+        for lang in ("ko","en"):
+            page = AppTest.from_string(f"from request_risk_ui import render\nrender({lang!r})")
+            clean(page)
+            page.toggle(key="vcc_d7_toggle").set_value(True)
+            clean(page)
+            for step in range(3):
+                page.checkbox(key=f"vcc_d7_practice_{step}").set_value(True)
+                clean(page)
+                page.button(key="vcc_d7_restore").click()
+                clean(page)
+                self.assertFalse(page.error)
+                if step == 1:
+                    self.assertEqual(page.selectbox(key="vcc_d7_review_group").value,"unflagged")
+                    page.checkbox(key="vcc_d7_early_only").set_value(True)
+                    clean(page)
+                    self.assertTrue(any("50.0%" in c.value and "100.0%" in c.value for c in page.caption))
+            self.assertTrue(any("1 / 2 (50.0%)" in e.proto.body or "1 / 2건 (50.0%)" in e.proto.body
+                                for e in page.get("html")))
+            self.assertEqual(len(page.session_state[KEY]),5)
+            self.assertTrue(any("SIM-4" in x.value for x in page.info))
+            def cases():
+                return next(d.value for d in page.dataframe if len(d.value.columns)==9
+                            and d.value.columns[-1] in ("완비 접수 (KST)","Complete receipt (KST)"))
+            page.selectbox(key="vcc_d7_review_group").set_value("unflagged")
+            clean(page)
+            self.assertEqual(cases().iloc[:,1].tolist(), ["SIM-4"])
+            self.assertEqual(cases().iloc[0,-1],"2025-11-11 00:00")
+            page.checkbox(key="vcc_d7_early_only").set_value(False)
+            clean(page)
+            self.assertEqual(cases().iloc[:,1].tolist(), ["SIM-4","SIM-5"])
+            page.selectbox(key="vcc_d7_review_group").set_value("flagged_on_time")
+            clean(page)
+            self.assertEqual(cases().iloc[:,1].tolist(),["SIM-3"])
+
     def test_no_file_rehearsal(self):
         for lang in ("ko","en"):
             page = AppTest.from_file(str(ROOT/"streamlit_app.py"), default_timeout=60)
